@@ -20,9 +20,18 @@ struct AppShell: View {
         self.container = container
         // Seed autoProgress from the default; the persisted value is applied once
         // settings load asynchronously in `.task` (BAK-44), mirroring defaultRestSeconds.
+        // Live path uses the real catalog (swaps) + session log (progression); the
+        // `-uiMock` path keeps the deterministic mocks for tests/previews (BAK-42).
+        let useMock = RepositoryContainer.useMock()
+        let swaps: SwapAlternativesProviding = useMock
+            ? MockSwapAlternativesRepository()
+            : CatalogSwapAlternatives(exercises: container.exercises)
+        let history: HistoryRepository = useMock
+            ? MockHistoryRepository()
+            : SessionHistory(sessions: container.sessions)
         let session = ActiveWorkoutModel(
-            exerciseRepo: MockSwapAlternativesRepository(),
-            historyRepo: MockHistoryRepository(),
+            exerciseRepo: swaps,
+            historyRepo: history,
             sessionWriter: container.sessionWriter,
             restCue: RestCueService(),
             autoProgress: UserSettings.default.autoProgressWeight)
