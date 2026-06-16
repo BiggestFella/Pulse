@@ -162,19 +162,19 @@ final class ActiveWorkoutFlowTests: XCTestCase {
     }
 
     // AC10 — jump lands on the chosen exercise. Date-independent: the resolved mock
-    // workout varies by weekday (BAK-64), so assert the eyebrow CHANGES (landed on a
-    // different exercise) rather than a specific superset position. The "1A" superset
-    // rendering is unit-covered in ActiveWorkoutModelTests; BAK-64 tracks restoring
-    // deterministic structural UI coverage via a pinned active-flow workout.
+    // workout varies by weekday (BAK-64), so assert the exercise NAME changes (the
+    // eyebrow is just the muscle group, which adjacent exercises share). The "1A"
+    // superset rendering is unit-covered in ActiveWorkoutModelTests; BAK-64 tracks
+    // restoring deterministic structural UI coverage via a pinned active-flow workout.
     func testJumpLandsOnExercise() {
         let app = launch()
         startAndBegin(app)
-        let before = app.staticTexts["active.eyebrow"].label
+        let before = app.staticTexts["active.exerciseName"].label
         app.buttons["active.chip.jump"].tap()
         XCTAssertTrue(app.buttons["jump.exercise.2"].waitForExistence(timeout: 3))
         app.buttons["jump.exercise.2"].tap()
         XCTAssertTrue(app.buttons["active.log"].waitForExistence(timeout: 3))
-        XCTAssertNotEqual(app.staticTexts["active.eyebrow"].label, before)   // landed on a different exercise
+        XCTAssertNotEqual(app.staticTexts["active.exerciseName"].label, before)   // landed on a different exercise
     }
 
     // AC7 / AC8 — logging a non-superset set shows rest; chips adjust; skip → active.
