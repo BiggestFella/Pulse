@@ -124,6 +124,7 @@ struct ActiveSetView: View {
                 Text(model.displayName(forExercise: exIdx) + ".")
                     .font(.title2.bold())
                     .foregroundStyle(theme.ink)
+                    .accessibilityIdentifier("active.exerciseName")
             }
             Spacer()
             if !model.isSwapped(exIdx), let v = exercise.exercise.variations.first {

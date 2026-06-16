@@ -368,4 +368,24 @@ final class ActiveWorkoutModelTests: XCTestCase {
         m.startWorkout(w)
         XCTAssertEqual(m.restTotal, 75, accuracy: 0.001)
     }
+
+    // BAK-42 — the live catalog returns the whole muscle group *including* the
+    // current exercise, so alternatives(for:) must filter it out (no swap-to-self).
+    // The mock's curated names masked this on the test path; assert it directly.
+    func testAlternativesExcludeCurrentExercise() async {
+        struct EchoSwaps: SwapAlternativesProviding {
+            let echo: Exercise
+            func alternatives(muscleGroup: String) async throws -> [Exercise] {
+                [echo, Exercise(name: "Other", muscleGroup: muscleGroup, variations: [])]
+            }
+        }
+        let current = ActiveWorkoutSample.workout.exercises[0].exercise
+        let m = ActiveWorkoutModel(exerciseRepo: EchoSwaps(echo: current),
+                                   historyRepo: MockHistoryRepository(),
+                                   sessionWriter: MockSessionWriter())
+        m.startWorkout(ActiveWorkoutSample.workout)
+        let alts = await m.alternatives(for: 0)
+        XCTAssertFalse(alts.contains { $0.id == current.id }, "must not offer swap-to-self")
+        XCTAssertTrue(alts.contains { $0.name == "Other" }, "real same-group alternatives still returned")
+    }
 }
