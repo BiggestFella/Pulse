@@ -240,8 +240,11 @@ final class ActiveWorkoutModel {
     }
 
     func alternatives(for exIdx: Int) async -> [Exercise] {
-        (try? await exerciseRepo.alternatives(
-            muscleGroup: workout.exercises[exIdx].exercise.muscleGroup)) ?? []
+        let current = workout.exercises[exIdx].exercise
+        let alts = (try? await exerciseRepo.alternatives(muscleGroup: current.muscleGroup)) ?? []
+        // The live catalog returns the whole muscle group (incl. the current exercise);
+        // never offer a swap-to-itself (BAK-42).
+        return alts.filter { $0.id != current.id }
     }
 
     func history(for exIdx: Int) async -> [SessionSet] {
