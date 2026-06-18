@@ -30,7 +30,11 @@ struct SupabaseSessionWriter: SessionWriter {
     func save(_ session: WorkoutSession) async throws {
         let userID = try await client.auth.session.user.id
 
-        try await client.from("sessions").insert(SessionRow(
+        // Upsert (not insert) so replaying a buffered session that partially wrote —
+        // e.g. the `sessions` row committed but `session_sets` then failed — completes
+        // idempotently instead of colliding on the primary key (BAK-67). Conflict
+        // resolution defaults to the PK (`id`).
+        try await client.from("sessions").upsert(SessionRow(
             id: session.id, userId: userID, workoutId: session.workoutID,
             startedAt: session.startedAt, endedAt: session.endedAt)).execute()
 
@@ -40,7 +44,9 @@ struct SupabaseSessionWriter: SessionWriter {
                    type: s.type.rawValue, order: s.order, rir: s.rir)
         }
         if !rows.isEmpty {
-            try await client.from("session_sets").insert(rows).execute()
+            // Upsert for the same idempotent-replay reason (BAK-67): a re-flushed
+            // session re-writes its sets by `id` rather than duplicating them.
+            try await client.from("session_sets").upsert(rows).execute()
         }
     }
 }

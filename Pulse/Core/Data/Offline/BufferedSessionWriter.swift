@@ -53,6 +53,11 @@ final class BufferedSessionWriter: SessionWriter {
     private let monitor: any ConnectivityMonitoring
     private var isFlushing = false
 
+    /// The most recent *hard* (non-offline) flush failure, surfaced so a permanently
+    /// stuck buffer isn't silent (BAK-67). Nil while the buffer is healthy or the only
+    /// failures are transient/offline; cleared as soon as a flush makes progress.
+    private(set) var lastFlushError: String?
+
     init(wrapping inner: any SessionWriter,
          store: PendingSessionStore,
          monitor: any ConnectivityMonitoring) {
@@ -81,7 +86,15 @@ final class BufferedSessionWriter: SessionWriter {
             do {
                 try await inner.save(session)
                 store.remove(id: session.id)
+                lastFlushError = nil                 // progress → the buffer is healthy
             } catch {
+                // Offline is transient — stay quiet and retry on reconnect. A hard
+                // error (duplicate row, FK, auth) won't fix itself on plain retry:
+                // record it instead of failing silently (BAK-67), then stop.
+                if !SaveClassification.isOffline(error) {
+                    lastFlushError = SaveClassification.failureMessage(for: error)
+                    print("[Pulse] pending-sync flush stuck: \(lastFlushError ?? "")")
+                }
                 break
             }
         }

@@ -58,4 +58,50 @@ final class BufferedSessionWriterTests: XCTestCase {
         XCTAssertTrue(store.isEmpty)
         _ = w   // keep the writer alive for the duration of the test
     }
+
+    // BAK-67 — a hard (non-offline) flush failure must NOT be silent. The old
+    // `catch { break }` left a permanently-failing entry stuck with zero feedback;
+    // now the writer records the reason so logs / the UI can explain why.
+    func testFlushRecordsHardError() async {
+        let inner = MockSessionWriter(); inner.failAlways = HardError()   // not a URLError → hard
+        let store = makeStore()
+        let w = BufferedSessionWriter(wrapping: inner, store: store,
+                                      monitor: MockConnectivityMonitor(isOnline: true))
+        _ = try? await w.save(session())
+        XCTAssertEqual(store.pendingCount, 1)
+        await w.flushPending()
+        XCTAssertEqual(store.pendingCount, 1)     // still queued (couldn't write)
+        XCTAssertNotNil(w.lastFlushError)         // but no longer silent
+    }
+
+    // A transient offline failure stays quiet — it retries on reconnect and is not
+    // a "stuck" condition worth surfacing.
+    func testFlushStaysQuietWhenOffline() async {
+        let inner = MockSessionWriter(); inner.failAlways = URLError(.notConnectedToInternet)
+        let store = makeStore()
+        let w = BufferedSessionWriter(wrapping: inner, store: store,
+                                      monitor: MockConnectivityMonitor(isOnline: false))
+        _ = try? await w.save(session())
+        await w.flushPending()
+        XCTAssertEqual(store.pendingCount, 1)
+        XCTAssertNil(w.lastFlushError)            // offline is not a hard error
+    }
+
+    // Once the writer recovers, a successful flush drains the buffer and clears the
+    // recorded error (the buffer is healthy again).
+    func testFlushSuccessClearsPriorError() async {
+        let inner = MockSessionWriter(); inner.failAlways = HardError()
+        let store = makeStore()
+        let w = BufferedSessionWriter(wrapping: inner, store: store,
+                                      monitor: MockConnectivityMonitor(isOnline: true))
+        _ = try? await w.save(session())
+        await w.flushPending()
+        XCTAssertNotNil(w.lastFlushError)
+        inner.failAlways = nil                    // writer recovers
+        await w.flushPending()
+        XCTAssertTrue(store.isEmpty)
+        XCTAssertNil(w.lastFlushError)            // cleared on progress
+    }
+
+    private struct HardError: Error {}
 }
