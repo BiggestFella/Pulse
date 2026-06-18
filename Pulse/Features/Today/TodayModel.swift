@@ -55,12 +55,13 @@ final class TodayModel {
          sessions: any SessionRepository,
          user: any UserRepository,
          now: Date = .now,
+         calendar: Calendar = .current,
          onStartWorkout: @escaping (UUID) -> Void = { _ in },
          onOpenSession: @escaping (UUID) -> Void = { _ in },
          onSnapshot: @escaping (TodaySnapshot) -> Void = { _ in }) {
         self.composer = TodaySnapshotComposer(
             programs: programs, workouts: workouts, stats: stats,
-            schedule: schedule, sessions: sessions, user: user)
+            schedule: schedule, sessions: sessions, user: user, calendar: calendar)
         self.now = now
         self.sessions = sessions
         self.onStartWorkout = onStartWorkout
@@ -138,6 +139,9 @@ final class TodayModel {
                    sessions: InMemorySessionRepository(store: store),
                    user: InMemoryUserRepository(),
                    now: now,
+                   // The in-memory schedule repo keys by SampleData's UTC calendar,
+                   // so the mock/preview composer must resolve days with it too.
+                   calendar: SampleData.calendar,
                    onStartWorkout: onStartWorkout,
                    onOpenSession: onOpenSession)
     }
