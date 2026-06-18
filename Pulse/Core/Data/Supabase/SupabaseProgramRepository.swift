@@ -50,4 +50,18 @@ struct SupabaseProgramRepository: ProgramRepository {
     func deleteProgram(id: Program.ID) async throws {
         try await client.from("programs").delete().eq("id", value: id.uuidString).execute()
     }
+
+    private struct ActiveFlag: Encodable {
+        let isActive: Bool
+        enum CodingKeys: String, CodingKey { case isActive = "is_active" }
+    }
+
+    func setActiveProgram(id: Program.ID) async throws {
+        // Two targeted `is_active` flips — no workout-graph rewrite (cf. saveProgram,
+        // which deletes + reinserts the whole graph). RLS scopes both to the user.
+        try await client.from("programs")
+            .update(ActiveFlag(isActive: false)).neq("id", value: id.uuidString).execute()
+        try await client.from("programs")
+            .update(ActiveFlag(isActive: true)).eq("id", value: id.uuidString).execute()
+    }
 }

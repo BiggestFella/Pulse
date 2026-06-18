@@ -142,7 +142,7 @@ struct LibraryView: View {
                         path.append(.folderDetail(folderID: id, name: name))
                     },
                     onOpenWorkout: { workout in path.append(.workoutDetail(id: workout.id, name: workout.name)) },
-                    onOpenProgram: { program in path.append(.programDetail(folderID: program.id.uuidString)) },
+                    onOpenProgram: { program in path.append(.programDetail(programID: program.id, name: program.name)) },
                     onMove: { moving = $0 },
                     onEdit: { folder in path.append(.folderEdit(folderID: folder.id, name: folder.name, colorToken: folder.color.rawValue)) },
                     onDelete: { folder in Task { await model.requestDelete(folder) } })
@@ -214,7 +214,7 @@ struct LibraryView: View {
                 refreshID: refreshID,
                 onOpenFolder: { childID, childName in path.append(.folderDetail(folderID: childID, name: childName)) },
                 onOpenWorkout: { workout in path.append(.workoutDetail(id: workout.id, name: workout.name)) },
-                onOpenProgram: { program in path.append(.programDetail(folderID: program.id.uuidString)) },
+                onOpenProgram: { program in path.append(.programDetail(programID: program.id, name: program.name)) },
                 onMove: { moving = $0 },
                 onEdit: { folder in path.append(.folderEdit(folderID: folder.id, name: folder.name, colorToken: folder.color.rawValue)) },
                 onCreateHere: { createParentID = id; model?.isCreateSheetPresented = true })
@@ -233,8 +233,10 @@ struct LibraryView: View {
                 settingsModel: { WorkoutSettingsModel(
                     workoutID: id, workoutRepo: repos.workouts,
                     scheduleRepo: repos.schedule, folderRepo: repos.folders) })
-        default:
-            routeStub(route)
+        case .programDetail(let id, let name):
+            ProgramDetailView(model: ProgramDetailModel(
+                programID: id, title: name, programRepo: repos.programs,
+                onOpenWorkout: { workout in path.append(.workoutDetail(id: workout.id, name: workout.name)) }))
         }
     }
 
