@@ -64,6 +64,9 @@ struct TodayView: View {
                     }
                 }
                 TodayHeroCard(card: model.today) { model.startTodaysWorkout() }
+                if !skeleton {
+                    StepsTile(health: repos.health)
+                }
                 TodayWeekStrip(week: model.week, progressLabel: model.weekProgressLabel)
                 if let recap = model.yesterday {
                     Eyebrow("YESTERDAY")

@@ -153,6 +153,15 @@ struct YouView: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("you.workoutHistory")
+
+            NavigationLink {
+                HealthView(health: repos.health)
+            } label: {
+                NavRow(glyph: .symbol("heart.fill"), tileColor: theme.accent2,
+                       name: "Health", sub: "Steps, bodyweight, Apple Health")
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("you.health")
         }
     }
 

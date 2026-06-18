@@ -38,6 +38,9 @@ targets:
         BuildDate: unknown
         UILaunchScreen: {}
         NSSupportsLiveActivities: true
+        # HealthKit (Apple Health integration): read steps + bodyweight, write workouts + bodyweight.
+        NSHealthShareUsageDescription: Pulse reads your step count and bodyweight from Apple Health to show your daily activity and track progress.
+        NSHealthUpdateUsageDescription: Pulse saves completed workouts and bodyweight entries to Apple Health so they appear in the Health app and contribute to your Activity rings.
         UIAppFonts:
           - HankenGrotesk-Regular.ttf
           - HankenGrotesk-Medium.ttf
