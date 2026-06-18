@@ -36,6 +36,10 @@ enum TodayTestSupport {
                    sessions: InMemorySessionRepository(store: store),
                    user: InMemoryUserRepository(),
                    now: now,
+                   // Resolve days with SampleData's UTC calendar — the boundary the
+                   // pinned `now` and the in-memory repos are keyed to. Mirrors
+                   // AppShell's mock/UI-test path; the live path uses `.current` (BAK-68).
+                   calendar: Self.calendar,
                    onStartWorkout: onStartWorkout,
                    onOpenSession: onOpenSession)
     }

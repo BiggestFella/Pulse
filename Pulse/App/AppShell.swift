@@ -56,6 +56,10 @@ struct AppShell: View {
         } else {
             todayNow = Date()
         }
+        // Today resolves "today" in the device's timezone on the live path; the
+        // mock/UI-test path keeps SampleData's UTC calendar so the pinned `now`
+        // lands on the same day keys the in-memory repos use (BAK-68).
+        let todayCalendar: Calendar = RepositoryContainer.useMock() ? Self.mockCalendar : .current
         // Widget mirroring is inert under the UI-test mock path: it would spawn the
         // widget extension (WidgetCenter reload) on every launch, adding
         // nondeterministic cross-process load to the UI suite (BAK-19).
@@ -68,6 +72,7 @@ struct AppShell: View {
             sessions: container.sessions,
             user: container.user,
             now: todayNow,
+            calendar: todayCalendar,
             // Start → fetches the scheduled workout by id and launches the active flow.
             onStartWorkout: { id in Task { @MainActor in
                 if let w = try? await container.workouts.fetchWorkout(id: id) {
