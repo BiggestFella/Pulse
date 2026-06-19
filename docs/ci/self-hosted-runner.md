@@ -57,7 +57,24 @@ tar xzf ./actions-runner-osx-arm64-2.335.1.tar.gz
 ```
 
 Accept the default labels — they include `self-hosted` and `macOS`, which is
-exactly what `runs-on: [self-hosted, macOS]` in `ci.yml` targets.
+exactly what `runs-on: [self-hosted, macOS]` in `ci.yml` targets. (`--unattended`
+skips the interactive prompts and just uses these defaults.)
+
+### Running runners for more than one repo on the same Mac
+
+Self-hosted runners are registered **per repository**, so a Mac that already
+runs a runner for another repo is *not* automatically Pulse's runner. Register
+Pulse's runner in its **own folder** so the two don't clobber each other:
+
+```bash
+mkdir actions-runner-pulse && cd actions-runner-pulse
+# ...download + extract as above, then:
+./config.sh --url https://github.com/BAKERSLCB/Pulse --token <FRESH_TOKEN> \
+  --unattended --name pulse-mac
+```
+
+To avoid per-repo setup entirely, put the repos under a GitHub organization and
+register the Mac once as an **org-level** runner instead.
 
 ## Run it as a service (recommended)
 
