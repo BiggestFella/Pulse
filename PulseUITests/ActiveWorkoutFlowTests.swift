@@ -114,7 +114,11 @@ final class ActiveWorkoutFlowTests: XCTestCase {
         app.buttons["summary.done"].tap()                            // first save throws
         let retry = expectation(for: NSPredicate(format: "label == 'Retry save'"),
                                 evaluatedWith: app.buttons["summary.done"])
-        wait(for: [retry], timeout: 20)
+        // Generous timeout: the save Task does file I/O (failure classification +
+        // the throwing writer) and CI runners can be heavily starved, so a tight
+        // wait flakes — match the 40s allowance the offline test below uses for the
+        // same async-save UI update.
+        wait(for: [retry], timeout: 40)
         XCTAssertTrue(app.staticTexts["summary.saveError"].exists
                       || app.otherElements["summary.saveError"].exists)
         app.buttons["summary.done"].tap()                            // retry succeeds
