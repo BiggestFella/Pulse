@@ -1,7 +1,7 @@
 -- Dev-only: import Leon's logged history from the Week 6-8 + Sheet2 tracker.
 -- Personal data -> NOT a migration. Run as DB owner in the dashboard (bypasses RLS).
 -- Sessions hang off a non-active 'Imported' program so History shows them as one-off
--- with sensible workout names. Catalog refs require 0005 + 0006 applied first.
+-- with sensible workout names. Catalog refs require 0005 + 0006 + 0011 applied first.
 -- Idempotent: clears prior imported sessions, then re-inserts (ON CONFLICT DO NOTHING).
 -- Dev user: 7816633c-c06f-476a-a8c5-08323c043d38
 
@@ -37,7 +37,9 @@ insert into sessions (id, user_id, workout_id, started_at, ended_at) values
   ('d31a3382-27a3-50b9-8f95-98d826859568', '7816633c-c06f-476a-a8c5-08323c043d38', '09186b96-908b-5bbb-938a-44917c03da3d', '2026-05-11 18:00:00+00', '2026-05-11 19:00:00+00'),
   ('954fb5f2-2b5c-5277-a67b-ea10f4acbc3d', '7816633c-c06f-476a-a8c5-08323c043d38', '09186b96-908b-5bbb-938a-44917c03da3d', '2026-05-13 18:00:00+00', '2026-05-13 19:00:00+00'),
   ('0da2f1ea-55d4-5141-9ce3-70f69782d620', '7816633c-c06f-476a-a8c5-08323c043d38', '49849008-770e-5800-90ea-bf84b7869035', '2026-05-15 18:00:00+00', '2026-05-15 19:00:00+00'),
-  ('ba9bc00c-1f49-5534-928d-36a8c9a5b9d7', '7816633c-c06f-476a-a8c5-08323c043d38', '9a87905f-3742-5c45-8b51-3c58d26ca41e', '2026-05-18 18:00:00+00', '2026-05-18 19:00:00+00')
+  ('ba9bc00c-1f49-5534-928d-36a8c9a5b9d7', '7816633c-c06f-476a-a8c5-08323c043d38', '9a87905f-3742-5c45-8b51-3c58d26ca41e', '2026-05-18 18:00:00+00', '2026-05-18 19:00:00+00'),
+  ('b543791a-1f34-5098-a8bd-2a0e681e7eef', '7816633c-c06f-476a-a8c5-08323c043d38', '35dba8e3-cc54-57fe-a41d-c17947950032', '2026-05-20 18:00:00+00', '2026-05-20 19:00:00+00'),
+  ('db49f465-a220-5a3c-ac2d-c31856f84cdc', '7816633c-c06f-476a-a8c5-08323c043d38', '9a87905f-3742-5c45-8b51-3c58d26ca41e', '2026-05-22 18:00:00+00', '2026-05-22 19:00:00+00')
 on conflict (id) do nothing;
 
 insert into session_sets (id, session_id, exercise_id, variation_id, reps, weight, type, "order") values
@@ -193,5 +195,21 @@ insert into session_sets (id, session_id, exercise_id, variation_id, reps, weigh
   ('be552619-4f2e-56d4-906e-e466661f189e', 'ba9bc00c-1f49-5534-928d-36a8c9a5b9d7', '701d981d-d69e-50b1-ab64-ebd02ff6839f', '2fe9381b-4ac7-521c-b55f-7f3bfb738700', 11, 35, 'working', 10),
   ('93b5158d-802c-5e08-9876-7755778218d7', 'ba9bc00c-1f49-5534-928d-36a8c9a5b9d7', 'bc9d1306-8fbe-563c-89eb-507ac516993d', 'bc43a620-3ac3-54dd-bcd5-9972e0512c06', 12, 60, 'working', 11),
   ('ef02bd71-5514-5ebe-a908-9dc704634b15', 'ba9bc00c-1f49-5534-928d-36a8c9a5b9d7', '1b15e740-6496-5756-919c-ee204447f564', '69d706ad-d1b8-5f90-8808-f2788742ba2f', 10, 50, 'working', 12),
-  ('49707558-6b71-5102-9730-3b04f21d0a31', 'ba9bc00c-1f49-5534-928d-36a8c9a5b9d7', '1b15e740-6496-5756-919c-ee204447f564', '69d706ad-d1b8-5f90-8808-f2788742ba2f', 10, 43, 'working', 13)
+  ('49707558-6b71-5102-9730-3b04f21d0a31', 'ba9bc00c-1f49-5534-928d-36a8c9a5b9d7', '1b15e740-6496-5756-919c-ee204447f564', '69d706ad-d1b8-5f90-8808-f2788742ba2f', 10, 43, 'working', 13),
+  ('ed3a492d-bc4e-5653-b00d-e3526bbfdfbe', 'b543791a-1f34-5098-a8bd-2a0e681e7eef', 'ba11b697-5f0a-4c8c-ab39-37669ec0d154', 'b07f79c3-53f7-5d93-a2d6-d1e8d1440482', 12, 40, 'working', 0),
+  ('8063c635-8e20-5c32-b3a5-67ae27005bbb', 'b543791a-1f34-5098-a8bd-2a0e681e7eef', 'ba11b697-5f0a-4c8c-ab39-37669ec0d154', 'b07f79c3-53f7-5d93-a2d6-d1e8d1440482', 10, 47.5, 'working', 1),
+  ('6a45639c-a701-5774-bf18-58d72f500870', 'b543791a-1f34-5098-a8bd-2a0e681e7eef', 'ba11b697-5f0a-4c8c-ab39-37669ec0d154', 'b07f79c3-53f7-5d93-a2d6-d1e8d1440482', 9, 60, 'working', 2),
+  ('258b0cb4-5508-5d79-9bb9-39bb533b3d74', 'b543791a-1f34-5098-a8bd-2a0e681e7eef', 'ba11b697-5f0a-4c8c-ab39-37669ec0d154', 'b07f79c3-53f7-5d93-a2d6-d1e8d1440482', 6, 65, 'working', 3),
+  ('933dc623-15ac-5e98-baa3-db25798ca5ca', 'b543791a-1f34-5098-a8bd-2a0e681e7eef', '4dd5a77d-9a77-561d-8cb3-fd94b6269425', 'e627f315-8730-5cb3-a457-bdaf3169a68a', 20, 15, 'working', 4),
+  ('f6e1b474-1b7d-57de-a02a-9d55976a0070', 'b543791a-1f34-5098-a8bd-2a0e681e7eef', '4dd5a77d-9a77-561d-8cb3-fd94b6269425', 'e627f315-8730-5cb3-a457-bdaf3169a68a', 12, 17.5, 'working', 5),
+  ('6df65037-7af6-5d24-8e7d-952e793e68e0', 'b543791a-1f34-5098-a8bd-2a0e681e7eef', '4dd5a77d-9a77-561d-8cb3-fd94b6269425', 'e627f315-8730-5cb3-a457-bdaf3169a68a', 11, 22.5, 'working', 6),
+  ('ffd91eaf-f7cf-5c32-850c-81a7fa64615b', 'b543791a-1f34-5098-a8bd-2a0e681e7eef', '4dd5a77d-9a77-561d-8cb3-fd94b6269425', 'e627f315-8730-5cb3-a457-bdaf3169a68a', 8, 25, 'working', 7),
+  ('191df63a-0084-5756-b831-4640390245a2', 'b543791a-1f34-5098-a8bd-2a0e681e7eef', '59d41db7-85fc-4749-9347-e14d086f18f5', 'fd5c570e-ce52-5ba8-95f7-a5444c1545be', 12, 27.5, 'working', 8),
+  ('53e06863-c493-59d3-a356-db3669f014e8', 'b543791a-1f34-5098-a8bd-2a0e681e7eef', '59d41db7-85fc-4749-9347-e14d086f18f5', 'fd5c570e-ce52-5ba8-95f7-a5444c1545be', 10, 30, 'working', 9),
+  ('b095a1dd-7860-523e-94ba-b93bfe2970c9', 'b543791a-1f34-5098-a8bd-2a0e681e7eef', '59d41db7-85fc-4749-9347-e14d086f18f5', 'fd5c570e-ce52-5ba8-95f7-a5444c1545be', 8, 32.5, 'working', 10),
+  ('fdd35d46-fed0-521f-b4ea-bba5829466a5', 'b543791a-1f34-5098-a8bd-2a0e681e7eef', '59d41db7-85fc-4749-9347-e14d086f18f5', 'fd5c570e-ce52-5ba8-95f7-a5444c1545be', 5, 35, 'working', 11),
+  ('2d4246d7-4d82-5cd9-af54-2db3a9656477', 'b543791a-1f34-5098-a8bd-2a0e681e7eef', 'd87769e4-6c75-5882-bc7a-3a737ddc755c', '4b047cea-b445-5052-85db-8dced4b8f5dc', 7, 54, 'working', 12),
+  ('98df10de-7cff-5a39-8998-bb9983ba3108', 'b543791a-1f34-5098-a8bd-2a0e681e7eef', 'd87769e4-6c75-5882-bc7a-3a737ddc755c', '4b047cea-b445-5052-85db-8dced4b8f5dc', 12, 40, 'working', 13),
+  ('3ad28e93-ad7a-56f1-9b6e-2fb343c7bd41', 'db49f465-a220-5a3c-ac2d-c31856f84cdc', '4d355a01-38b6-5b09-811f-38953f927648', '7ccc19ce-77b1-5d21-9a03-cff87b9ec977', 9, 40, 'working', 0),
+  ('b5721252-a7cc-5883-bf1a-b5de4c445f4d', 'db49f465-a220-5a3c-ac2d-c31856f84cdc', '4d355a01-38b6-5b09-811f-38953f927648', '7ccc19ce-77b1-5d21-9a03-cff87b9ec977', 7, 40, 'working', 1)
 on conflict (id) do nothing;

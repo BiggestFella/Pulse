@@ -47,6 +47,7 @@ Chest,Push-Up,Tricep,Bodyweight,FALSE
 Shoulders,Shoulder Press,Seated Machine,Machine,TRUE
 Shoulders,Shoulder Press,Standing Machine,Machine,FALSE
 Shoulders,Shoulder Press,DBs,Dumbbells,FALSE
+Shoulders,Shoulder Press,Smith,Smith Machine,FALSE
 Shoulders,Lateral Raise,DBs,Dumbbells,TRUE
 Shoulders,Lateral Raise,Single Arm Cable,Cable,FALSE
 Shoulders,Lateral Raise,Seated Machine,Machine,FALSE
