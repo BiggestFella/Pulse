@@ -14,7 +14,7 @@ final class ActiveWorkoutModel {
     enum SaveState: Equatable { case idle, saving, saved, pendingSync, failed(String) }
 
     // dependencies (flow-local repository protocols only — never Supabase)
-    private let exerciseRepo: SwapAlternativesProviding
+    private let exerciseRepo: SwapCatalogProviding
     private let historyRepo: HistoryRepository
     private let sessionWriter: SessionWriter
     private let restCue: RestCuePlaying
@@ -27,6 +27,12 @@ final class ActiveWorkoutModel {
     private(set) var doneSteps: Set<Int> = []
     private(set) var swaps: [Int: Exercise] = [:]
     private(set) var loggedSets: [Int: SessionSet] = [:]
+
+    // Full exercise catalog for the Swap picker (grouped by muscle). Loaded lazily
+    // when the sheet first opens; mirrors the builder's picker state.
+    private(set) var catalog: [BuilderCatalogGroup] = []
+    private(set) var catalogLoading = false
+    private(set) var catalogError: String? = nil
     private(set) var startedAt: Date = .now
     var activeSheet: ActiveSheet?
     /// false when no session is running (drives the app-shell takeover branch).
@@ -65,7 +71,7 @@ final class ActiveWorkoutModel {
     /// loaded or when no suggestion applies (no history / non-working set).
     private(set) var currentSuggestion: ProgressionSuggestion?
 
-    init(exerciseRepo: SwapAlternativesProviding,
+    init(exerciseRepo: SwapCatalogProviding,
          historyRepo: HistoryRepository,
          sessionWriter: SessionWriter,
          restCue: RestCuePlaying = NoopRestCueService(),
@@ -239,12 +245,42 @@ final class ActiveWorkoutModel {
         activeSheet = nil
     }
 
-    func alternatives(for exIdx: Int) async -> [Exercise] {
-        let current = workout.exercises[exIdx].exercise
-        let alts = (try? await exerciseRepo.alternatives(muscleGroup: current.muscleGroup)) ?? []
-        // The live catalog returns the whole muscle group (incl. the current exercise);
-        // never offer a swap-to-itself (BAK-42).
-        return alts.filter { $0.id != current.id }
+    /// Swap to a catalog exercise chosen in the picker. Resolves the id against the
+    /// loaded catalog; an unknown id is a no-op (the row came from that catalog).
+    func swap(exerciseIndex exIdx: Int, toCatalogID id: Exercise.ID) {
+        guard let exercise = catalogByID[id] else { return }
+        swap(exerciseIndex: exIdx, to: exercise)
+    }
+
+    /// Load the full exercise catalog for the Swap picker, grouped by muscle. Lazy:
+    /// the sheet calls this on first open. Errors surface inline with a retry.
+    func loadCatalog() async {
+        catalogLoading = true
+        catalogError = nil
+        do {
+            catalog = Self.group(try await exerciseRepo.catalog())
+        } catch {
+            catalogError = "Couldn't load exercises."
+        }
+        catalogLoading = false
+    }
+
+    /// Group a flat catalog by muscle, preserving first-appearance order (mirrors
+    /// the builder's picker grouping).
+    private static func group(_ exercises: [Exercise]) -> [BuilderCatalogGroup] {
+        var order: [String] = []
+        var byMuscle: [String: [Exercise]] = [:]
+        for ex in exercises {
+            if !order.contains(ex.muscleGroup) { order.append(ex.muscleGroup) }
+            byMuscle[ex.muscleGroup, default: []].append(ex)
+        }
+        return order.map { BuilderCatalogGroup(muscle: $0, exercises: byMuscle[$0] ?? []) }
+    }
+
+    /// All loaded catalog exercises by id, for resolving picker selections.
+    private var catalogByID: [Exercise.ID: Exercise] {
+        Dictionary(catalog.flatMap { $0.exercises }.map { ($0.id, $0) },
+                   uniquingKeysWith: { first, _ in first })
     }
 
     func history(for exIdx: Int) async -> [SessionSet] {
@@ -319,8 +355,15 @@ final class ActiveWorkoutModel {
         return currentStep.setIdx < ex.sets.count ? ex.sets[currentStep.setIdx] : nil
     }
 
+    /// The exercise currently shown for a slot — the swapped-in one if swapped,
+    /// else the planned exercise. Seeds the swap picker (its muscle group filter)
+    /// and self-dimming (its id).
+    func displayedExercise(forExercise exIdx: Int) -> Exercise {
+        swaps[exIdx] ?? workout.exercises[exIdx].exercise
+    }
+
     func displayName(forExercise exIdx: Int) -> String {
-        swaps[exIdx]?.name ?? workout.exercises[exIdx].exercise.name
+        displayedExercise(forExercise: exIdx).name
     }
 
     func isSwapped(_ exIdx: Int) -> Bool { swaps[exIdx] != nil }

@@ -369,23 +369,52 @@ final class ActiveWorkoutModelTests: XCTestCase {
         XCTAssertEqual(m.restTotal, 75, accuracy: 0.001)
     }
 
-    // BAK-42 — the live catalog returns the whole muscle group *including* the
-    // current exercise, so alternatives(for:) must filter it out (no swap-to-self).
-    // The mock's curated names masked this on the test path; assert it directly.
-    func testAlternativesExcludeCurrentExercise() async {
-        struct EchoSwaps: SwapAlternativesProviding {
-            let echo: Exercise
-            func alternatives(muscleGroup: String) async throws -> [Exercise] {
-                [echo, Exercise(name: "Other", muscleGroup: muscleGroup, variations: [])]
-            }
-        }
-        let current = ActiveWorkoutSample.workout.exercises[0].exercise
-        let m = ActiveWorkoutModel(exerciseRepo: EchoSwaps(echo: current),
+    // Swap now picks from the full catalog (the picker pre-filters to the current
+    // muscle group, with All/search to reach anything). Loading groups by muscle,
+    // preserving first-appearance order.
+    private struct StubCatalog: SwapCatalogProviding {
+        let exercises: [Exercise]
+        func catalog() async throws -> [Exercise] { exercises }
+    }
+
+    func testLoadCatalogGroupsByMuscle() async {
+        let stub = StubCatalog(exercises: [
+            Exercise(name: "Bench", muscleGroup: "Chest", variations: []),
+            Exercise(name: "Fly", muscleGroup: "Chest", variations: []),
+            Exercise(name: "Row", muscleGroup: "Back", variations: []),
+        ])
+        let m = ActiveWorkoutModel(exerciseRepo: stub,
                                    historyRepo: MockHistoryRepository(),
                                    sessionWriter: MockSessionWriter())
+        await m.loadCatalog()
+        XCTAssertEqual(m.catalog.map(\.muscle), ["Chest", "Back"])   // first-appearance order
+        XCTAssertEqual(m.catalog.first?.exercises.count, 2)
+        XCTAssertNil(m.catalogError)
+    }
+
+    // Swapping to a catalog id resolves the exercise and drives the displayed name,
+    // including across muscle groups (the point of "swap for any exercise").
+    func testSwapByCatalogIDUpdatesDisplayedExercise() async {
+        let target = Exercise(name: "Romanian Deadlift", muscleGroup: "Legs", variations: [])
+        let m = ActiveWorkoutModel(
+            exerciseRepo: StubCatalog(exercises: [
+                target, Exercise(name: "Bench", muscleGroup: "Chest", variations: []),
+            ]),
+            historyRepo: MockHistoryRepository(),
+            sessionWriter: MockSessionWriter())
         m.startWorkout(ActiveWorkoutSample.workout)
-        let alts = await m.alternatives(for: 0)
-        XCTAssertFalse(alts.contains { $0.id == current.id }, "must not offer swap-to-self")
-        XCTAssertTrue(alts.contains { $0.name == "Other" }, "real same-group alternatives still returned")
+        await m.loadCatalog()
+        XCTAssertFalse(m.isSwapped(0))
+        m.swap(exerciseIndex: 0, toCatalogID: target.id)
+        XCTAssertTrue(m.isSwapped(0))
+        XCTAssertEqual(m.displayName(forExercise: 0), "Romanian Deadlift")
+        XCTAssertEqual(m.displayedExercise(forExercise: 0).id, target.id)
+    }
+
+    func testSwapByUnknownCatalogIDIsNoOp() async {
+        let m = started()
+        await m.loadCatalog()
+        m.swap(exerciseIndex: 0, toCatalogID: UUID())   // not in catalog
+        XCTAssertFalse(m.isSwapped(0))
     }
 }

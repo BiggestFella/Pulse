@@ -9,11 +9,13 @@ final class ActiveWorkoutMocksTests: XCTestCase {
         XCTAssertTrue(w.exercises.flatMap(\.sets).contains { $0.type == .failure })
     }
 
-    func testAlternativesReturnsSameMuscleGroup() async throws {
+    func testCatalogSpansMultipleMuscleGroups() async throws {
         let repo = MockSwapAlternativesRepository()
-        let alts = try await repo.alternatives(muscleGroup: "Chest")
-        XCTAssertFalse(alts.isEmpty)
-        XCTAssertTrue(alts.allSatisfy { $0.muscleGroup == "Chest" })
+        let all = try await repo.catalog()
+        XCTAssertFalse(all.isEmpty)
+        // More than one muscle group so the picker's "All" / search reach beyond
+        // the current exercise's group.
+        XCTAssertGreaterThan(Set(all.map(\.muscleGroup)).count, 1)
     }
 
     func testHistoryReturnsRecentSetsForExercise() async throws {
