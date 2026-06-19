@@ -5,15 +5,27 @@ on:
     branches: [main]
 jobs:
   build-test:
-    runs-on: macos-15
+    # Self-hosted runner on a trusted Mac — see docs/ci/self-hosted-runner.md
+    # for how to register it. The runner advertises `self-hosted` + `macOS`
+    # automatically at config time, so this label set targets only our machine.
+    # NOTE: only safe because this repo is PRIVATE — never point a self-hosted
+    # runner at a public repo (fork PRs would run arbitrary code on the Mac).
+    runs-on: [self-hosted, macOS]
     steps:
       - uses: actions/checkout@v4
-      - name: Select latest stable Xcode
-        uses: maxim-lobanov/setup-xcode@v1
-        with:
-          xcode-version: latest-stable
+      - name: Show toolchain
+        # On a self-hosted Mac we build with whatever Xcode `xcode-select` points
+        # at (you manage that on the runner), unlike GitHub-hosted images that
+        # ship many Xcodes for setup-xcode to choose from. Print it up front so a
+        # missing/incorrect Xcode is obvious in the log instead of a cryptic
+        # xcodebuild failure later.
+        run: |
+          xcode-select -p
+          xcodebuild -version
       - name: Install XcodeGen
-        run: brew install xcodegen
+        # Idempotent: self-hosted runners persist between jobs, so skip the slow,
+        # noisy brew call when xcodegen is already installed.
+        run: which xcodegen >/dev/null 2>&1 || brew install xcodegen
       - name: Provision Secrets (gitignored; CI runs the mock data path)
         # project.yml points Debug/Release config files at Secrets.xcconfig,
         # which is gitignored. Tests use the in-memory mock (-uiMock), so the
