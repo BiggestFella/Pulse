@@ -5,13 +5,12 @@ on:
     branches: [main]
 jobs:
   build-test:
-    runs-on: macos-15
+    # Self-hosted macOS runner (your Mac): bypasses GitHub-hosted macOS minutes and
+    # the account spending limit. Uses the Mac's already-selected Xcode, so the
+    # GitHub-image-specific setup-xcode action is intentionally dropped.
+    runs-on: [self-hosted, macOS]
     steps:
       - uses: actions/checkout@v4
-      - name: Select latest stable Xcode
-        uses: maxim-lobanov/setup-xcode@v1
-        with:
-          xcode-version: latest-stable
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Provision Secrets (gitignored; CI runs the mock data path)
