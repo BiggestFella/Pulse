@@ -5,7 +5,7 @@ import Foundation
 /// stub) so UI tests can assert the right push happened.
 enum LibraryRoute: Hashable {
     case exerciseDetail(id: String)
-    case programDetail(folderID: String)
+    case programDetail(programID: UUID, name: String)
     case folderDetail(folderID: UUID, name: String)
     case workoutDetail(id: UUID, name: String)
     case createWizard
@@ -18,7 +18,7 @@ enum LibraryRoute: Hashable {
     var marker: String {
         switch self {
         case .exerciseDetail(let id): return "exdetail:\(id)"
-        case .programDetail(let id):  return "program:\(id)"
+        case .programDetail(let id, _): return "program:\(id)"
         case .folderDetail(let id, _): return "folder:\(id)"
         case .workoutDetail(let id, _): return "workoutDetail:\(id)"
         case .createWizard:           return "wizard:workout"

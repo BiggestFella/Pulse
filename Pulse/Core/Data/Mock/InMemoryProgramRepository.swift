@@ -25,4 +25,10 @@ struct InMemoryProgramRepository: ProgramRepository {
     func deleteProgram(id: Program.ID) async throws {
         try await store.gate(); store.programs.removeAll { $0.id == id }
     }
+    func setActiveProgram(id: Program.ID) async throws {
+        try await store.gate()
+        for i in store.programs.indices {
+            store.programs[i].isActive = (store.programs[i].id == id)
+        }
+    }
 }
