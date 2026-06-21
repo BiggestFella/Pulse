@@ -13,7 +13,10 @@ protocol HealthService {
     func authorizationState() -> HealthAuthState
 
     /// Prompt for read (steps, bodyweight) + write (workouts, bodyweight) access.
-    /// Returns false when Health is unavailable or the request couldn't be made.
+    /// Returns `true` once the permission sheet has been presented without error — NOT
+    /// that access was granted: iOS deliberately hides read-authorization status, so
+    /// callers attempt a read and degrade to empty. Returns `false` only when Health is
+    /// unavailable or the request itself couldn't be made.
     @discardableResult
     func requestAuthorization() async -> Bool
 

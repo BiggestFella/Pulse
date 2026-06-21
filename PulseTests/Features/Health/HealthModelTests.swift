@@ -40,13 +40,19 @@ final class HealthModelTests: XCTestCase {
         XCTAssertEqual(model.phase, .loaded)
     }
 
-    func testConnectStaysOnNeedsAuthWhenDeclined() async {
-        // Available, but the user declines sharing: requestAuthorization returns false.
-        let svc = MockHealthService(available: true, state: .denied)
+    func testConnectWithDeclinedSharingLoadsEmpty() async {
+        // The user declines at the permission sheet. Real HealthKit never reports a
+        // read denial — the prompt just "completes" — so connect() proceeds to load
+        // and reads come back empty. We surface an honest empty `.loaded` state (the
+        // section hints guide the user) rather than pretending we detected the decline.
+        let svc = MockHealthService(state: .notDetermined)
+        svc.grantsOnRequest = false
         let model = HealthModel(health: svc)
         await model.connect()
         XCTAssertTrue(svc.didRequestAuthorization)
-        XCTAssertEqual(model.phase, .needsAuth)
+        XCTAssertEqual(model.phase, .loaded)
+        XCTAssertFalse(model.hasSteps)
+        XCTAssertFalse(model.hasWeight)
     }
 
     func testErrorWhenReadsThrow() async {

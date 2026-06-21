@@ -13,6 +13,9 @@ final class MockHealthService: HealthService {
     var readError: Error?
     /// When set, `saveWorkout` throws it — drives the export "best-effort" path.
     var saveError: Error?
+    /// Simulates the user's choice at the permission sheet: when false, a
+    /// `.notDetermined` service resolves to `.denied` on request (i.e. a decline).
+    var grantsOnRequest = true
 
     private(set) var didRequestAuthorization = false
     private(set) var savedWorkouts: [(start: Date, end: Date)] = []
@@ -35,12 +38,15 @@ final class MockHealthService: HealthService {
     func requestAuthorization() async -> Bool {
         didRequestAuthorization = true
         guard available else { return false }
-        if state == .notDetermined { state = .authorized }
-        return state == .authorized
+        if state == .notDetermined { state = grantsOnRequest ? .authorized : .denied }
+        // Mirrors real HealthKit: the prompt completes without error regardless of
+        // what the user chose (read grants are undiscoverable), so this is `true`.
+        return true
     }
 
     func steps(on date: Date) async throws -> Int {
         if let readError { throw readError }
+        guard state != .denied else { return 0 }   // denied → no read access
         let cal = Calendar.current
         return stepsByDay.first { cal.isDate($0.date, inSameDayAs: date) }?.steps
             ?? stepsByDay.last?.steps ?? 0
@@ -48,16 +54,19 @@ final class MockHealthService: HealthService {
 
     func dailySteps(lastDays days: Int) async throws -> [DaySteps] {
         if let readError { throw readError }
+        guard state != .denied else { return [] }
         return Array(stepsByDay.suffix(days))
     }
 
     func latestBodyweight() async throws -> BodyweightSample? {
         if let readError { throw readError }
+        guard state != .denied else { return nil }
         return weights.last
     }
 
     func bodyweightHistory(lastDays days: Int) async throws -> [BodyweightSample] {
         if let readError { throw readError }
+        guard state != .denied else { return [] }
         return weights
     }
 

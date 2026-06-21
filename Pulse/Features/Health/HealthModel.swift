@@ -12,8 +12,12 @@ final class HealthModel {
     private(set) var phase: Phase = .loading
     private(set) var stepsToday: Int = 0
     private(set) var stepDays: [DaySteps] = []
-    private(set) var latestWeight: BodyweightSample?
     private(set) var weightHistory: [BodyweightSample] = []
+    /// The latest weight is the most recent sample *within the loaded window*, so the
+    /// headline figure and the trend chart can never disagree (they share one source).
+    var latestWeight: BodyweightSample? { weightHistory.last }
+    /// Weight-chart scaling, precomputed once per load instead of per bar.
+    private var weightScale: (bottom: Double, span: Double)?
 
     /// Device-level "export workouts to Health" switch, persisted on every change.
     var workoutSyncEnabled: Bool {
@@ -51,10 +55,15 @@ final class HealthModel {
     private func refresh() async {
         phase = .loading
         do {
-            stepsToday = try await health.steps(on: Date())
-            stepDays = try await health.dailySteps(lastDays: 7)
-            latestWeight = try await health.latestBodyweight()
-            weightHistory = try await health.bodyweightHistory(lastDays: 90)
+            // Independent reads — start them together so the live HealthKit path pays
+            // the slowest single query, not the sum of all of them.
+            async let stepsTodayValue = health.steps(on: Date())
+            async let stepDaysValue = health.dailySteps(lastDays: 7)
+            async let weightHistoryValue = health.bodyweightHistory(lastDays: 90)
+            stepsToday = try await stepsTodayValue
+            stepDays = try await stepDaysValue
+            weightHistory = try await weightHistoryValue
+            weightScale = Self.computeWeightScale(weightHistory)
             phase = .loaded
         } catch {
             phase = .error
@@ -75,12 +84,20 @@ final class HealthModel {
         return String(format: "%.1f", kg)
     }
     /// Normalized 0...1 bar height for a weight sample, scaled across the visible
-    /// range with headroom so small day-to-day fluctuations stay legible.
+    /// range with headroom so small day-to-day fluctuations stay legible. Uses the
+    /// scale computed once at load (`weightScale`), so charting is O(n), not O(n²).
     func weightBarFraction(_ sample: BodyweightSample) -> Double {
-        let values = weightHistory.map(\.kg)
-        guard let lo = values.min(), let hi = values.max(), hi > lo else { return 1 }
+        guard let scale = weightScale else { return 1 }
+        return (sample.kg - scale.bottom) / scale.span
+    }
+
+    /// Min-with-headroom (`bottom`) and the span up to the max; `nil` when there's
+    /// nothing to scale (empty history or a single flat value → bars render full).
+    private static func computeWeightScale(_ samples: [BodyweightSample]) -> (bottom: Double, span: Double)? {
+        let values = samples.map(\.kg)
+        guard let lo = values.min(), let hi = values.max(), hi > lo else { return nil }
         let pad = (hi - lo) * 0.15
         let bottom = lo - pad
-        return (sample.kg - bottom) / (hi - bottom)
+        return (bottom, hi - bottom)
     }
 }

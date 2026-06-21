@@ -110,7 +110,26 @@ final class HealthKitService: HealthService {
     }
 
     func latestBodyweight() async throws -> BodyweightSample? {
-        try await bodyweightHistory(lastDays: 3650).last
+        #if canImport(HealthKit)
+        guard let type = HKObjectType.quantityType(forIdentifier: .bodyMass) else { return nil }
+        // Bounded query: ask HealthKit for the single most-recent sample rather than
+        // pulling years of history just to take the last element.
+        let sort = NSSortDescriptor(key: HKSampleSortIdentifierEndDate, ascending: false)
+        return try await withCheckedThrowingContinuation { cont in
+            let query = HKSampleQuery(sampleType: type, predicate: nil,
+                                      limit: 1, sortDescriptors: [sort]) { _, samples, error in
+                if let error { cont.resume(throwing: error); return }
+                let sample = (samples as? [HKQuantitySample])?.first.map {
+                    BodyweightSample(date: $0.endDate,
+                                     kg: $0.quantity.doubleValue(for: .gramUnit(with: .kilo)))
+                }
+                cont.resume(returning: sample)
+            }
+            store.execute(query)
+        }
+        #else
+        return nil
+        #endif
     }
 
     func bodyweightHistory(lastDays days: Int) async throws -> [BodyweightSample] {

@@ -51,9 +51,9 @@ struct HealthView: View {
 
     private var stepsSection: some View {
         VStack(alignment: .leading, spacing: theme.spacing[2]) {
-            eyebrow("STEPS")
+            Eyebrow("STEPS")
             VStack(alignment: .leading, spacing: theme.spacing[3]) {
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: theme.spacing[0]) {
                     Text(model.stepsTodayDisplay)
                         .font(PulseFont.oswald("Oswald-Bold", size: 40))
                         .foregroundStyle(theme.ink)
@@ -63,17 +63,8 @@ struct HealthView: View {
                         .foregroundStyle(theme.inkSoft)
                 }
                 if model.hasSteps {
-                    HStack(alignment: .bottom, spacing: 4) {
-                        ForEach(Array(model.stepDays.enumerated()), id: \.element.id) { idx, day in
-                            let isToday = idx == model.stepDays.count - 1
-                            RoundedRectangle(cornerRadius: 3)
-                                .fill(isToday ? theme.accent2 : theme.accent.opacity(0.6))
-                                .frame(maxWidth: .infinity)
-                                .frame(height: max(CGFloat(model.stepBarFraction(day)) * 72, 3))
-                        }
-                    }
-                    .frame(height: 72)
-                    .accessibilityIdentifier("health.stepsChart")
+                    MiniBarChart(fractions: model.stepDays.map { model.stepBarFraction($0) })
+                        .accessibilityIdentifier("health.stepsChart")
                 } else {
                     Text("No step data in the last 7 days.")
                         .pulseStyle(.rowSub)
@@ -90,24 +81,15 @@ struct HealthView: View {
 
     private var weightSection: some View {
         VStack(alignment: .leading, spacing: theme.spacing[2]) {
-            eyebrow("BODYWEIGHT · KG")
+            Eyebrow("BODYWEIGHT · KG")
             VStack(alignment: .leading, spacing: theme.spacing[3]) {
                 if model.hasWeight {
                     Text(model.latestWeightDisplay)
                         .font(PulseFont.oswald("Oswald-Bold", size: 40))
                         .foregroundStyle(theme.ink)
                         .accessibilityIdentifier("health.latestWeight")
-                    HStack(alignment: .bottom, spacing: 4) {
-                        ForEach(Array(model.weightHistory.enumerated()), id: \.element.id) { idx, s in
-                            let isLast = idx == model.weightHistory.count - 1
-                            RoundedRectangle(cornerRadius: 3)
-                                .fill(isLast ? theme.accent2 : theme.accent.opacity(0.6))
-                                .frame(maxWidth: .infinity)
-                                .frame(height: max(CGFloat(model.weightBarFraction(s)) * 72, 3))
-                        }
-                    }
-                    .frame(height: 72)
-                    .accessibilityIdentifier("health.weightChart")
+                    MiniBarChart(fractions: model.weightHistory.map { model.weightBarFraction($0) })
+                        .accessibilityIdentifier("health.weightChart")
                 } else {
                     Text("No bodyweight in Apple Health yet. Log it in the Health app or with a connected scale.")
                         .pulseStyle(.rowSub)
@@ -124,16 +106,14 @@ struct HealthView: View {
 
     private var syncSection: some View {
         VStack(alignment: .leading, spacing: theme.spacing[2]) {
-            eyebrow("APPLE HEALTH")
-            VStack(spacing: 0) {
-                PreferenceToggleRow(label: "Sync workouts to Apple Health", isOn: Binding(
-                    get: { model.workoutSyncEnabled },
-                    set: { model.workoutSyncEnabled = $0 }))
-                    .accessibilityIdentifier("health.toggle.syncWorkouts")
-            }
-            .background(theme.surface, in: RoundedRectangle(cornerRadius: theme.radiusCard))
-            .overlay(RoundedRectangle(cornerRadius: theme.radiusCard)
-                .stroke(theme.inkFaint, lineWidth: 1.5))
+            Eyebrow("APPLE HEALTH")
+            PreferenceToggleRow(label: "Sync workouts to Apple Health", isOn: Binding(
+                get: { model.workoutSyncEnabled },
+                set: { model.workoutSyncEnabled = $0 }))
+                .accessibilityIdentifier("health.toggle.syncWorkouts")
+                .background(theme.surface, in: RoundedRectangle(cornerRadius: theme.radiusCard))
+                .overlay(RoundedRectangle(cornerRadius: theme.radiusCard)
+                    .stroke(theme.inkFaint, lineWidth: 1.5))
             Text("Finished workouts are saved to the Health app so they count toward your Activity rings.")
                 .pulseStyle(.rowSub)
                 .foregroundStyle(theme.inkSoft)
@@ -161,7 +141,7 @@ struct HealthView: View {
 
     private var unavailableState: some View {
         VStack(spacing: theme.spacing[2]) {
-            eyebrow("HEALTH UNAVAILABLE")
+            Eyebrow("HEALTH UNAVAILABLE")
             Text("Apple Health isn't available on this device.")
                 .pulseStyle(.rowSub)
                 .foregroundStyle(theme.inkSoft)
@@ -182,10 +162,6 @@ struct HealthView: View {
         }
         .frame(maxWidth: .infinity, minHeight: 200)
         .accessibilityIdentifier("health.error")
-    }
-
-    private func eyebrow(_ text: String) -> some View {
-        Text(text).pulseStyle(.eyebrow).foregroundStyle(theme.inkSoft)
     }
 }
 
