@@ -14,6 +14,7 @@ struct BuilderExercise: Identifiable, Equatable {
     var exercise: Exercise
     var variationID: Variation.ID?
     var supersetGroup: String?
+    var tempo: Tempo? = nil
     var sets: [SetSpec]
 
     /// Working-set reps joined by "-", e.g. "8-10-10".
