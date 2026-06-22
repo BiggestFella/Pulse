@@ -139,6 +139,7 @@ struct ActiveSetView: View {
     private var eyebrowText: String {
         var s = exercise.exercise.muscleGroup.uppercased()
         if let label = step.ssLabel(in: model.workout) { s += " · \(label)" }
+        if let tempo = exercise.tempo { s += " · TEMPO \(tempo.display)" }
         if model.isSwapped(exIdx) { s += " · SWAPPED" }
         return s
     }
