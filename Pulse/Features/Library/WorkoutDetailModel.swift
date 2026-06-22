@@ -7,6 +7,7 @@ struct WorkoutDetailRow: Identifiable, Equatable {
     let exerciseName: String
     let variationName: String
     let setSummary: String  // e.g. "4 sets · 12·10·8·6"
+    let tempo: String?      // we.tempo?.display, e.g. "3·1·1·0"; nil when unset
 }
 
 /// Read-only detail for a saved workout, with a Start action that hands the
@@ -69,6 +70,7 @@ final class WorkoutDetailModel {
             id: we.id,
             exerciseName: we.exercise.name,
             variationName: variation?.name ?? "",
-            setSummary: summary)
+            setSummary: summary,
+            tempo: we.tempo?.display)
     }
 }
