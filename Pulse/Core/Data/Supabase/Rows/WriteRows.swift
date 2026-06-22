@@ -75,10 +75,11 @@ struct WorkoutExerciseWriteRow: Encodable {
     let exerciseId: UUID
     let variationId: UUID?
     let supersetGroup: String?
+    let tempo: String?
     let order: Int
 
     enum CodingKeys: String, CodingKey {
-        case id, workoutId, exerciseId, variationId, supersetGroup, order
+        case id, workoutId, exerciseId, variationId, supersetGroup, tempo, order
     }
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
@@ -87,6 +88,7 @@ struct WorkoutExerciseWriteRow: Encodable {
         try c.encode(exerciseId, forKey: .exerciseId)
         try c.encode(variationId, forKey: .variationId)       // null when nil
         try c.encode(supersetGroup, forKey: .supersetGroup)   // null when nil
+        try c.encode(tempo, forKey: .tempo)                   // null when nil
         try c.encode(order, forKey: .order)
     }
 }
@@ -127,7 +129,8 @@ struct WorkoutGraphWriter {
         for (exIndex, we) in workout.exercises.enumerated() {
             exerciseRows.append(WorkoutExerciseWriteRow(
                 id: we.id, workoutId: workout.id, exerciseId: we.exercise.id,
-                variationId: we.variationID, supersetGroup: we.supersetGroup, order: exIndex))
+                variationId: we.variationID, supersetGroup: we.supersetGroup,
+                tempo: we.tempo?.canonical, order: exIndex))
             for (setIndex, spec) in we.sets.enumerated() {
                 setRows.append(SetSpecWriteRow(
                     id: spec.id, workoutExerciseId: we.id, reps: spec.reps,

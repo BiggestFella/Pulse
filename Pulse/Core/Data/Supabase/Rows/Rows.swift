@@ -92,6 +92,7 @@ struct WorkoutExerciseRow: Codable {
     let exerciseId: UUID
     let variationId: UUID?
     let supersetGroup: String?
+    let tempo: String?                // canonical "E-PB-C-PT" or NULL (no tempo)
     let order: Int
     let exercises: ExerciseRow?       // embed: exercises(*,variations(*)) — to-one parent
     let setSpecs: [SetSpecRow]?        // embed: set_specs(*)
@@ -102,6 +103,7 @@ struct WorkoutExerciseRow: Codable {
         return WorkoutExercise(
             id: id, exercise: exercise, variationID: variationId,
             supersetGroup: supersetGroup,
+            tempo: tempo.flatMap(Tempo.init(canonical:)),   // malformed/NULL → nil
             sets: (setSpecs ?? []).sorted { $0.order < $1.order }.map { $0.toModel() })
     }
 }
