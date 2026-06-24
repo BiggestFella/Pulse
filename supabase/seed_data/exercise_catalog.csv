@@ -2,9 +2,12 @@ muscle_group,exercise,variation,equipment,is_default
 Legs,Leg Extension,Standard,Machine,TRUE
 Legs,Leg Extension,Lengthened,Machine,FALSE
 Legs,Leg Extension,Single Leg,Machine,FALSE
-Legs,Leg Press,Mid Stance,Machine,TRUE
-Legs,Leg Press,Wide Stance,Machine,FALSE
-Legs,Leg Press,Narrow Stance,Machine,FALSE
+Legs,Vertical Leg Press,Mid Stance,Machine,TRUE
+Legs,Vertical Leg Press,Wide Stance,Machine,FALSE
+Legs,Vertical Leg Press,Narrow Stance,Machine,FALSE
+Legs,Horizontal Leg Press,Mid Stance,Machine,TRUE
+Legs,Horizontal Leg Press,Wide Stance,Machine,FALSE
+Legs,Horizontal Leg Press,Narrow Stance,Machine,FALSE
 Legs,Calf Raise,Standing,Machine,TRUE
 Legs,Calf Raise,Seated,Machine,FALSE
 Legs,Calf Raise,Leg Press,Machine,FALSE
