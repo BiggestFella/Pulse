@@ -19,6 +19,10 @@ final class RepositoryContainer {
     let user: any UserRepository
     let settings: any SettingsRepository
     let folders: any FolderRepository
+    /// Apple Health seam: pulls in steps + bodyweight and exports finished workouts.
+    /// Mock path uses the no-op (Health reads as unavailable) so `-uiMock`/preview
+    /// runs are unchanged; the live path uses the real HealthKit-backed service.
+    let health: any HealthService
     /// Persists finished active-workout sessions (the active flow writes here).
     /// Always a `BufferedSessionWriter` so a finished workout survives flaky
     /// connectivity (BAK-32) — it buffers to `pendingStore` and flushes on reconnect.
@@ -77,6 +81,9 @@ final class RepositoryContainer {
             }
             baseWriter = writer
             authGateway = nil
+            // No-op on the mock path: Health reads as unavailable so the Today steps
+            // tile stays hidden and UI-test layout is unaffected.
+            health = NoopHealthService()
         } else {
             let config: AppConfig
             if let loaded = try? AppConfig.fromBundle() {
@@ -97,7 +104,11 @@ final class RepositoryContainer {
             folders = SupabaseFolderRepository(client: client)
             user = SupabaseUserRepository(client: client)
             settings = SupabaseSettingsRepository(client: client)
-            baseWriter = SupabaseSessionWriter(client: client)
+            health = HealthKitService()
+            // Mirror finished sessions to Apple Health (best-effort, opt-in) before
+            // the canonical save is buffered, so a successful save exports exactly once.
+            baseWriter = HealthExportingSessionWriter(
+                wrapping: SupabaseSessionWriter(client: client), health: health)
         }
 
         let buffered = BufferedSessionWriter(wrapping: baseWriter, store: store, monitor: monitor)
