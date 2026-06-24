@@ -23,7 +23,7 @@ struct AppShell: View {
         // Live path uses the real catalog (swaps) + session log (progression); the
         // `-uiMock` path keeps the deterministic mocks for tests/previews (BAK-42).
         let useMock = RepositoryContainer.useMock()
-        let swaps: SwapAlternativesProviding = useMock
+        let swaps: SwapCatalogProviding = useMock
             ? MockSwapAlternativesRepository()
             : CatalogSwapAlternatives(exercises: container.exercises)
         let history: HistoryRepository = useMock

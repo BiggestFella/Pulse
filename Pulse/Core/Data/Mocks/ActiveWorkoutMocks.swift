@@ -50,19 +50,20 @@ enum ActiveWorkoutSample {
         ])
 }
 
-struct MockSwapAlternativesRepository: SwapAlternativesProviding {
-    func alternatives(muscleGroup: String) async throws -> [Exercise] {
-        switch muscleGroup {
-        case "Chest":
-            return [Exercise(name: "Barbell Bench", muscleGroup: "Chest", variations: []),
-                    Exercise(name: "Cable Fly", muscleGroup: "Chest", variations: []),
-                    Exercise(name: "Pec Deck", muscleGroup: "Chest", variations: [])]
-        case "Triceps":
-            return [Exercise(name: "Skullcrusher", muscleGroup: "Triceps", variations: []),
-                    Exercise(name: "Overhead Ext.", muscleGroup: "Triceps", variations: [])]
-        default:
-            return [Exercise(name: "Alt \(muscleGroup)", muscleGroup: muscleGroup, variations: [])]
-        }
+struct MockSwapAlternativesRepository: SwapCatalogProviding {
+    /// A multi-muscle catalog so the Swap picker shows several groups and
+    /// "All" / search reach exercises outside the current exercise's group.
+    func catalog() async throws -> [Exercise] {
+        [Exercise(name: "Barbell Bench", muscleGroup: "Chest", variations: []),
+         Exercise(name: "Cable Fly", muscleGroup: "Chest", variations: []),
+         Exercise(name: "Pec Deck", muscleGroup: "Chest", variations: []),
+         Exercise(name: "Skullcrusher", muscleGroup: "Triceps", variations: []),
+         Exercise(name: "Overhead Ext.", muscleGroup: "Triceps", variations: []),
+         Exercise(name: "Lateral Raise", muscleGroup: "Shoulders", variations: []),
+         Exercise(name: "Lat Pulldown", muscleGroup: "Back", variations: []),
+         Exercise(name: "Barbell Row", muscleGroup: "Back", variations: []),
+         Exercise(name: "Back Squat", muscleGroup: "Legs", variations: []),
+         Exercise(name: "Romanian Deadlift", muscleGroup: "Legs", variations: [])]
     }
 }
 

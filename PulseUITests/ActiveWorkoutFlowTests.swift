@@ -114,7 +114,11 @@ final class ActiveWorkoutFlowTests: XCTestCase {
         app.buttons["summary.done"].tap()                            // first save throws
         let retry = expectation(for: NSPredicate(format: "label == 'Retry save'"),
                                 evaluatedWith: app.buttons["summary.done"])
-        wait(for: [retry], timeout: 20)
+        // Generous timeout: the save Task does file I/O (failure classification +
+        // the throwing writer) and CI runners can be heavily starved, so a tight
+        // wait flakes — match the 40s allowance the offline test below uses for the
+        // same async-save UI update.
+        wait(for: [retry], timeout: 40)
         XCTAssertTrue(app.staticTexts["summary.saveError"].exists
                       || app.otherElements["summary.saveError"].exists)
         app.buttons["summary.done"].tap()                            // retry succeeds
@@ -149,13 +153,20 @@ final class ActiveWorkoutFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["today.pendingSync"].waitForExistence(timeout: 40))
     }
 
-    // AC11 — swap shows the swapped eyebrow.
+    // AC11 — swapping opens the full-catalog picker and applies the chosen
+    // exercise, surfacing the SWAPPED eyebrow. Tapping "All" first browses the
+    // whole catalog (not just the current muscle group), so this also covers
+    // swapping for an exercise from a different muscle group. Date-independent:
+    // the tapped row is always present in the mock catalog regardless of which
+    // weekday-resolved workout is running (BAK-64).
     func testSwapShowsSwappedEyebrow() {
         let app = launch()
         startAndBegin(app)
         app.buttons["active.chip.swap"].tap()
-        XCTAssertTrue(app.buttons["swap.alt.0"].waitForExistence(timeout: 3))
-        app.buttons["swap.alt.0"].tap()
+        XCTAssertTrue(app.buttons["picker-filter-All"].waitForExistence(timeout: 3))
+        app.buttons["picker-filter-All"].tap()                       // browse the whole catalog
+        XCTAssertTrue(app.buttons["picker-row-Back Squat"].waitForExistence(timeout: 3))
+        app.buttons["picker-row-Back Squat"].tap()
         let swapped = expectation(for: NSPredicate(format: "label CONTAINS 'SWAPPED'"),
                                   evaluatedWith: app.staticTexts["active.eyebrow"])
         wait(for: [swapped], timeout: 3)

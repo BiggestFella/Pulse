@@ -36,8 +36,13 @@ struct ActiveWorkoutFlowView: View {
                 case .jump:    JumpSheet(model: model)
                 }
             }
-            .presentationDetents([.medium, .large])
-            .presentationCornerRadius(26)
+            // The Swap sheet hosts the full exercise picker (its own grabber +
+            // rounded shell), so it takes the large detent with no system
+            // indicator and a corner radius matching the picker's clipped shell;
+            // History / Jump keep the lighter medium-or-large treatment.
+            .presentationDetents(sheet == .swap ? [.large] : [.medium, .large])
+            .presentationDragIndicator(sheet == .swap ? .hidden : .automatic)
+            .presentationCornerRadius(sheet == .swap ? theme.radiusSheet : 26)
         }
         // The controller is a projection of engine state. Every field of the
         // pushed ContentState derives from one of the values observed below

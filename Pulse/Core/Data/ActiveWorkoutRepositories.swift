@@ -6,9 +6,12 @@ import Foundation
 // catalog doesn't carry), so it uses these small flow-local protocols instead of
 // colliding with the BAK-6 names.
 
-/// Same-muscle-group alternatives for the Swap sheet.
-protocol SwapAlternativesProviding {
-    func alternatives(muscleGroup: String) async throws -> [Exercise]
+/// The exercise catalog backing the Swap sheet. The sheet shows the full picker
+/// pre-filtered to the current exercise's muscle group (related lifts first),
+/// with search / "All" to swap for *any* exercise — so the flow needs the whole
+/// catalog, not just one muscle group.
+protocol SwapCatalogProviding {
+    func catalog() async throws -> [Exercise]
 }
 
 /// Recent logged sets for the History sheet.
@@ -25,14 +28,15 @@ protocol SessionWriter {
 // MARK: - Real adapters (BAK-42)
 //
 // Bridge the canonical BAK-6 repositories to the flow-local protocols so the live
-// (non-mock) active session uses real swap alternatives + logged-set history. The
+// (non-mock) active session uses the real swap catalog + logged-set history. The
 // mock impls in `ActiveWorkoutMocks` stay for the `-uiMock` / preview / test path.
 
-/// Swap alternatives from the real catalog: same-muscle-group exercises.
-struct CatalogSwapAlternatives: SwapAlternativesProviding {
+/// Swap catalog from the real `ExerciseRepository`: the full exercise catalog,
+/// which the Swap picker groups by muscle and filters/searches.
+struct CatalogSwapAlternatives: SwapCatalogProviding {
     let exercises: any ExerciseRepository
-    func alternatives(muscleGroup: String) async throws -> [Exercise] {
-        try await exercises.fetchExercises(muscleGroup: muscleGroup)
+    func catalog() async throws -> [Exercise] {
+        try await exercises.fetchCatalog()
     }
 }
 

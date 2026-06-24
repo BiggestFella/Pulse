@@ -3,15 +3,17 @@ import XCTest
 
 @MainActor
 final class ActiveWorkoutRealAdaptersTests: XCTestCase {
-    // BAK-42 — CatalogSwapAlternatives bridges the real ExerciseRepository to the
-    // flow's SwapAlternativesProviding: same-muscle-group exercises.
-    func testSwapAdapterReturnsSameMuscleGroupExercises() async throws {
+    // CatalogSwapAlternatives bridges the real ExerciseRepository to the flow's
+    // SwapCatalogProviding: the full catalog feeds the swap picker, which filters
+    // and searches it client-side.
+    func testSwapAdapterReturnsFullCatalog() async throws {
         let store = MockStore(seeded: true)
-        let mg = try XCTUnwrap(store.exercises.first?.muscleGroup)
-        let adapter = CatalogSwapAlternatives(exercises: InMemoryExerciseRepository(store: store))
-        let alts = try await adapter.alternatives(muscleGroup: mg)
-        XCTAssertFalse(alts.isEmpty)
-        XCTAssertTrue(alts.allSatisfy { $0.muscleGroup == mg })
+        let repo = InMemoryExerciseRepository(store: store)
+        let adapter = CatalogSwapAlternatives(exercises: repo)
+        let all = try await adapter.catalog()
+        let expected = try await repo.fetchCatalog()
+        XCTAssertFalse(all.isEmpty)
+        XCTAssertEqual(Set(all.map(\.id)), Set(expected.map(\.id)))
     }
 
     // BAK-42 — SessionHistory bridges the real SessionRepository to the flow's
