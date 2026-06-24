@@ -75,6 +75,12 @@ struct WorkoutDetailView: View {
                         Text(row.setSummary)
                             .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(theme.inkSoft)
+                        if let tempo = row.tempo {
+                            Text("TEMPO \(tempo)")
+                                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                .tracking(1)
+                                .foregroundStyle(theme.accent2)
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.vertical, 12).padding(.horizontal, 14)

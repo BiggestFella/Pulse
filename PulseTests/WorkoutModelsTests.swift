@@ -31,4 +31,31 @@ final class WorkoutModelsTests: XCTestCase {
         XCTAssertNil(decoded.rir)
         XCTAssertEqual(decoded, original)
     }
+
+    private func benchExercise() -> Exercise {
+        let v = Variation(name: "Barbell", equipment: "barbell")
+        return Exercise(name: "Bench Press", muscleGroup: "Chest",
+                        variations: [v], defaultVariationID: v.id)
+    }
+
+    func testWorkoutExerciseCodableRoundTripWithTempo() throws {
+        let original = WorkoutExercise(
+            exercise: benchExercise(), variationID: nil, supersetGroup: nil,
+            tempo: Tempo(eccentric: 3, pauseBottom: 1, concentric: 1, pauseTop: 0),
+            sets: [SetSpec(reps: 8, rir: 2, type: .working)])
+        let decoded = try JSONDecoder().decode(
+            WorkoutExercise.self, from: try JSONEncoder().encode(original))
+        XCTAssertEqual(decoded, original)
+        XCTAssertEqual(decoded.tempo?.canonical, "3-1-1-0")
+    }
+
+    func testWorkoutExerciseCodableRoundTripWithoutTempo() throws {
+        let original = WorkoutExercise(
+            exercise: benchExercise(), variationID: nil, supersetGroup: nil,
+            sets: [SetSpec(reps: 8, rir: 2, type: .working)])   // no tempo: argument
+        let decoded = try JSONDecoder().decode(
+            WorkoutExercise.self, from: try JSONEncoder().encode(original))
+        XCTAssertNil(decoded.tempo)
+        XCTAssertEqual(decoded, original)
+    }
 }

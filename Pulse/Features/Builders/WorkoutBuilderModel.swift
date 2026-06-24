@@ -53,7 +53,7 @@ final class WorkoutBuilderModel {
         notes = w.notes
         items = w.exercises.map {
             BuilderExercise(exercise: $0.exercise, variationID: $0.variationID,
-                            supersetGroup: $0.supersetGroup, sets: $0.sets)
+                            supersetGroup: $0.supersetGroup, tempo: $0.tempo, sets: $0.sets)
         }
         loadState = .loaded
     }
@@ -115,7 +115,7 @@ final class WorkoutBuilderModel {
               let exercise = catalogByID[picked.id] else { return }
         items[i].exercise = exercise
         items[i].variationID = picked.variationID ?? exercise.defaultVariationID
-        // sets and supersetGroup intentionally untouched
+        // sets, supersetGroup and tempo intentionally untouched
     }
 
     func removeItem(id: BuilderExercise.ID) {
@@ -171,6 +171,12 @@ final class WorkoutBuilderModel {
         items[i].variationID = variationID
     }
 
+    /// Set or clear this exercise's per-exercise tempo prescription. `nil` clears it.
+    func updateTempo(itemID: BuilderExercise.ID, tempo: Tempo?) {
+        guard let i = items.firstIndex(where: { $0.id == itemID }) else { return }
+        items[i].tempo = tempo
+    }
+
     /// Toggle a muscle Target on/off.
     func toggleTarget(_ m: MuscleGroup) {
         if targets.contains(m) { targets.remove(m) } else { targets.insert(m) }
@@ -182,7 +188,7 @@ final class WorkoutBuilderModel {
     func makeDraft() -> Workout {
         let workoutExercises = items.map {
             WorkoutExercise(exercise: $0.exercise, variationID: $0.variationID,
-                            supersetGroup: $0.supersetGroup, sets: $0.sets)
+                            supersetGroup: $0.supersetGroup, tempo: $0.tempo, sets: $0.sets)
         }
         return Workout(id: workoutID, name: name, weekdays: weekdays, order: order,
                        exercises: workoutExercises,

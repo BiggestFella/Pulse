@@ -62,6 +62,20 @@ final class WorkoutDetailModelTests: XCTestCase {
         XCTAssertFalse(model.canStart)
     }
 
+    func testRowExposesTempoWhenSet() {
+        let v = Variation(name: "Barbell", equipment: nil)
+        let ex = Exercise(name: "Bench Press", muscleGroup: "Chest",
+                          variations: [v], defaultVariationID: v.id)
+        let we = WorkoutExercise(exercise: ex, variationID: v.id, supersetGroup: nil,
+                                 tempo: Tempo(eccentric: 3, pauseBottom: 1, concentric: 1, pauseTop: 0),
+                                 sets: [SetSpec(reps: 8, rir: 2, type: .working)])
+        XCTAssertEqual(WorkoutDetailModel.row(we).tempo, "3·1·1·0")
+    }
+
+    func testRowTempoNilWhenUnset() {
+        XCTAssertNil(WorkoutDetailModel.row(legExtension(reps: [10])).tempo)
+    }
+
     func testVariationNameFallsBackToDefaultWhenUnset() async {
         let v = Variation(name: "Hammer Strength", equipment: "Machine")
         let ex = Exercise(name: "Flat Chest Press", muscleGroup: "Chest",

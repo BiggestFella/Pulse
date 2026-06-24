@@ -223,6 +223,13 @@ struct WorkoutBuilderView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.exercise.name).foregroundStyle(theme.ink).font(.system(size: 16, weight: .semibold))
                     Text(item.subLine).foregroundStyle(theme.inkSoft).font(.system(size: 13))
+                    if let tempo = item.tempo {
+                        Text("TEMPO \(tempo.display)")
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .tracking(1)
+                            .foregroundStyle(theme.accent2)
+                            .accessibilityIdentifier("exercise-tempo-\(item.exercise.name)")
+                    }
                 }
             }
             .buttonStyle(.plain)

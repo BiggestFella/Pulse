@@ -299,4 +299,22 @@ final class WorkoutBuilderModelTests: XCTestCase {
         XCTAssertEqual(saved?.notes, "belt on")
         XCTAssertEqual(saved?.name, "Renamed")
     }
+
+    // BAK-69 — per-exercise tempo capture + draft round-trip.
+    func testUpdateTempoSetsAndClears() {
+        let model = makeModel()
+        let id = model.items[0].id
+        model.updateTempo(itemID: id,
+                          tempo: Tempo(eccentric: 2, pauseBottom: 0, concentric: 2, pauseTop: 0))
+        XCTAssertEqual(model.items[0].tempo?.canonical, "2-0-2-0")
+        model.updateTempo(itemID: id, tempo: nil)
+        XCTAssertNil(model.items[0].tempo)
+    }
+
+    func testMakeDraftCarriesTempo() {
+        let model = makeModel()
+        model.updateTempo(itemID: model.items[0].id,
+                          tempo: Tempo(eccentric: 3, pauseBottom: 1, concentric: 1, pauseTop: 0))
+        XCTAssertEqual(model.makeDraft().exercises.first?.tempo?.canonical, "3-1-1-0")
+    }
 }

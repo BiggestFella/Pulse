@@ -30,6 +30,10 @@ struct WorkoutExercise: Codable, Equatable, Identifiable {
     var exercise: Exercise
     var variationID: Variation.ID?
     var supersetGroup: String?   // shared tag groups superset members
+    /// Optional per-exercise tempo prescription (e.g. 3-1-1-0). `nil` = none
+    /// prescribed; behaviour is identical to today. Persisted as the canonical
+    /// string in a single nullable `workout_exercises.tempo` column.
+    var tempo: Tempo? = nil
     var sets: [SetSpec]
 }
 

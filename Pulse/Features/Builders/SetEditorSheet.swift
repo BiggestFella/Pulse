@@ -13,6 +13,7 @@ struct SetEditorSheet: View {
     // the focused row shows its draft — a shared Bool would leak the draft to every row.
     @FocusState private var focusedReps: Int?
     @State private var repsDraft = ""
+    @State private var showTempoPicker = false
     // Shared column widths so the header labels line up with the data row.
     private let setColWidth: CGFloat = 28
     private let repsColWidth: CGFloat = 132   // stepper(−) + value + stepper(+)
@@ -50,6 +51,7 @@ struct SetEditorSheet: View {
             if item.exercise.variations.count > 1 {
                 variationPicker(item)
             }
+            tempoRow(item)
             HStack(spacing: theme.spacing[3]) {
                 StatLabel("SET").frame(width: setColWidth, alignment: .leading)
                 StatLabel("REPS").frame(width: repsColWidth, alignment: .center)
@@ -80,6 +82,13 @@ struct SetEditorSheet: View {
                 .accessibilityIdentifier("set-editor-done")
         }
         .padding(.bottom, theme.spacing[6])
+        .sheet(isPresented: $showTempoPicker) {
+            TempoPickerSheet(initial: item.tempo) { newTempo in
+                model.updateTempo(itemID: item.id, tempo: newTempo)
+            }
+            .environment(theme)
+            .presentationDetents([.medium])
+        }
     }
 
     /// Picks which variation of the exercise this item uses. Shown only when the
@@ -112,6 +121,27 @@ struct SetEditorSheet: View {
             }
         }
         .accessibilityIdentifier("set-editor-variation")
+    }
+
+    /// Per-exercise tempo row (sits with the variation picker, above the per-set
+    /// table). Tapping opens the `TempoPickerSheet`; shows the current tempo's
+    /// display form, or "None" when unset.
+    @ViewBuilder
+    private func tempoRow(_ item: BuilderExercise) -> some View {
+        Button { showTempoPicker = true } label: {
+            HStack(spacing: theme.spacing[2]) {
+                StatLabel("TEMPO")
+                Spacer()
+                Text(item.tempo?.display ?? "None")
+                    .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(item.tempo == nil ? theme.inkSoft : theme.ink)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(theme.inkSoft)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("set-editor-tempo")
     }
 
     @ViewBuilder
