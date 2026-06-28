@@ -1,0 +1,52 @@
+risk_classes:
+  low:
+    description: "Small, reversible work with narrow blast radius."
+    auto_merge: true
+  medium:
+    description: "Normal feature work or user-visible behavior."
+    auto_merge: true
+  high:
+    description: "Security, data, deployment, money, permissions, or irreversible effects."
+    auto_merge: after_deep_review   # merges only once the adversarial panel passes
+
+task_label_risk:
+  low: ["risk:low", "copy", "tests", "small-fix"]
+  medium: ["risk:medium", "feature", "refactor"]
+  high: ["risk:high", "auth", "security", "database", "deployment", "supabase", "migration"]
+
+# Touched-path risk. Matching is case-insensitive substring (so "auth" catches
+# "Pulse/Core/Auth/"). A high match only routes the change to the robot panel — never
+# to a human — so over-matching is cheap; under-matching is the risk to avoid.
+path_risk:
+  high:
+    - ".github/workflows/"     # CI definition
+    - "supabase/"              # SQL schema + migrations (applied to live DB by hand)
+    - "secrets.xcconfig"       # credentials (gitignored, but guard the name)
+    - "secrets.example.xcconfig"
+    - "pulse/core/data/"       # Supabase client + repositories (data layer)
+    - "auth"
+    - "secret"
+  medium:
+    - "project.yml"            # XcodeGen project definition
+    - "package"                # SwiftPM deps
+    - "pulse/"                 # app sources
+    - "pulsewidgets/"          # WidgetKit + Live Activity extension
+    - "pulsewatch/"            # watchOS app
+  low:
+    - "docs/"
+    - "readme.md"
+    - "pulsetests/"
+    - "pulseuitests/"
+
+# Irreversible real-world effects git cannot undo. The ONLY human gate: if a change
+# performs any of these, merge-policy stops for Leon's explicit yes/no.
+outward_actions:
+  always_confirm:
+    - deploy                    # on-device / TestFlight install
+    - publish_release
+    - apply_supabase_migration  # schema change against the live Supabase DB
+    - delete_remote_data
+    - rotate_secrets
+    - send_email
+    - send_slack
+    - force_push

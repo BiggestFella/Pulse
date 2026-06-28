@@ -1,0 +1,15 @@
+project:
+  name: "Pulse"
+  default_branch: "main"
+  issue_tracker: "linear"          # Linear, team key BAK (see AGENTS.md)
+  pr_target: "main"
+  auto_merge_enabled: true          # global kill-switch — set false to pause ALL autonomy
+  pr_create_command: "gh pr create --fill"
+  pr_merge_command: "gh pr merge --squash --delete-branch"
+
+workflow:
+  run_artifact_dir: ".agent-loop/runs"
+  branch_prefix: "feature/"         # repo convention: feature/<bak-id>-short-slug
+  max_parallel_agents: 1
+  require_fresh_context_review: true
+  digest_file: ".agent-loop/digest.md"
