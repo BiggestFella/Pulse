@@ -65,8 +65,16 @@ Expected: `** TEST SUCCEEDED **`.
    ticket (`Closes BAK-xx`). Move the ticket to **In Review**.
 5. **STOP — do not merge.** A human reviews and merges. Merging unblocks the next
    tier of tickets.
+   > **Superseded under dev-loop autonomous mode** (`auto_merge_enabled: true` in
+   > `.agent-loop/project.yml`). When a dev-loop workflow runs this repo, builders
+   > merge autonomously after required checks + a fresh-context review (high-risk
+   > also needs the deep-review panel); the only human gate is irreversible outward
+   > actions. The "do not merge" rule above applies only when autonomy is paused
+   > (`auto_merge_enabled: false`). See "Agent Loop Workflows" in `CLAUDE.md`.
 
 ## Don't
 - Don't start blocked tickets, invent answers the design/decisions doc doesn't
   give (raise them instead), hardcode design values, hand-edit the `.xcodeproj`,
   or merge your own PR.
+  > Under dev-loop autonomous mode, autonomous merging is expected — see the note
+  > on step 5 above. The no-self-merge rule applies only when autonomy is paused.
