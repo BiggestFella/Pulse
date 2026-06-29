@@ -127,9 +127,9 @@ struct ActiveSetView: View {
                     .accessibilityIdentifier("active.exerciseName")
             }
             Spacer()
-            if !model.isSwapped(exIdx), let v = exercise.exercise.variations.first {
+            if let varName = model.displayedVariationName(forExercise: exIdx) {
                 Button { model.activeSheet = .swap } label: {
-                    Text("\(v.name) ⇆").font(.system(.caption2, design: .monospaced)).foregroundStyle(theme.ink)
+                    Text("\(varName) ⇆").font(.system(.caption2, design: .monospaced)).foregroundStyle(theme.ink)
                 }
                 .accessibilityIdentifier("active.variationChip")
             }
