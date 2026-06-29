@@ -165,6 +165,28 @@ final class ActiveWorkoutModelTests: XCTestCase {
         XCTAssertEqual(m.workout.exercises[0].exercise.name, "Flat Machine Press") // untouched
     }
 
+    // BAK-72 — a logged set is attributed to the overridden exercise + variation.
+    func testLogSetAttributesToOverrideExerciseAndVariation() {
+        let m = started()
+        let v = Variation(name: "Horizontal", equipment: nil)
+        let ex = Exercise(name: "Leg Press", muscleGroup: "Legs",
+                          variations: [v], defaultVariationID: v.id)
+        m.swap(exerciseIndex: 0, to: ex, variationID: v.id)
+        m.logSet(reps: 10, weight: 100)
+        XCTAssertEqual(m.loggedSets[0]?.exerciseID, ex.id)
+        XCTAssertEqual(m.loggedSets[0]?.variationID, v.id)
+    }
+
+    // BAK-72 — with no override, attribution stays on the planned exercise.
+    func testLogSetWithoutOverrideUsesPlannedExercise() {
+        let m = started()
+        let plannedID = m.workout.exercises[0].exercise.id
+        let plannedVar = m.workout.exercises[0].variationID
+        m.logSet(reps: 10, weight: 100)
+        XCTAssertEqual(m.loggedSets[0]?.exerciseID, plannedID)
+        XCTAssertEqual(m.loggedSets[0]?.variationID, plannedVar)
+    }
+
     // BAK-72 — swap override carries a variation; display resolves it.
     func testVariationOverrideResolvesDisplayedVariation() {
         let m = started()

@@ -163,8 +163,8 @@ final class ActiveWorkoutModel {
         guard !steps.isEmpty else { return }
         let step = steps[stepIdx]
         let type = currentSet?.type ?? .working
-        let exID = workout.exercises[step.exIdx].exercise.id
-        let varID = workout.exercises[step.exIdx].variationID
+        let exID = displayedExercise(forExercise: step.exIdx).id
+        let varID = displayedVariationID(forExercise: step.exIdx)
         loggedSets[stepIdx] = SessionSet(exerciseID: exID, variationID: varID, order: stepIdx,
                                          reps: reps, weight: weight, type: type, rir: rir)
         doneSteps.insert(stepIdx)
