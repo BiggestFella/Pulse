@@ -160,9 +160,42 @@ final class ActiveWorkoutModelTests: XCTestCase {
         let m = started()
         let alt = Exercise(name: "Pec Deck", muscleGroup: "Chest", variations: [])
         m.swap(exerciseIndex: 0, to: alt)
-        XCTAssertEqual(m.swaps[0], alt)
+        XCTAssertEqual(m.swaps[0]?.exercise, alt)
         XCTAssertEqual(m.displayName(forExercise: 0), "Pec Deck")
         XCTAssertEqual(m.workout.exercises[0].exercise.name, "Flat Machine Press") // untouched
+    }
+
+    // BAK-72 — swap override carries a variation; display resolves it.
+    func testVariationOverrideResolvesDisplayedVariation() {
+        let m = started()
+        let v1 = Variation(name: "45°", equipment: nil)
+        let v2 = Variation(name: "Horizontal", equipment: nil)
+        let legPress = Exercise(name: "Leg Press", muscleGroup: "Legs",
+                                variations: [v1, v2], defaultVariationID: v1.id)
+        m.swap(exerciseIndex: 0, to: legPress, variationID: v2.id)
+        XCTAssertEqual(m.displayedExercise(forExercise: 0).id, legPress.id)
+        XCTAssertEqual(m.displayedVariationID(forExercise: 0), v2.id)
+        XCTAssertEqual(m.displayedVariationName(forExercise: 0), "Horizontal")
+        XCTAssertTrue(m.isSwapped(0))
+    }
+
+    // BAK-72 — swapping without an explicit variation falls back to the
+    // exercise's defaultVariationID.
+    func testSwapDefaultsToExerciseDefaultVariation() {
+        let m = started()
+        let v1 = Variation(name: "A", equipment: nil)
+        let v2 = Variation(name: "B", equipment: nil)
+        let ex = Exercise(name: "X", muscleGroup: "Chest",
+                          variations: [v1, v2], defaultVariationID: v1.id)
+        m.swap(exerciseIndex: 0, to: ex)
+        XCTAssertEqual(m.displayedVariationID(forExercise: 0), v1.id)
+    }
+
+    // BAK-72 — with no override, the displayed variation is the planned one.
+    func testDisplayedVariationFallsBackToPlanned() {
+        let m = started()
+        let plannedVar = m.workout.exercises[0].variationID
+        XCTAssertEqual(m.displayedVariationID(forExercise: 0), plannedVar)
     }
 
     // AC13 — set-type labels cover all five
