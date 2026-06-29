@@ -198,6 +198,17 @@ final class ActiveWorkoutModelTests: XCTestCase {
         XCTAssertEqual(m.displayedVariationID(forExercise: 0), plannedVar)
     }
 
+    // BAK-72 — a swap whose exercise has no variation reports nil, not the
+    // planned variation (guards the explicit-presence check in displayedVariationID).
+    func testSwapWithNoVariationReportsNilNotPlanned() {
+        let m = started()
+        XCTAssertNotNil(m.workout.exercises[0].variationID)   // precondition: planned slot has a variation
+        let bare = Exercise(name: "Pec Deck", muscleGroup: "Chest", variations: [])
+        m.swap(exerciseIndex: 0, to: bare)
+        XCTAssertNil(m.displayedVariationID(forExercise: 0))
+        XCTAssertNil(m.displayedVariationName(forExercise: 0))
+    }
+
     // AC13 — set-type labels cover all five
     func testSetTypeLabelMapCoversAllFiveCases() {
         let m = makeModel()

@@ -373,6 +373,8 @@ final class ActiveWorkoutModel {
     /// The variation currently shown/logged for a slot — the override's variation
     /// if swapped, else the planned `WorkoutExercise.variationID`.
     func displayedVariationID(forExercise exIdx: Int) -> Variation.ID? {
+        // A swap with a nil variation must NOT fall through to the planned
+        // variation, so check presence of the override explicitly (not `??`).
         if let sel = swaps[exIdx] { return sel.variationID }
         return workout.exercises[exIdx].variationID
     }
