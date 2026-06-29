@@ -9,6 +9,12 @@ struct ExercisePickerSheet: View {
     let alreadyAdded: Set<Exercise.ID>
     var initialMuscles: [String] = []
     var mode: PickMode = .add
+    /// Replace mode: variations to pre-seed (e.g. the current exercise's current
+    /// variation) so its inline picker opens on the right value.
+    var preselectedVariations: [Exercise.ID: Variation.ID] = [:]
+    /// Replace mode: an exercise id to start selected (so its variation menu shows
+    /// immediately). Used to surface the current exercise's variation switcher.
+    var preselect: Exercise.ID? = nil
     let onRetry: () -> Void
     let onCancel: () -> Void
     let onConfirm: ([PickedExercise]) -> Void
@@ -29,7 +35,7 @@ struct ExercisePickerSheet: View {
         VStack(spacing: 0) {
             header
             content
-            if mode == .add { footer }
+            if mode == .add || (mode == .replace && !selected.isEmpty) { footer }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(theme.bg)
@@ -41,6 +47,8 @@ struct ExercisePickerSheet: View {
         .onAppear {
             guard !didSeed else { return }
             active = Set(initialMuscles)
+            chosenVariation = preselectedVariations
+            if let pre = preselect { selected = [pre] }
             didSeed = true
         }
     }
@@ -152,7 +160,7 @@ struct ExercisePickerSheet: View {
                 .buttonStyle(PressableButtonStyle(variant: .secondary, size: .md))
                 .accessibilityIdentifier("picker-cancel")
             Button { onConfirm(picks()) } label: {
-                Text(selected.isEmpty ? "Select exercises" : "Add \(selected.count) selected")
+                Text(confirmLabel)
             }
             .buttonStyle(PressableButtonStyle(variant: .primary, size: .md))
             .disabled(selected.isEmpty)
@@ -165,6 +173,11 @@ struct ExercisePickerSheet: View {
         selected.map { PickedExercise(id: $0, variationID: chosenVariation[$0]) }
     }
 
+    private var confirmLabel: String {
+        if mode == .replace { return "Swap exercise" }
+        return selected.isEmpty ? "Select exercises" : "Add \(selected.count) selected"
+    }
+
     @ViewBuilder private func row(_ ex: Exercise) -> some View {
         let added = alreadyAdded.contains(ex.id)
         let isSel = selected.contains(ex.id)
@@ -172,7 +185,15 @@ struct ExercisePickerSheet: View {
             Button {
                 guard !added else { return }
                 if mode == .replace {
-                    onConfirm([PickedExercise(id: ex.id, variationID: ex.defaultVariationID)]); return
+                    if ex.variations.count > 1 {
+                        // Select (single-select in replace) and reveal the variation
+                        // picker; the footer "Swap" button confirms.
+                        selected = [ex.id]
+                        if chosenVariation[ex.id] == nil { chosenVariation[ex.id] = ex.defaultVariationID }
+                    } else {
+                        onConfirm([PickedExercise(id: ex.id, variationID: ex.defaultVariationID)])
+                    }
+                    return
                 }
                 if let i = selected.firstIndex(of: ex.id) { selected.remove(at: i); chosenVariation[ex.id] = nil }
                 else { selected.append(ex.id); chosenVariation[ex.id] = ex.defaultVariationID }
@@ -191,7 +212,7 @@ struct ExercisePickerSheet: View {
             .buttonStyle(.plain).disabled(added).opacity(added ? 0.4 : 1)
             .accessibilityIdentifier("picker-row-\(ex.name)")
 
-            if mode == .add, isSel, ex.variations.count > 1 {
+            if isSel, ex.variations.count > 1 {
                 variationPicker(ex)
             }
         }
