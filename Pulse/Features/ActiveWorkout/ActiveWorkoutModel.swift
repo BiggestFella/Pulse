@@ -1,6 +1,13 @@
 import Foundation
 import Observation
 
+/// A session-only swap override for one exercise slot: which exercise is shown
+/// and which variation of it. Session-only — never edits the saved workout.
+struct ExerciseSelection: Equatable {
+    var exercise: Exercise
+    var variationID: Variation.ID?
+}
+
 @Observable
 final class ActiveWorkoutModel {
     enum Phase { case pre, active, rest, summary }
@@ -25,7 +32,7 @@ final class ActiveWorkoutModel {
     private(set) var phase: Phase = .pre
     private(set) var stepIdx: Int = 0
     private(set) var doneSteps: Set<Int> = []
-    private(set) var swaps: [Int: Exercise] = [:]
+    private(set) var swaps: [Int: ExerciseSelection] = [:]
     private(set) var loggedSets: [Int: SessionSet] = [:]
 
     // Full exercise catalog for the Swap picker (grouped by muscle). Loaded lazily
@@ -156,8 +163,8 @@ final class ActiveWorkoutModel {
         guard !steps.isEmpty else { return }
         let step = steps[stepIdx]
         let type = currentSet?.type ?? .working
-        let exID = workout.exercises[step.exIdx].exercise.id
-        let varID = workout.exercises[step.exIdx].variationID
+        let exID = displayedExercise(forExercise: step.exIdx).id
+        let varID = displayedVariationID(forExercise: step.exIdx)
         loggedSets[stepIdx] = SessionSet(exerciseID: exID, variationID: varID, order: stepIdx,
                                          reps: reps, weight: weight, type: type, rir: rir)
         doneSteps.insert(stepIdx)
@@ -240,16 +247,17 @@ final class ActiveWorkoutModel {
         activeSheet = nil
     }
 
-    func swap(exerciseIndex exIdx: Int, to alt: Exercise) {
-        swaps[exIdx] = alt
+    func swap(exerciseIndex exIdx: Int, to alt: Exercise, variationID: Variation.ID? = nil) {
+        swaps[exIdx] = ExerciseSelection(exercise: alt,
+                                         variationID: variationID ?? alt.defaultVariationID)
         activeSheet = nil
     }
 
     /// Swap to a catalog exercise chosen in the picker. Resolves the id against the
     /// loaded catalog; an unknown id is a no-op (the row came from that catalog).
-    func swap(exerciseIndex exIdx: Int, toCatalogID id: Exercise.ID) {
+    func swap(exerciseIndex exIdx: Int, toCatalogID id: Exercise.ID, variationID: Variation.ID? = nil) {
         guard let exercise = catalogByID[id] else { return }
-        swap(exerciseIndex: exIdx, to: exercise)
+        swap(exerciseIndex: exIdx, to: exercise, variationID: variationID)
     }
 
     /// Load the full exercise catalog for the Swap picker, grouped by muscle. Lazy:
@@ -285,7 +293,7 @@ final class ActiveWorkoutModel {
 
     func history(for exIdx: Int) async -> [SessionSet] {
         (try? await historyRepo.recentSets(
-            exerciseID: workout.exercises[exIdx].exercise.id)) ?? []
+            exerciseID: displayedExercise(forExercise: exIdx).id)) ?? []
     }
 
     /// Seed per-exercise PR baselines (best prior est-1RM) from history so the
@@ -359,7 +367,24 @@ final class ActiveWorkoutModel {
     /// else the planned exercise. Seeds the swap picker (its muscle group filter)
     /// and self-dimming (its id).
     func displayedExercise(forExercise exIdx: Int) -> Exercise {
-        swaps[exIdx] ?? workout.exercises[exIdx].exercise
+        swaps[exIdx]?.exercise ?? workout.exercises[exIdx].exercise
+    }
+
+    /// The variation currently shown/logged for a slot — the override's variation
+    /// if swapped, else the planned `WorkoutExercise.variationID`.
+    func displayedVariationID(forExercise exIdx: Int) -> Variation.ID? {
+        // A swap with a nil variation must NOT fall through to the planned
+        // variation, so check presence of the override explicitly (not `??`).
+        if let sel = swaps[exIdx] { return sel.variationID }
+        return workout.exercises[exIdx].variationID
+    }
+
+    /// The display name of the resolved variation, or nil if the resolved
+    /// exercise has no matching variation.
+    func displayedVariationName(forExercise exIdx: Int) -> String? {
+        let ex = displayedExercise(forExercise: exIdx)
+        let vid = displayedVariationID(forExercise: exIdx)
+        return ex.variations.first { $0.id == vid }?.name
     }
 
     func displayName(forExercise exIdx: Int) -> String {

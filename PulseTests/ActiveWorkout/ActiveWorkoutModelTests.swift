@@ -160,9 +160,92 @@ final class ActiveWorkoutModelTests: XCTestCase {
         let m = started()
         let alt = Exercise(name: "Pec Deck", muscleGroup: "Chest", variations: [])
         m.swap(exerciseIndex: 0, to: alt)
-        XCTAssertEqual(m.swaps[0], alt)
+        XCTAssertEqual(m.swaps[0]?.exercise, alt)
         XCTAssertEqual(m.displayName(forExercise: 0), "Pec Deck")
         XCTAssertEqual(m.workout.exercises[0].exercise.name, "Flat Machine Press") // untouched
+    }
+
+    // BAK-72 — a logged set is attributed to the overridden exercise + variation.
+    func testLogSetAttributesToOverrideExerciseAndVariation() {
+        let m = started()
+        let v = Variation(name: "Horizontal", equipment: nil)
+        let ex = Exercise(name: "Leg Press", muscleGroup: "Legs",
+                          variations: [v], defaultVariationID: v.id)
+        m.swap(exerciseIndex: 0, to: ex, variationID: v.id)
+        m.logSet(reps: 10, weight: 100)
+        XCTAssertEqual(m.loggedSets[0]?.exerciseID, ex.id)
+        XCTAssertEqual(m.loggedSets[0]?.variationID, v.id)
+    }
+
+    // BAK-72 — with no override, attribution stays on the planned exercise.
+    func testLogSetWithoutOverrideUsesPlannedExercise() {
+        let m = started()
+        let plannedID = m.workout.exercises[0].exercise.id
+        let plannedVar = m.workout.exercises[0].variationID
+        m.logSet(reps: 10, weight: 100)
+        XCTAssertEqual(m.loggedSets[0]?.exerciseID, plannedID)
+        XCTAssertEqual(m.loggedSets[0]?.variationID, plannedVar)
+    }
+
+    // BAK-72 — swap override carries a variation; display resolves it.
+    func testVariationOverrideResolvesDisplayedVariation() {
+        let m = started()
+        let v1 = Variation(name: "45°", equipment: nil)
+        let v2 = Variation(name: "Horizontal", equipment: nil)
+        let legPress = Exercise(name: "Leg Press", muscleGroup: "Legs",
+                                variations: [v1, v2], defaultVariationID: v1.id)
+        m.swap(exerciseIndex: 0, to: legPress, variationID: v2.id)
+        XCTAssertEqual(m.displayedExercise(forExercise: 0).id, legPress.id)
+        XCTAssertEqual(m.displayedVariationID(forExercise: 0), v2.id)
+        XCTAssertEqual(m.displayedVariationName(forExercise: 0), "Horizontal")
+        XCTAssertTrue(m.isSwapped(0))
+    }
+
+    // BAK-72 — swapping without an explicit variation falls back to the
+    // exercise's defaultVariationID.
+    func testSwapDefaultsToExerciseDefaultVariation() {
+        let m = started()
+        let v1 = Variation(name: "A", equipment: nil)
+        let v2 = Variation(name: "B", equipment: nil)
+        let ex = Exercise(name: "X", muscleGroup: "Chest",
+                          variations: [v1, v2], defaultVariationID: v1.id)
+        m.swap(exerciseIndex: 0, to: ex)
+        XCTAssertEqual(m.displayedVariationID(forExercise: 0), v1.id)
+    }
+
+    // BAK-72 — with no override, the displayed variation is the planned one.
+    func testDisplayedVariationFallsBackToPlanned() {
+        let m = started()
+        let plannedVar = m.workout.exercises[0].variationID
+        XCTAssertEqual(m.displayedVariationID(forExercise: 0), plannedVar)
+    }
+
+    // BAK-72 — a swap whose exercise has no variation reports nil, not the
+    // planned variation (guards the explicit-presence check in displayedVariationID).
+    func testSwapWithNoVariationReportsNilNotPlanned() {
+        let m = started()
+        XCTAssertNotNil(m.workout.exercises[0].variationID)   // precondition: planned slot has a variation
+        let bare = Exercise(name: "Pec Deck", muscleGroup: "Chest", variations: [])
+        m.swap(exerciseIndex: 0, to: bare)
+        XCTAssertNil(m.displayedVariationID(forExercise: 0))
+        XCTAssertNil(m.displayedVariationName(forExercise: 0))
+    }
+
+    // BAK-72 — changing only the variation (same exercise) logs the new variation
+    // against that same exercise id.
+    func testChangingOnlyVariationLogsNewVariationSameExercise() {
+        let m = started()
+        let v1 = Variation(name: "45°", equipment: nil)
+        let v2 = Variation(name: "Horizontal", equipment: nil)
+        let legPress = Exercise(name: "Leg Press", muscleGroup: "Legs",
+                                variations: [v1, v2], defaultVariationID: v1.id)
+        m.swap(exerciseIndex: 0, to: legPress, variationID: v1.id)   // swap to Leg Press @ 45°
+        m.swap(exerciseIndex: 0, to: legPress, variationID: v2.id)   // change ONLY the variation
+        m.logSet(reps: 12, weight: 200)
+        XCTAssertEqual(m.displayedExercise(forExercise: 0).id, legPress.id)
+        XCTAssertEqual(m.displayedVariationID(forExercise: 0), v2.id)
+        XCTAssertEqual(m.loggedSets[0]?.exerciseID, legPress.id)
+        XCTAssertEqual(m.loggedSets[0]?.variationID, v2.id)
     }
 
     // AC13 — set-type labels cover all five
