@@ -216,4 +216,39 @@ final class ActiveWorkoutFlowTests: XCTestCase {
         // can be slow to re-expose after the takeover on a loaded runner.
         XCTAssertTrue(app.buttons["today.hero.start"].waitForExistence(timeout: 15))
     }
+
+    // BAK-72 — swapping to a multi-variation exercise lets you pick the variation,
+    // and the chosen variation shows on the header chip.
+    func testSwapPicksVariationAndShowsItOnHeader() {
+        let app = launch()
+        startAndBegin(app)
+        app.buttons["active.chip.swap"].tap()
+        XCTAssertTrue(app.buttons["picker-filter-All"].waitForExistence(timeout: 3))
+        app.buttons["picker-filter-All"].tap()             // browse the whole catalog
+        XCTAssertTrue(app.buttons["picker-row-Leg Press"].waitForExistence(timeout: 3))
+        app.buttons["picker-row-Leg Press"].tap()          // selects (does not confirm); variation menu appears
+        let varMenu = app.buttons["picker-variation-Leg Press"]
+        XCTAssertTrue(varMenu.waitForExistence(timeout: 3))
+        varMenu.tap()
+        app.buttons["Horizontal"].tap()                    // choose non-default variation from the menu
+        app.buttons["picker-confirm"].tap()                // footer "Swap exercise"
+        XCTAssertTrue(app.staticTexts["active.exerciseName"].waitForExistence(timeout: 3))
+        XCTAssertEqual(app.staticTexts["active.exerciseName"].label, "Leg Press.")
+        XCTAssertTrue(app.buttons["active.variationChip"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["active.variationChip"].label.contains("Horizontal"))
+    }
+
+    // BAK-72 — a single-variation (or no-variation) catalog exercise confirms on a
+    // single tap with no variation step (unchanged behaviour).
+    func testSwapSingleVariationConfirmsImmediately() {
+        let app = launch()
+        startAndBegin(app)
+        app.buttons["active.chip.swap"].tap()
+        XCTAssertTrue(app.buttons["picker-filter-All"].waitForExistence(timeout: 3))
+        app.buttons["picker-filter-All"].tap()
+        XCTAssertTrue(app.buttons["picker-row-Back Squat"].waitForExistence(timeout: 3))
+        app.buttons["picker-row-Back Squat"].tap()         // 0 variations → confirms immediately
+        XCTAssertTrue(app.staticTexts["active.exerciseName"].waitForExistence(timeout: 3))
+        XCTAssertEqual(app.staticTexts["active.exerciseName"].label, "Back Squat.")
+    }
 }
