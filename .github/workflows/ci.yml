@@ -11,8 +11,19 @@ jobs:
     runs-on: [self-hosted, macOS]
     steps:
       - uses: actions/checkout@v4
+      - name: Show toolchain
+        # On a self-hosted Mac we build with whatever Xcode `xcode-select` points
+        # at (you manage that on the runner), unlike GitHub-hosted images that
+        # ship many Xcodes for setup-xcode to choose from. Print it up front so a
+        # missing/incorrect Xcode is obvious in the log instead of a cryptic
+        # xcodebuild failure later.
+        run: |
+          xcode-select -p
+          xcodebuild -version
       - name: Install XcodeGen
-        run: brew install xcodegen
+        # Idempotent: self-hosted runners persist between jobs, so skip the slow,
+        # noisy brew call when xcodegen is already installed.
+        run: which xcodegen >/dev/null 2>&1 || brew install xcodegen
       - name: Provision Secrets (gitignored; CI runs the mock data path)
         # project.yml points Debug/Release config files at Secrets.xcconfig,
         # which is gitignored. Tests use the in-memory mock (-uiMock), so the
