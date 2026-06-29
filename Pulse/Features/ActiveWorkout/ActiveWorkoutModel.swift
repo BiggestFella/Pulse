@@ -293,7 +293,7 @@ final class ActiveWorkoutModel {
 
     func history(for exIdx: Int) async -> [SessionSet] {
         (try? await historyRepo.recentSets(
-            exerciseID: workout.exercises[exIdx].exercise.id)) ?? []
+            exerciseID: displayedExercise(forExercise: exIdx).id)) ?? []
     }
 
     /// Seed per-exercise PR baselines (best prior est-1RM) from history so the

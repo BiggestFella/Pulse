@@ -231,6 +231,23 @@ final class ActiveWorkoutModelTests: XCTestCase {
         XCTAssertNil(m.displayedVariationName(forExercise: 0))
     }
 
+    // BAK-72 — changing only the variation (same exercise) logs the new variation
+    // against that same exercise id.
+    func testChangingOnlyVariationLogsNewVariationSameExercise() {
+        let m = started()
+        let v1 = Variation(name: "45°", equipment: nil)
+        let v2 = Variation(name: "Horizontal", equipment: nil)
+        let legPress = Exercise(name: "Leg Press", muscleGroup: "Legs",
+                                variations: [v1, v2], defaultVariationID: v1.id)
+        m.swap(exerciseIndex: 0, to: legPress, variationID: v1.id)   // swap to Leg Press @ 45°
+        m.swap(exerciseIndex: 0, to: legPress, variationID: v2.id)   // change ONLY the variation
+        m.logSet(reps: 12, weight: 200)
+        XCTAssertEqual(m.displayedExercise(forExercise: 0).id, legPress.id)
+        XCTAssertEqual(m.displayedVariationID(forExercise: 0), v2.id)
+        XCTAssertEqual(m.loggedSets[0]?.exerciseID, legPress.id)
+        XCTAssertEqual(m.loggedSets[0]?.variationID, v2.id)
+    }
+
     // AC13 — set-type labels cover all five
     func testSetTypeLabelMapCoversAllFiveCases() {
         let m = makeModel()
