@@ -4,7 +4,21 @@ Append-only log of merges and holds. Most recent first.
 
 ---
 
-## 2026-06-30 — HELD — BAK-70 Tempo XCUITest coverage (PR #73)
+## 2026-06-30 — MERGED — BAK-70 Tempo XCUITest coverage + BAK-88 PlanTab date-fix (PR #73)
+
+- **Run:** `20260630-055857-tempo-uitests`
+- **PR:** https://github.com/BAKERSLCB/Pulse/pull/73 — squash-merged as `994d115`, branch deleted.
+- **Gate:** `MERGE_ALLOWED low_risk_checks_passed_review_passed`
+- **Summary:** `PulseUITests/TempoUITests` (builder capture, live cue, plan-side chip) + seeded SampleData tempo fixture; two production fixes the tests exposed (`SetEditorSheet` `.contentShape` tap-target + nested-sheet placement; `TempoPickerSheet` stepper id). Also fixes BAK-88: `PlanTabTests.pickableDay` month-end fallback now lands on a non-"done" day so the schedule sheet renders pick/rest.
+- **Checks:** `build` PASS. `test` PASS — 563 unit + full UI suite green (0 failures) after the BAK-88 fix. All 6 new tempo tests pass.
+- **Risk:** low (gate). No irreversible outward actions.
+- **Fresh-context review:** PASS — no blocking findings (standards / spec / risk / test).
+- **Linear:** BAK-70 → Done, BAK-88 → Done.
+- **Revert:** `git revert 994d115` (then `xcodegen generate`).
+
+---
+
+## 2026-06-30 — HELD (superseded by the MERGED entry above) — BAK-70 Tempo XCUITest coverage (PR #73)
 
 - **Run:** `20260630-055857-tempo-uitests`
 - **PR:** https://github.com/BAKERSLCB/Pulse/pull/73 (branch `feature/bak-70-tempo-uitests`, not merged)
