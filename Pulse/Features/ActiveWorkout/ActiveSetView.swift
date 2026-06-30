@@ -41,6 +41,15 @@ struct ActiveSetView: View {
             weight = model.seedWeight
             rir = nil   // reset on every step change; logging without tapping stores nil
         }
+        // A same-step swap changes the exercise but not stepIdx, so reload the
+        // suggestion and re-seed the stepper from the swapped-in exercise (BAK-81).
+        .onChange(of: model.swaps) {
+            Task {
+                await model.loadSuggestion(forStepIndex: model.stepIdx)
+                reps = model.seedReps
+                weight = model.seedWeight
+            }
+        }
     }
 
     /// Optional Reps-In-Reserve chips (0,1,2,3,4+). Tapping toggles; logging
@@ -140,7 +149,7 @@ struct ActiveSetView: View {
         var s = exercise.exercise.muscleGroup.uppercased()
         if let label = step.ssLabel(in: model.workout) { s += " · \(label)" }
         if let tempo = exercise.tempo { s += " · TEMPO \(tempo.display)" }
-        if model.isSwapped(exIdx) { s += " · SWAPPED" }
+        if model.isExerciseSwapped(exIdx) { s += " · SWAPPED" }
         return s
     }
 

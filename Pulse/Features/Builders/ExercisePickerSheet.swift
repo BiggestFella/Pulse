@@ -187,9 +187,10 @@ struct ExercisePickerSheet: View {
                 if mode == .replace {
                     if ex.variations.count > 1 {
                         // Select (single-select in replace) and reveal the variation
-                        // picker; the footer "Swap" button confirms.
+                        // picker; the footer "Swap" button confirms. Reset to only this
+                        // row's variation so a prior selection's entry can't linger.
                         selected = [ex.id]
-                        if chosenVariation[ex.id] == nil { chosenVariation[ex.id] = ex.defaultVariationID }
+                        chosenVariation = [ex.id: chosenVariation[ex.id] ?? ex.defaultVariationID]
                     } else {
                         onConfirm([PickedExercise(id: ex.id, variationID: ex.defaultVariationID)])
                     }

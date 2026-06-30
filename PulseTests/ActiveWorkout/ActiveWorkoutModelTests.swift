@@ -500,4 +500,76 @@ final class ActiveWorkoutModelTests: XCTestCase {
         m.swap(exerciseIndex: 0, toCatalogID: UUID())   // not in catalog
         XCTAssertFalse(m.isSwapped(0))
     }
+
+    // BAK-81 — the progression suggestion follows the SWAPPED-in exercise's history,
+    // not the planned slot's. The planned bench has no history; the swapped exercise
+    // has a met-target history, so a suggestion only appears after the swap.
+    func testSuggestionFollowsSwappedExerciseHistory() async throws {
+        let alt = Exercise(name: "Barbell Bench", muscleGroup: "Chest", variations: [])
+        let m = ActiveWorkoutModel(
+            exerciseRepo: MockSwapAlternativesRepository(),
+            historyRepo: PerExerciseHistoryRepository(withHistory: alt.id),
+            sessionWriter: MockSessionWriter(),
+            autoProgress: true)
+        m.startWorkout(ActiveWorkoutSample.workout); m.beginSets()
+        m.skipSet()  // step 0 warmup → step 1 (bench working, target 12)
+
+        // Planned bench has no history → no suggestion.
+        await m.loadSuggestion(forStepIndex: m.stepIdx)
+        XCTAssertNil(m.currentSuggestion)
+
+        // Swap to the exercise that DOES have met-target history → suggestion appears
+        // and seeds the stepper from the swapped exercise (60 + 2.5 increment).
+        m.swap(exerciseIndex: 0, to: alt)
+        await m.loadSuggestion(forStepIndex: m.stepIdx)
+        let s = try XCTUnwrap(m.currentSuggestion)
+        XCTAssertEqual(s.weight, 62.5, accuracy: 0.001)
+        XCTAssertEqual(m.seedWeight, 62.5, accuracy: 0.001)
+    }
+
+    // BAK-81 — PR detection compares the swapped exercise's logged set against the
+    // swapped exercise's baseline, not the planned slot's. The swapped-in exercise has
+    // a high prior est-1RM (~84 kg), so a light logged set must NOT count as a PR.
+    // (On the planned slot's empty baseline it would wrongly read as a PR.)
+    func testPRBaselineFollowsSwappedExercise() async {
+        let alt = Exercise(name: "Barbell Bench", muscleGroup: "Chest", variations: [])
+        let m = ActiveWorkoutModel(
+            exerciseRepo: MockSwapAlternativesRepository(),
+            historyRepo: PerExerciseHistoryRepository(withHistory: alt.id),
+            sessionWriter: MockSessionWriter())
+        m.startWorkout(ActiveWorkoutSample.workout)
+        m.swap(exerciseIndex: 0, to: alt)
+        await m.loadPRBaselines()
+        m.beginSets()
+        m.skipSet()                    // → step 1 (working) on the swapped exercise
+        m.logSet(reps: 1, weight: 10)  // est-1RM ~10 ≪ 84 baseline → not a PR
+        XCTAssertEqual(m.summary.prCount, 0)
+    }
+
+    // BAK-81 — the "SWAPPED" eyebrow should reflect an actual exercise change, not a
+    // variation-only swap: isExerciseSwapped is false when only the variation changed
+    // (same exercise), true when the exercise id changes.
+    func testIsExerciseSwappedDistinguishesVariationOnlyChange() {
+        let m = started()
+        let planned = m.workout.exercises[0].exercise
+        m.swap(exerciseIndex: 0, to: planned, variationID: UUID())   // same exercise, new variation
+        XCTAssertTrue(m.isSwapped(0))
+        XCTAssertFalse(m.isExerciseSwapped(0))
+        m.swap(exerciseIndex: 0, to: Exercise(name: "Pec Deck", muscleGroup: "Chest", variations: []))
+        XCTAssertTrue(m.isExerciseSwapped(0))
+    }
+}
+
+/// History only for a specific exercise id — proves suggestion/baseline follow the
+/// *displayed* (possibly swapped-in) exercise, not the planned slot. The with-history
+/// exercise hit its working target (12 @ 60) so an autoProgress suggestion bumps.
+private struct PerExerciseHistoryRepository: HistoryRepository {
+    let withHistory: Exercise.ID
+    func recentSets(exerciseID: Exercise.ID) async throws -> [SessionSet] {
+        guard exerciseID == withHistory else { return [] }
+        return [SessionSet(exerciseID: exerciseID, order: 0, reps: 15, weight: 40, type: .warmup),
+                SessionSet(exerciseID: exerciseID, order: 1, reps: 12, weight: 60, type: .working),
+                SessionSet(exerciseID: exerciseID, order: 2, reps: 10, weight: 60, type: .working),
+                SessionSet(exerciseID: exerciseID, order: 3, reps: 8,  weight: 60, type: .working)]
+    }
 }
