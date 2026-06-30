@@ -68,7 +68,10 @@ struct ActiveWorkoutFlowView: View {
         .onChange(of: model.phase) { liveActivity?.sync(); watchBridge?.sync() }
         .onChange(of: model.stepIdx) { liveActivity?.sync(); watchBridge?.sync() }
         .onChange(of: model.restEndsAt) { liveActivity?.sync(); watchBridge?.sync() }
-        .onChange(of: model.swaps) { liveActivity?.sync(); watchBridge?.sync() }
+        .onChange(of: model.swaps) {
+            liveActivity?.sync(); watchBridge?.sync()
+            Task { await model.loadPRBaselines() }   // re-baseline the swapped-in exercise (BAK-81)
+        }
         .onChange(of: model.doneSteps) { liveActivity?.sync(); watchBridge?.sync() }
         .onChange(of: theme.palette) { liveActivity?.sync() }
         // Session ended/abandoned: AppShell removes this takeover view while the

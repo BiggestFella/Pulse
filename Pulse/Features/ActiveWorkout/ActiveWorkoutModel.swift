@@ -301,8 +301,11 @@ final class ActiveWorkoutModel {
     /// when the flow appears.
     func loadPRBaselines() async {
         var base: [Exercise.ID: Double] = [:]
-        for we in workout.exercises {
-            let id = we.exercise.id
+        // Key by the displayed (swapped-in) exercise so a swapped slot's PR is judged
+        // against that exercise's history, not the planned one (BAK-81). Re-run when
+        // `swaps` changes.
+        for idx in workout.exercises.indices {
+            let id = displayedExercise(forExercise: idx).id
             let prior = (try? await historyRepo.recentSets(exerciseID: id)) ?? []
             if let best = bestEpley(in: prior) { base[id] = best }
         }
@@ -348,7 +351,9 @@ final class ActiveWorkoutModel {
     func loadSuggestion(forStepIndex i: Int) async {
         guard steps.indices.contains(i) else { currentSuggestion = nil; return }
         let step = steps[i]
-        let exID = workout.exercises[step.exIdx].exercise.id
+        // History follows the swapped-in exercise (BAK-81); the set prescription
+        // (reps/type) still comes from the planned slot in `suggestion(forStep:)`.
+        let exID = displayedExercise(forExercise: step.exIdx).id
         let history = (try? await historyRepo.recentSets(exerciseID: exID)) ?? []
         currentSuggestion = suggestion(forStep: step, history: history)
     }
@@ -393,6 +398,14 @@ final class ActiveWorkoutModel {
 
     func isSwapped(_ exIdx: Int) -> Bool { swaps[exIdx] != nil }
 
+    /// True only when the swapped-in selection is a *different exercise* than planned
+    /// (not a variation-only change). Drives the "SWAPPED" eyebrow so a variation swap
+    /// doesn't read as a full exercise swap (BAK-81).
+    func isExerciseSwapped(_ exIdx: Int) -> Bool {
+        guard let sel = swaps[exIdx] else { return false }
+        return sel.exercise.id != workout.exercises[exIdx].exercise.id
+    }
+
     /// Delegates to the shared `SetTypeLabel` so the in-app hero and the Live
     /// Activity render identical labels from one source of truth.
     func setTypeLabel(_ type: SetType) -> String { SetTypeLabel.text(for: type) }
@@ -434,7 +447,9 @@ final class ActiveWorkoutModel {
         let elapsed = Int(Date.now.timeIntervalSince(startedAt) / 60)
         var byExercise: [Exercise.ID: [SessionSet]] = [:]
         for (idx, set) in loggedSets {
-            let exID = workout.exercises[steps[idx].exIdx].exercise.id
+            // Group by the displayed (swapped-in) exercise so its sets match the
+            // baseline keyed the same way (BAK-81).
+            let exID = displayedExercise(forExercise: steps[idx].exIdx).id
             byExercise[exID, default: []].append(set)
         }
         let prs = byExercise.reduce(into: 0) { count, pair in
@@ -474,7 +489,7 @@ final class ActiveWorkoutModel {
                 let weightPart = topWeight > 0 ? " @ \(WeightFormat.kg(topWeight))" : ""
                 line = (hasFailure ? "To failure · " : "") + "\(reps)\(weightPart)"
             }
-            let baseline = prBaseline[workout.exercises[exIdx].exercise.id] ?? 0
+            let baseline = prBaseline[displayedExercise(forExercise: exIdx).id] ?? 0
             let isPR = (bestEpley(in: sets) ?? 0) > baseline
             return LogRow(id: exIdx, name: displayName(forExercise: exIdx),
                           summaryLine: line, volume: vol, isPR: isPR)
