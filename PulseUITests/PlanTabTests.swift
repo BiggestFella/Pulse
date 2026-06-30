@@ -31,15 +31,18 @@ final class PlanTabTests: XCTestCase {
         return app
     }
 
-    /// A future day-of-month: never today (so tapping won't launch the active
-    /// flow) and never a read-only "done" day, so its Schedule sheet shows the
-    /// pick/rest options. The mock seeds `today-27...today+2`, and a future day
-    /// is always unscheduled-or-planned (a "done" day requires a past session).
+    /// A day whose Schedule sheet shows the pick/rest options (state `.plan`/`.empty`):
+    /// never today (tapping today launches the active flow) and never a read-only
+    /// "done" day. A future in-month day is always safe — a "done" day requires a past
+    /// session. At month-end, today+1 leaves the visible month grid, so fall back to a
+    /// recent past day; the mock seeds completed sessions at daysAgo 1/4/6/8/…, so
+    /// today-1 is "done" (read-only) but today-2 is not. (BAK-88; full
+    /// date-independence is tracked by BAK-66.)
     private var pickableDay: Int {
         let cal = Calendar.current
         let today = cal.component(.day, from: Date())
         let daysInMonth = cal.range(of: .day, in: .month, for: Date())!.count
-        return today < daysInMonth ? today + 1 : today - 1
+        return today < daysInMonth ? today + 1 : today - 2
     }
 
     // AC-1: toggle defaults to Calendar and switches the body.

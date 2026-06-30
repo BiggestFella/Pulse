@@ -61,11 +61,12 @@ enum SampleData {
 
     // MARK: Workouts
     private static func we(_ name: String, superset: String? = nil,
+                           tempo: Tempo? = nil,
                            sets: [SetSpec]) -> WorkoutExercise {
         let exercise = byName(name)
         return WorkoutExercise(exercise: exercise,
                                variationID: exercise.defaultVariationID,
-                               supersetGroup: superset, sets: sets)
+                               supersetGroup: superset, tempo: tempo, sets: sets)
     }
     private static func working(_ reps: Int, _ rir: Int) -> SetSpec {
         SetSpec(reps: reps, rir: rir, type: .working)
@@ -75,7 +76,11 @@ enum SampleData {
     static let pushWorkout = Workout(
         name: "Push", weekdays: [1], order: 0,
         exercises: [
-            we("Bench Press", sets: [warmup, working(8, 2), working(8, 1), working(6, 0)]),
+            // Seeded with a tempo so the mock world exercises the tempo cue end to end
+            // (live-workout eyebrow + plan-side chip) and previews show the feature.
+            we("Bench Press",
+               tempo: Tempo(eccentric: 3, pauseBottom: 1, concentric: 1, pauseTop: 0),
+               sets: [warmup, working(8, 2), working(8, 1), working(6, 0)]),
             we("Overhead Press", sets: [working(10, 2), working(10, 2)]),
             we("Incline Press", superset: "A", sets: [working(12, 2), working(12, 1)]),
             we("Cable Fly", superset: "A", sets: [working(15, 1), working(15, 0)]),

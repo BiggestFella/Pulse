@@ -33,16 +33,31 @@ struct SetEditorSheet: View {
     }
 
     var body: some View {
-        if let item {
-            SheetChrome(
-                eyebrow: "\(item.exercise.muscleGroup.uppercased()) · \(item.sets.count) SETS",
-                title: "\(item.exercise.name).",
-                onClose: { dismiss() }
-            ) {
-                content(item)
+        // The `.sheet` for the nested tempo picker is attached to a STABLE root (this
+        // Group), not inside the `if let item` branch — attaching it inside the
+        // conditional makes SwiftUI tear down the pending presentation when `body`
+        // re-evaluates on the `showTempoPicker` toggle, so the picker never appears.
+        Group {
+            if let item {
+                SheetChrome(
+                    eyebrow: "\(item.exercise.muscleGroup.uppercased()) · \(item.sets.count) SETS",
+                    title: "\(item.exercise.name).",
+                    onClose: { dismiss() }
+                ) {
+                    content(item)
+                }
+            } else {
+                EmptyView()
             }
-        } else {
-            EmptyView()
+        }
+        .sheet(isPresented: $showTempoPicker) {
+            if let item {
+                TempoPickerSheet(initial: item.tempo) { newTempo in
+                    model.updateTempo(itemID: item.id, tempo: newTempo)
+                }
+                .environment(theme)
+                .presentationDetents([.medium])
+            }
         }
     }
 
@@ -82,13 +97,6 @@ struct SetEditorSheet: View {
                 .accessibilityIdentifier("set-editor-done")
         }
         .padding(.bottom, theme.spacing[6])
-        .sheet(isPresented: $showTempoPicker) {
-            TempoPickerSheet(initial: item.tempo) { newTempo in
-                model.updateTempo(itemID: item.id, tempo: newTempo)
-            }
-            .environment(theme)
-            .presentationDetents([.medium])
-        }
     }
 
     /// Picks which variation of the exercise this item uses. Shown only when the
@@ -139,6 +147,7 @@ struct SetEditorSheet: View {
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(theme.inkSoft)
             }
+            .contentShape(Rectangle())   // make the whole row (incl. the Spacer) tappable
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("set-editor-tempo")

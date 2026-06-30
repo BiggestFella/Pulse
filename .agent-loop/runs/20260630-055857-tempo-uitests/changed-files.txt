@@ -1,0 +1,7 @@
+.agent-loop/runs/20260630-055857-tempo-uitests/risk-report.md
+.agent-loop/runs/20260630-055857-tempo-uitests/task.md
+.agent-loop/runs/20260630-055857-tempo-uitests/verification.md
+Pulse/Core/Data/Mock/SampleData.swift
+Pulse/Features/Builders/SetEditorSheet.swift
+Pulse/Features/Builders/TempoPickerSheet.swift
+PulseUITests/TempoUITests.swift

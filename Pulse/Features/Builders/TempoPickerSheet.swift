@@ -73,8 +73,8 @@ struct TempoPickerSheet: View {
                     .foregroundStyle(theme.ink)
             }
             .labelsHidden()
+            .accessibilityIdentifier("tempo.stepper.\(id)")
         }
-        .accessibilityIdentifier("tempo.stepper.\(id)")
     }
 
     private var actions: some View {
