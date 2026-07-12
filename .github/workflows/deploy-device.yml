@@ -57,6 +57,24 @@ jobs:
       - name: Generate project
         run: xcodegen generate
 
+      - name: Unlock keychain for codesign
+        # Device builds sign with the real Apple Development key, and codesign
+        # under the headless runner service fails with errSecInternalComponent
+        # while the login keychain is locked. Add a KEYCHAIN_PASSWORD repo
+        # secret (the runner Mac's login password) to let this step unlock it;
+        # set-key-partition-list additionally lets codesign use the key without
+        # a UI prompt.
+        env:
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+        run: |
+          if [ -n "$KEYCHAIN_PASSWORD" ]; then
+            security unlock-keychain -p "$KEYCHAIN_PASSWORD" ~/Library/Keychains/login.keychain-db
+            security set-key-partition-list -S apple-tool:,apple:,codesign: \
+              -s -k "$KEYCHAIN_PASSWORD" ~/Library/Keychains/login.keychain-db >/dev/null 2>&1 || true
+          else
+            echo "::warning::KEYCHAIN_PASSWORD secret not set — codesign will fail with errSecInternalComponent if the login keychain is locked."
+          fi
+
       - name: Find connected iPhone
         id: device
         run: |
