@@ -26,7 +26,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref || 'main' }}
+          # dispatch: the requested ref (default main). Label trigger: the PR's
+          # own head, so what gets installed is exactly what the PR proposes.
+          ref: ${{ inputs.ref || github.event.pull_request.head.sha || 'main' }}
 
       - name: Show toolchain
         run: |

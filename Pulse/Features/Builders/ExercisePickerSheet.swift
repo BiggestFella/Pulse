@@ -190,7 +190,11 @@ struct ExercisePickerSheet: View {
                         // picker; the footer "Swap" button confirms. Reset to only this
                         // row's variation so a prior selection's entry can't linger.
                         selected = [ex.id]
-                        chosenVariation = [ex.id: chosenVariation[ex.id] ?? ex.defaultVariationID]
+                        if let vid = chosenVariation[ex.id] ?? ex.defaultVariationID {
+                            chosenVariation = [ex.id: vid]
+                        } else {
+                            chosenVariation = [:]
+                        }
                     } else {
                         onConfirm([PickedExercise(id: ex.id, variationID: ex.defaultVariationID)])
                     }
