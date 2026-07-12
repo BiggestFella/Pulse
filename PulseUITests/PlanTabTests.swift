@@ -60,7 +60,11 @@ final class PlanTabTests: XCTestCase {
     func testCalendarRendersSummaryAndGrid() {
         let app = launchToPlan()
         XCTAssertTrue(app.staticTexts["plan.summaryCard"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["plan.day.1"].exists)
+        // The day grid is a LazyVGrid below the summary card; under CI contention
+        // it can materialize a beat later than the card, so wait rather than
+        // asserting bare `exists` (failed 3/3 iterations while a device build
+        // shared the runner).
+        XCTAssertTrue(app.staticTexts["plan.day.1"].waitForExistence(timeout: 5))
     }
 
     // AC-4 + AC-7: tapping a non-today day opens the Schedule sheet.
