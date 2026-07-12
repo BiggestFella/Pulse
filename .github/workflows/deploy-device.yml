@@ -3,6 +3,12 @@ name: Deploy to Device
 # Manually-triggered: build the app on the self-hosted Mac runner and install it
 # onto Leon's iPhone with devicectl. The phone must be paired with the runner Mac
 # (USB or Wi-Fi) and reachable when this runs.
+#
+# Two triggers:
+#  - workflow_dispatch (Actions tab -> Deploy to Device -> Run workflow), or
+#  - adding the `deploy-device` label to a same-repo PR — the escape hatch for
+#    automation that lacks `actions: write` (the Claude GitHub integration can
+#    label PRs but not dispatch workflows). Remove + re-add the label to re-run.
 on:
   workflow_dispatch:
     inputs:
@@ -10,9 +16,12 @@ on:
         description: "Git ref to build and install"
         required: false
         default: main
+  pull_request:
+    types: [labeled]
 
 jobs:
   build-install:
+    if: github.event_name != 'pull_request' || github.event.label.name == 'deploy-device'
     runs-on: [self-hosted, macOS]
     steps:
       - uses: actions/checkout@v4
