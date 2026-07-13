@@ -16,6 +16,28 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  migration-checks:
+    # SQL/migration gate (BAK-226): prove every migration + seed applies from
+    # scratch and that RLS actually isolates users. Runs on a GitHub-hosted
+    # runner (Docker for the Supabase stack; never the self-hosted Mac).
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Repo guard scripts
+        run: |
+          scripts/check-migration-versions.sh
+          scripts/check-design-tokens.sh
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+      - name: Start local Supabase stack
+        run: supabase start
+      - name: Apply all migrations + seed from scratch
+        run: supabase db reset
+      - name: RLS smoke test
+        run: scripts/ci-rls-smoke.sh
+
   build-test:
     # Self-hosted macOS runner (your Mac): bypasses GitHub-hosted macOS minutes and
     # the account spending limit. Uses the Mac's already-selected Xcode, so the
