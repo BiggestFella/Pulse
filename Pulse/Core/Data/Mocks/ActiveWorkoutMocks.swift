@@ -14,17 +14,6 @@ enum ActiveWorkoutSample {
                                    variations: [Variation(name: "Cable", equipment: nil)])
     static let pushup = Exercise(name: "Tricep Pushup", muscleGroup: "Triceps", variations: [])
 
-    /// Planned weight per (exIdx, setIdx). Stepper seeds read from here (kg).
-    static func plannedWeight(exIdx: Int, setIdx: Int) -> Double {
-        switch exIdx {
-        case 0: return 60      // bench
-        case 1: return 28      // incline
-        case 2: return 25      // tri cable
-        case 3: return 12      // lat raise
-        default: return 0      // pushup (failure / bodyweight)
-        }
-    }
-
     static let workout = Workout(
         name: "Chest & Tris", weekdays: [1], order: 0,
         exercises: [

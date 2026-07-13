@@ -407,19 +407,56 @@ final class ActiveWorkoutModelTests: XCTestCase {
         XCTAssertEqual(m.seedReps, 12)
     }
 
-    // Spec AC7 — no history → no suggestion → seeds fall back to SetSpec / planned weight.
-    func testNoSuggestionFallsBackToPlannedSeeds() async {
+    // Spec AC7 — no history → no suggestion → reps seed from the SetSpec; the weight
+    // seeds 0 for a never-logged exercise, never the sample table (BAK-185).
+    func testNoSuggestionNoHistorySeedsSpecRepsAndZeroWeight() async {
         let m = ActiveWorkoutModel(
             exerciseRepo: MockSwapAlternativesRepository(),
             historyRepo: EmptyHistoryRepository(),
             sessionWriter: MockSessionWriter(),
             autoProgress: true)
         m.startWorkout(ActiveWorkoutSample.workout); m.beginSets()
-        m.skipSet() // → step 1 (bench working, planned 60 kg, 12 reps)
+        m.skipSet() // → step 1 (bench working, 12 reps)
         await m.loadSuggestion(forStepIndex: m.stepIdx)
         XCTAssertNil(m.currentSuggestion)
-        XCTAssertEqual(m.seedWeight, 60, accuracy: 0.001)   // ActiveWorkoutSample.plannedWeight(1,*)
+        XCTAssertEqual(m.seedWeight, 0, accuracy: 0.001)    // never logged → 0
         XCTAssertEqual(m.seedReps, 12)                      // SetSpec.reps
+    }
+
+    // BAK-185 — a step with no suggestion (warmup) seeds the weight from the
+    // exercise's last logged working weight in history, never the sample table.
+    func testWeightSeedFallsBackToHistoryTopWorkingWeight() async {
+        let m = makeModel()  // MockHistoryRepository: working sets @ 55 / 60 / 62.5
+        m.startWorkout(ActiveWorkoutSample.workout); m.beginSets() // step 0 = warmup
+        await m.loadSuggestion(forStepIndex: m.stepIdx)
+        XCTAssertNil(m.currentSuggestion)                   // warmups get no suggestion
+        XCTAssertEqual(m.seedWeight, 62.5, accuracy: 0.001) // top working weight in history
+    }
+
+    // BAK-185 — with no history at all, a working set already logged this session
+    // seeds the later sets of the same exercise.
+    func testWeightSeedFallsBackToSetLoggedThisSession() {
+        let m = ActiveWorkoutModel(
+            exerciseRepo: MockSwapAlternativesRepository(),
+            historyRepo: EmptyHistoryRepository(),
+            sessionWriter: MockSessionWriter())
+        m.startWorkout(ActiveWorkoutSample.workout); m.beginSets()
+        m.skipSet()                       // warmup → step 1 (bench working)
+        m.logSet(reps: 12, weight: 100)   // → rest
+        m.afterRest()                     // → step 2 (bench working)
+        XCTAssertEqual(m.seedWeight, 100, accuracy: 0.001)
+    }
+
+    // BAK-185 — plannedWeight(forStepIndex:) (the Live Activity projection) reads
+    // the same history cache, seeded by loadPRBaselines for every exercise, and
+    // startWorkout clears it for the next session.
+    func testPlannedWeightUsesHistoryCacheAndResetsOnStart() async throws {
+        let m = started()                 // MockHistoryRepository (top working 62.5)
+        await m.loadPRBaselines()
+        let inclineStep = try XCTUnwrap(m.steps.firstIndex { $0.exIdx == 1 })
+        XCTAssertEqual(m.plannedWeight(forStepIndex: inclineStep), 62.5, accuracy: 0.001)
+        m.startWorkout(ActiveWorkoutSample.workout)   // fresh session → cache cleared
+        XCTAssertEqual(m.plannedWeight(forStepIndex: inclineStep), 0, accuracy: 0.001)
     }
 
     // Warmup sets get no suggestion even with history.

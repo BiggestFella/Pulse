@@ -27,7 +27,11 @@ final class ActiveWorkoutModel {
     private let restCue: RestCuePlaying
 
     // session state
-    private(set) var workout: Workout = ActiveWorkoutSample.workout
+    /// Empty placeholder until `startWorkout` provides the real workout —
+    /// `isActive` gates every entry into the flow, so it is never rendered.
+    /// (Was `ActiveWorkoutSample.workout`; the sample must never reach
+    /// production state — BAK-185.)
+    private(set) var workout = Workout(name: "", order: 0, exercises: [])
     private(set) var steps: [WorkoutStep] = []
     private(set) var phase: Phase = .pre
     private(set) var stepIdx: Int = 0
@@ -65,6 +69,12 @@ final class ActiveWorkoutModel {
 
     // baseline est-1RM per exercise for PR detection (loaded from history)
     private var prBaseline: [Exercise.ID: Double] = [:]
+
+    /// Last logged working weight per exercise, cached from the same history
+    /// fetches that drive the PR baselines and step suggestions. The weight seeds
+    /// fall back to this — never to the `ActiveWorkoutSample` table, whose
+    /// fictitious weights leaked into real history via the watch log path (BAK-185).
+    private var lastWorkingWeights: [Exercise.ID: Double] = [:]
 
     // progression
     /// Mirrors `UserSettings.autoProgressWeight`. Default true so existing call
@@ -109,6 +119,7 @@ final class ActiveWorkoutModel {
         saveState = .idle
         pendingSession = nil
         currentSuggestion = nil
+        lastWorkingWeights = [:]
     }
 
     func beginSets() { phase = .active }
@@ -301,6 +312,7 @@ final class ActiveWorkoutModel {
     /// when the flow appears.
     func loadPRBaselines() async {
         var base: [Exercise.ID: Double] = [:]
+        var weights: [Exercise.ID: Double] = [:]
         // Key by the displayed (swapped-in) exercise so a swapped slot's PR is judged
         // against that exercise's history, not the planned one (BAK-81). Re-run when
         // `swaps` changes.
@@ -308,8 +320,10 @@ final class ActiveWorkoutModel {
             let id = displayedExercise(forExercise: idx).id
             let prior = (try? await historyRepo.recentSets(exerciseID: id)) ?? []
             if let best = bestEpley(in: prior) { base[id] = best }
+            if let top = Self.topWorkingWeight(in: prior) { weights[id] = top }
         }
         prBaseline = base
+        lastWorkingWeights.merge(weights) { _, new in new }
     }
 
     // MARK: - progression
@@ -355,6 +369,7 @@ final class ActiveWorkoutModel {
         // (reps/type) still comes from the planned slot in `suggestion(forStep:)`.
         let exID = displayedExercise(forExercise: step.exIdx).id
         let history = (try? await historyRepo.recentSets(exerciseID: exID)) ?? []
+        if let top = Self.topWorkingWeight(in: history) { lastWorkingWeights[exID] = top }
         currentSuggestion = suggestion(forStep: step, history: history)
     }
 
@@ -422,19 +437,32 @@ final class ActiveWorkoutModel {
     }
 
     /// Stepper seeds (kg) — prefer the loaded progression suggestion, else the
-    /// planned `SetSpec` / sample weight as before.
+    /// exercise's last logged working weight (`SetSpec` carries no weight — a
+    /// planned weight target is BAK-235).
     var seedReps: Int { currentSuggestion?.reps ?? (currentSet?.reps ?? 0) }
-    var seedWeight: Double {
-        currentSuggestion?.weight
-            ?? ActiveWorkoutSample.plannedWeight(exIdx: currentStep.exIdx, setIdx: currentStep.setIdx)
-    }
+    var seedWeight: Double { plannedWeight(forStepIndex: stepIdx) }
 
-    /// Planned weight (kg) for an arbitrary step index — generalises `seedWeight`
+    /// Weight seed (kg) for an arbitrary step index — generalises `seedWeight`
     /// (current step only) so the Live Activity projection can read the next step too.
+    /// Prefers the loaded suggestion (current step), else the exercise's last logged
+    /// working weight — a set already logged this session, else the cached history
+    /// weight — then 0 for a never-logged exercise. Never the `ActiveWorkoutSample`
+    /// table, which wrote fictitious weights into real history (BAK-185).
     func plannedWeight(forStepIndex i: Int) -> Double {
         guard steps.indices.contains(i) else { return 0 }
-        let s = steps[i]
-        return ActiveWorkoutSample.plannedWeight(exIdx: s.exIdx, setIdx: s.setIdx)
+        if i == stepIdx, let suggested = currentSuggestion?.weight { return suggested }
+        let exID = displayedExercise(forExercise: steps[i].exIdx).id
+        let inSession = loggedSets.values
+            .filter { $0.exerciseID == exID && $0.type == .working && $0.weight > 0 }
+            .max { $0.order < $1.order }?
+            .weight
+        return inSession ?? lastWorkingWeights[exID] ?? 0
+    }
+
+    /// The heaviest working weight in a recent-history slice, or nil when nothing
+    /// working has been logged (mirrors `matchingLastSets`' top-set fallback).
+    private static func topWorkingWeight(in history: [SessionSet]) -> Double? {
+        history.lazy.filter { $0.type == .working && $0.weight > 0 }.map(\.weight).max()
     }
 
     // MARK: - summary
