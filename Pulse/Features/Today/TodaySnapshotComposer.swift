@@ -76,9 +76,10 @@ struct TodaySnapshotComposer {
         } else { return nil }
         // Week/day are derived from how many sessions are already logged: the next
         // workout is "day N+1", and weeks advance every `workouts-per-week`.
+        // Shared with SessionDetailModel's receipt line (BAK-218).
         let perWeek = max(1, (try await programs.activeProgram())?.workouts.count ?? 1)
-        let day = completedCount + 1
-        let week = (day + perWeek - 1) / perWeek
+        let (week, day) = ProgramWeekDay.weekAndDay(sessionOrdinal: completedCount + 1,
+                                                    perWeek: perWeek)
         return TodayWorkoutCard(
             workoutID: workout.id,
             programLabel: profile.programLabel,

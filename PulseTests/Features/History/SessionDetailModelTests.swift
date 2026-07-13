@@ -100,6 +100,41 @@ final class SessionDetailModelTests: XCTestCase {
         XCTAssertFalse(m.prIsAccent)
     }
 
+    /// BAK-218 regression: "Week N" comes from the session's ordinal among
+    /// completed sessions (the Today hero card formula), not the workout's
+    /// template position — which made every receipt say "Week 1".
+    func testSubLineWeekAdvancesWithCompletedSessionOrdinal() async {
+        let store = MockStore(seeded: false)
+        let ex = SampleData.exercises.first!
+        store.exercises = [ex]
+        let push = Workout(name: "Push", order: 0,
+                           exercises: [WorkoutExercise(exercise: ex, variationID: nil,
+                                                       supersetGroup: nil,
+                                                       sets: [SetSpec(reps: 8, rir: 2, type: .working)])])
+        let pull = Workout(name: "Pull", order: 1, exercises: [])
+        let legs = Workout(name: "Legs", order: 2, exercises: [])
+        store.programs = [Program(name: "Push Pull Legs", weeks: 4, isActive: true,
+                                  workouts: [push, pull, legs])]  // perWeek = 3
+        // Five completed sessions, oldest first; the 5th lands in Week 2.
+        let base = Date(timeIntervalSince1970: 1_750_000_000)
+        let sessions = (0..<5).map { i in
+            WorkoutSession(
+                workoutID: push.id,
+                startedAt: base.addingTimeInterval(Double(i) * 86_400),
+                endedAt: base.addingTimeInterval(Double(i) * 86_400 + 3_600),
+                sets: [SessionSet(exerciseID: ex.id, order: 0, reps: 8, weight: 50, type: .working)])
+        }
+        store.sessions = sessions
+
+        let fifth = model(store, id: sessions[4].id)
+        await fifth.load()
+        XCTAssertEqual(fifth.session?.subLine, "PPL · Week 2 · Day 5 · completed")
+
+        let first = model(store, id: sessions[0].id)
+        await first.load()
+        XCTAssertEqual(first.session?.subLine, "PPL · Week 1 · Day 1 · completed")
+    }
+
     func testUnknownIDSetsErrorPhase() async {
         let m = model(MockStore(), id: UUID())
         await m.load()

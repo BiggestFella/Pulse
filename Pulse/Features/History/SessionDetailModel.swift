@@ -128,7 +128,8 @@ final class SessionDetailModel {
         return Detail(
             dateEyebrow: HistoryFormat.detailEyebrow(session.startedAt, end: session.endedAt, calendar: calendar),
             name: workout?.name ?? "Workout",
-            subLine: subLine(workout: workout, activeProgram: activeProgram),
+            subLine: subLine(workout: workout, activeProgram: activeProgram,
+                             sessionOrdinal: completedOrdinal(of: session, in: allSessions)),
             volumeLabel: volumeLabel,
             volumeUnit: volumeUnit,
             prCount: prIDs.count,
@@ -137,17 +138,34 @@ final class SessionDetailModel {
     }
 
     /// "PPL · Week N · Day N · completed" when the session's workout is in the
-    /// active program; "One-off · completed" otherwise.
-    private static func subLine(workout: Workout?, activeProgram: Program?) -> String {
+    /// active program; "One-off · completed" otherwise. Week/day come from the
+    /// session's ordinal among completed sessions — the same formula the Today
+    /// hero card uses — not from the workout's template position, which always
+    /// produced "Week 1" (BAK-218).
+    private static func subLine(workout: Workout?, activeProgram: Program?,
+                                sessionOrdinal: Int) -> String {
         guard let workout, let program = activeProgram,
-              let index = program.workouts.firstIndex(where: { $0.id == workout.id }) else {
+              program.workouts.contains(where: { $0.id == workout.id }) else {
             return "One-off · completed"
         }
         let label = programAbbreviation(program.name)
-        // Map the workout's position to a Week/Day for the receipt.
-        let day = index + 1
-        let week = min(program.weeks, max(1, (index / max(program.workouts.count, 1)) + 1))
-        return "\(label) · Week \(week) · Day \(day) · completed"
+        let (week, day) = ProgramWeekDay.weekAndDay(sessionOrdinal: sessionOrdinal,
+                                                    perWeek: program.workouts.count)
+        return "\(label) · Week \(min(week, program.weeks)) · Day \(day) · completed"
+    }
+
+    /// 1-based position of this session among completed sessions, oldest first.
+    private static func completedOrdinal(of session: WorkoutSession,
+                                         in allSessions: [WorkoutSession]) -> Int {
+        let completed = allSessions
+            .filter { $0.endedAt != nil }
+            .sorted { $0.startedAt < $1.startedAt }
+        if let index = completed.firstIndex(where: { $0.id == session.id }) {
+            return index + 1
+        }
+        // Defensive: if the session is missing from the list (e.g. still open),
+        // fall back to its chronological position.
+        return completed.filter { $0.startedAt <= session.startedAt }.count + 1
     }
 
     /// "Push / Pull / Legs" → "PPL"; otherwise the program name itself.
