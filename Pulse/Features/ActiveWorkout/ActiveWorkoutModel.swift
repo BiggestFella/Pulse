@@ -91,7 +91,13 @@ final class ActiveWorkoutModel {
     private let progressionIncrement: Double = 2.5
     /// Suggestion for the current step, loaded async from history. `nil` until
     /// loaded or when no suggestion applies (no history / non-working set).
+    /// Lifecycle is owned by the model (BAK-229): every step change clears it
+    /// *synchronously* (before any sync snapshot can be built) and kicks a
+    /// reload — the view only awaits the load to seed its steppers.
     private(set) var currentSuggestion: ProgressionSuggestion?
+    /// In-flight suggestion reload for the current step; superseded (cancelled
+    /// and replaced) on every step change.
+    private var suggestionTask: Task<Void, Never>?
 
     init(exerciseRepo: SwapCatalogProviding,
          historyRepo: HistoryRepository,
@@ -129,6 +135,8 @@ final class ActiveWorkoutModel {
         activeSheet = nil
         saveState = .idle
         pendingSession = nil
+        suggestionTask?.cancel()
+        suggestionTask = nil
         currentSuggestion = nil
         lastWorkingWeights = [:]
     }
@@ -139,6 +147,7 @@ final class ActiveWorkoutModel {
         isActive = false
         phase = .pre
         activeSheet = nil
+        suggestionTask?.cancel()
     }
 
     /// Persists the finished session (sets stamped with their variation). On
@@ -199,6 +208,7 @@ final class ActiveWorkoutModel {
         } else {
             stepIdx += 1
             phase = .active
+            reloadSuggestion()
         }
     }
 
@@ -213,6 +223,7 @@ final class ActiveWorkoutModel {
         stepIdx = min(stepIdx + 1, steps.count - 1)
         restEndsAt = nil
         phase = .active
+        reloadSuggestion()
     }
 
     /// Skip the current set without logging it. On the final step there is
@@ -228,6 +239,7 @@ final class ActiveWorkoutModel {
         }
         stepIdx += 1
         phase = .active
+        reloadSuggestion()
     }
 
     private func startRest(now: Date) {
@@ -278,12 +290,14 @@ final class ActiveWorkoutModel {
         stepIdx = target
         phase = .active
         activeSheet = nil
+        reloadSuggestion()
     }
 
     func swap(exerciseIndex exIdx: Int, to alt: Exercise, variationID: Variation.ID? = nil) {
         swaps[exIdx] = ExerciseSelection(exercise: alt,
                                          variationID: variationID ?? alt.defaultVariationID)
         activeSheet = nil
+        reloadSuggestion()   // the displayed exercise (and its history) changed
     }
 
     /// Swap to a catalog exercise chosen in the picker. Resolves the id against the
@@ -391,7 +405,7 @@ final class ActiveWorkoutModel {
     }
 
     /// Fetch history for the step's exercise and cache the resulting suggestion.
-    /// Call this when the active set appears / the step changes.
+    /// Kicked off by `reloadSuggestion()` on every step change (BAK-229).
     func loadSuggestion(forStepIndex i: Int) async {
         guard steps.indices.contains(i) else { currentSuggestion = nil; return }
         let step = steps[i]
@@ -399,8 +413,33 @@ final class ActiveWorkoutModel {
         // (reps/type) still comes from the planned slot in `suggestion(forStep:)`.
         let exID = displayedExercise(forExercise: step.exIdx).id
         let history = (try? await historyRepo.recentSets(exerciseID: exID)) ?? []
+        // The step moved on (or this load was superseded by a newer reload)
+        // while the fetch was in flight — the result belongs to a step we've
+        // left, and writing it would resurrect exactly the stale-suggestion
+        // race the synchronous clear prevents (BAK-229).
+        guard i == stepIdx, !Task.isCancelled else { return }
         if let top = Self.topWorkingWeight(in: history) { lastWorkingWeights[exID] = top }
         currentSuggestion = suggestion(forStep: step, history: history)
+    }
+
+    /// The step (or its displayed exercise) changed: the old suggestion must
+    /// never leak into the new step's seeds or a sync snapshot built in the
+    /// same turn — `WatchSyncBridge.sync()` runs synchronously inside the
+    /// step-change `onChange` — so clear it synchronously, then reload for the
+    /// new step (BAK-229).
+    private func reloadSuggestion() {
+        currentSuggestion = nil
+        suggestionTask?.cancel()
+        let target = stepIdx   // capture now; loadSuggestion re-checks on landing
+        suggestionTask = Task { await self.loadSuggestion(forStepIndex: target) }
+    }
+
+    /// Await the current step's suggestion (starting a load if none is in
+    /// flight). Lets `ActiveSetView` seed its steppers after the async load
+    /// completes without owning the suggestion lifecycle (BAK-229).
+    func awaitSuggestion() async {
+        if suggestionTask == nil { reloadSuggestion() }
+        await suggestionTask?.value
     }
 
     // MARK: - derived UI state

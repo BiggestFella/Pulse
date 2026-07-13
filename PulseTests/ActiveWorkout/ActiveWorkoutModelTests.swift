@@ -659,6 +659,67 @@ final class ActiveWorkoutModelTests: XCTestCase {
         XCTAssertEqual(m.summary.prCount, 0)
     }
 
+    // MARK: - BAK-229: suggestion lifecycle is model-owned
+
+    private func metTargetModel() -> ActiveWorkoutModel {
+        let m = ActiveWorkoutModel(
+            exerciseRepo: MockSwapAlternativesRepository(),
+            historyRepo: MetTargetHistoryRepository(),
+            sessionWriter: MockSessionWriter(),
+            autoProgress: true)
+        m.startWorkout(ActiveWorkoutSample.workout); m.beginSets()
+        return m
+    }
+
+    // The previous step's suggestion is cleared SYNCHRONOUSLY on step advance —
+    // WatchSyncBridge.sync() runs synchronously inside the stepIdx onChange, so
+    // any suggestion still present there would be sent (and could be persisted
+    // by a watch "Log set") as the NEW step's target.
+    func testStepAdvanceClearsSuggestionSynchronously() async {
+        let m = metTargetModel()
+        m.skipSet()                       // warmup → step 1 (working)
+        await m.awaitSuggestion()
+        XCTAssertNotNil(m.currentSuggestion)
+        m.skipSet()                       // → step 2
+        XCTAssertNil(m.currentSuggestion) // cleared before any async reload lands
+    }
+
+    func testJumpClearsSuggestionSynchronously() async {
+        let m = metTargetModel()
+        m.skipSet()
+        await m.awaitSuggestion()
+        XCTAssertNotNil(m.currentSuggestion)
+        m.jump(toExerciseIndex: 1)
+        XCTAssertNil(m.currentSuggestion)
+    }
+
+    // A same-step swap changes the displayed exercise (and its history), so it
+    // invalidates the suggestion the same way a step change does.
+    func testSwapClearsSuggestionSynchronously() async {
+        let m = metTargetModel()
+        m.skipSet()
+        await m.awaitSuggestion()
+        XCTAssertNotNil(m.currentSuggestion)
+        m.swap(exerciseIndex: 0, to: Exercise(name: "Pec Deck", muscleGroup: "Chest", variations: []))
+        XCTAssertNil(m.currentSuggestion)
+    }
+
+    // A history fetch that completes after the step moved on is dropped — its
+    // result belongs to the step we left. (Without the guard, the bench
+    // suggestion below would land while we're on the history-less incline.)
+    func testStaleSuggestionLoadForLeftStepIsDropped() async {
+        let m = ActiveWorkoutModel(
+            exerciseRepo: MockSwapAlternativesRepository(),
+            historyRepo: PerExerciseHistoryRepository(withHistory: ActiveWorkoutSample.bench.id),
+            sessionWriter: MockSessionWriter(),
+            autoProgress: true)
+        m.startWorkout(ActiveWorkoutSample.workout); m.beginSets()
+        m.skipSet()                              // → step 1 (bench working — has history)
+        m.jump(toExerciseIndex: 1)               // leave for incline (no history)
+        await m.loadSuggestion(forStepIndex: 1)  // the stale step-1 fetch now completes
+        XCTAssertNil(m.currentSuggestion)        // dropped, not written
+    }
+
     // BAK-81 — the "SWAPPED" eyebrow should reflect an actual exercise change, not a
     // variation-only swap: isExerciseSwapped is false when only the variation changed
     // (same exercise), true when the exercise id changes.

@@ -35,17 +35,20 @@ struct ActiveSetView: View {
             footer
         }
         .padding(theme.spacing[5])
+        // The model owns the suggestion lifecycle — it clears + reloads on every
+        // step change (BAK-229); the view only awaits the load to seed steppers.
         .task(id: model.stepIdx) {
-            await model.loadSuggestion(forStepIndex: model.stepIdx)
+            await model.awaitSuggestion()
             reps = model.seedReps
             weight = model.seedWeight
             rir = nil   // reset on every step change; logging without tapping stores nil
         }
-        // A same-step swap changes the exercise but not stepIdx, so reload the
-        // suggestion and re-seed the stepper from the swapped-in exercise (BAK-81).
+        // A same-step swap changes the exercise but not stepIdx; the model has
+        // already kicked a reload, so await it and re-seed the stepper from the
+        // swapped-in exercise (BAK-81).
         .onChange(of: model.swaps) {
             Task {
-                await model.loadSuggestion(forStepIndex: model.stepIdx)
+                await model.awaitSuggestion()
                 reps = model.seedReps
                 weight = model.seedWeight
             }
