@@ -1,6 +1,52 @@
 import XCTest
 @testable import Pulse
 
+/// Fake StatsRepository whose responses block until the test releases their
+/// range, so slow/fast range switches can be interleaved deterministically
+/// (BAK-222). Distinguishable payloads per range let assertions detect a
+/// stale response winning.
+@MainActor
+private final class GatedStatsRepository: StatsRepository {
+    private var released: Set<StatRange> = []
+    private var waiters: [StatRange: [CheckedContinuation<Void, Never>]] = [:]
+
+    func release(_ range: StatRange) {
+        released.insert(range)
+        waiters[range, default: []].forEach { $0.resume() }
+        waiters[range] = []
+    }
+
+    private func wait(for range: StatRange) async {
+        guard !released.contains(range) else { return }
+        await withCheckedContinuation { waiters[range, default: []].append($0) }
+    }
+
+    /// A per-range fingerprint (also used as session count + volume).
+    static func fingerprint(_ range: StatRange) -> Int {
+        (StatRange.allCases.firstIndex(of: range) ?? 0) + 1
+    }
+
+    func volumeSeries(range: StatRange) async throws -> [VolumePoint] {
+        await wait(for: range)
+        let v = Double(Self.fingerprint(range))
+        return [VolumePoint(date: Date(timeIntervalSince1970: 0), label: range.rawValue, volume: v)]
+    }
+
+    func summary(range: StatRange) async throws -> StatsSummary {
+        await wait(for: range)
+        return StatsSummary(sessions: Self.fingerprint(range), newPRs: 0,
+                            averageDuration: 0, streak: 0)
+    }
+
+    func volumeByMuscle(range: StatRange) async throws -> [MuscleVolume] {
+        await wait(for: range)
+        return []
+    }
+
+    func currentStreak(asOf now: Date) async throws -> Int { 0 }
+    func exerciseVolumeHistory(_ exerciseID: Exercise.ID, lastN: Int) async throws -> [VolumePoint] { [] }
+}
+
 @MainActor
 final class StatsModelTests: XCTestCase {
     private func model(_ store: MockStore) -> StatsModel {
@@ -57,6 +103,37 @@ final class StatsModelTests: XCTestCase {
         XCTAssertEqual(m.phase, .error)
         store.forceError = false
         await m.retry()
+        XCTAssertEqual(m.phase, .loaded)
+    }
+
+    /// BAK-222 regression: fast consecutive range switches — the older, slower
+    /// response must not overwrite the newer selection's data.
+    func testStaleSlowerResponseNeverWinsOverNewerSelection() async {
+        let repo = GatedStatsRepository()
+        let m = StatsModel(repository: repo)
+        repo.release(.all)   // ALL responds immediately; 7D stays in flight.
+
+        // Tap 7D — its load blocks on the gated repo.
+        let slowSelect = Task { await m.select(.d7) }
+        // Let select(.d7) run up to its blocked fetches.
+        while m.selectedRange != .d7 { await Task.yield() }
+        // A few extra hops so the 7D load task's body has started and is
+        // parked on the gated repository before the second tap.
+        for _ in 0..<5 { await Task.yield() }
+
+        // Tap ALL before 7D responds; this must supersede the 7D load.
+        await m.select(.all)
+        XCTAssertEqual(m.selectedRange, .all)
+        XCTAssertEqual(m.sessions, GatedStatsRepository.fingerprint(.all))
+
+        // Now the stale 7D response lands late…
+        repo.release(.d7)
+        await slowSelect.value
+
+        // …and must not win: the screen still shows ALL data under the ALL chip.
+        XCTAssertEqual(m.selectedRange, .all)
+        XCTAssertEqual(m.sessions, GatedStatsRepository.fingerprint(.all))
+        XCTAssertEqual(m.series.map(\.label), [StatRange.all.rawValue])
         XCTAssertEqual(m.phase, .loaded)
     }
 

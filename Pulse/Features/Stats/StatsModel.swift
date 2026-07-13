@@ -21,25 +21,40 @@ final class StatsModel {
 
     private let repository: any StatsRepository
 
+    /// Most recent in-flight load, so a newer range selection supersedes an
+    /// older one and a slow stale response can never win (BAK-222). Same
+    /// pattern as `TodayModel.load()`.
+    private var inFlightLoad: Task<Void, Never>?
+
     init(repository: any StatsRepository) { self.repository = repository }
 
     // MARK: - loading
 
     func load() async {
-        phase = .loading
-        do {
-            // The three range queries are independent — fan out (BAK-213).
-            async let summaryFetch = repository.summary(range: selectedRange)
-            async let seriesFetch = repository.volumeSeries(range: selectedRange)
-            async let musclesFetch = repository.volumeByMuscle(range: selectedRange)
-            let (summary, series, muscles) = try await (summaryFetch, seriesFetch, musclesFetch)
-            self.base = summary
-            self.series = series
-            self.muscles = muscles
-            phase = (series.isEmpty && summary.sessions == 0) ? .empty : .loaded
-        } catch {
-            phase = .error
+        inFlightLoad?.cancel()
+        let task = Task { @MainActor in
+            phase = .loading
+            do {
+                // The three range queries are independent — fan out (BAK-213).
+                async let summaryFetch = repository.summary(range: selectedRange)
+                async let seriesFetch = repository.volumeSeries(range: selectedRange)
+                async let musclesFetch = repository.volumeByMuscle(range: selectedRange)
+                let (summary, series, muscles) = try await (summaryFetch, seriesFetch, musclesFetch)
+                try Task.checkCancellation()   // superseded? leave state to the newer load
+                self.base = summary
+                self.series = series
+                self.muscles = muscles
+                phase = (series.isEmpty && summary.sessions == 0) ? .empty : .loaded
+            } catch is CancellationError {
+                // A newer load took over; don't clobber its state.
+            } catch {
+                // A superseded load's failure must not clobber the newer load either.
+                guard !Task.isCancelled else { return }
+                phase = .error
+            }
         }
+        inFlightLoad = task
+        await task.value
     }
 
     func select(_ range: StatRange) async {
