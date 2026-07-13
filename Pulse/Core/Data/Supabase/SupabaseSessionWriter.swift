@@ -15,18 +15,6 @@ struct SupabaseSessionWriter: SessionWriter {
         let startedAt: Date
         let endedAt: Date?
     }
-    private struct SetRow: Encodable {
-        let id: UUID
-        let sessionId: UUID
-        let exerciseId: UUID
-        let variationId: UUID?
-        let reps: Int
-        let weight: Double
-        let type: String
-        let order: Int
-        let rir: Int?    // Reps In Reserve; nil → SQL NULL (migration 0006)
-    }
-
     func save(_ session: WorkoutSession) async throws {
         let userID = try await client.auth.session.user.id
 
@@ -38,11 +26,10 @@ struct SupabaseSessionWriter: SessionWriter {
             id: session.id, userId: userID, workoutId: session.workoutID,
             startedAt: session.startedAt, endedAt: session.endedAt)).execute()
 
-        let rows = session.sets.map { s in
-            SetRow(id: s.id, sessionId: session.id, exerciseId: s.exerciseID,
-                   variationId: s.variationID, reps: s.reps, weight: s.weight,
-                   type: s.type.rawValue, order: s.order, rir: s.rir)
-        }
+        // Shared write DTO (BAK-231); its explicit-null encoding also keeps every
+        // object in the bulk upsert carrying the same keys (mixed key sets are
+        // rejected by the PostgREST bulk endpoint).
+        let rows = session.sets.map { SessionSetWriteRow(set: $0, sessionID: session.id) }
         if !rows.isEmpty {
             // Upsert for the same idempotent-replay reason (BAK-67): a re-flushed
             // session re-writes its sets by `id` rather than duplicating them.

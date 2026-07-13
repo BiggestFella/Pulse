@@ -25,15 +25,8 @@ struct SupabasePRRepository: PRRepository {
                 }
             }
         }
-        let rangeStart: Date? = range.flatMap { r in
-            switch r {
-            case .d7:   return cal.date(byAdding: .day, value: -7, to: Date())
-            case .d30:  return cal.date(byAdding: .day, value: -30, to: Date())
-            case .m3:   return cal.date(byAdding: .month, value: -3, to: Date())
-            case .year: return cal.date(byAdding: .year, value: -1, to: Date())
-            case .all:  return nil
-            }
-        }
+        // Range→date math lives in WorkoutAnalytics (BAK-231).
+        let rangeStart = range.flatMap { WorkoutAnalytics.windowStart($0, calendar: cal) }
         return bestByExercise.map { exID, c in
             let variationID = exercises.first { $0.id == exID }?.defaultVariationID
             let isNew = rangeStart.map { c.date > $0 } ?? true

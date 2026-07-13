@@ -8,17 +8,9 @@ struct SupabaseStatsRepository: StatsRepository {
     let client: SupabaseClient
     private var cal: Calendar { SampleData.calendar }
 
-    private func windowStart(_ range: StatRange, now: Date) -> Date? {
-        switch range {
-        case .d7:   return cal.date(byAdding: .day, value: -7, to: now)
-        case .d30:  return cal.date(byAdding: .day, value: -30, to: now)
-        case .m3:   return cal.date(byAdding: .month, value: -3, to: now)
-        case .year: return cal.date(byAdding: .year, value: -1, to: now)
-        case .all:  return nil
-        }
-    }
     private func sessionsInRange(_ sessions: [WorkoutSession], _ range: StatRange) -> [WorkoutSession] {
-        guard let start = windowStart(range, now: Date()) else { return sessions }
+        // Range→date math lives in WorkoutAnalytics (BAK-231).
+        guard let start = WorkoutAnalytics.windowStart(range, calendar: cal) else { return sessions }
         return sessions.filter { $0.startedAt > start }
     }
 

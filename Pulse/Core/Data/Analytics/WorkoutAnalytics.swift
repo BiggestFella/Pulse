@@ -46,6 +46,20 @@ enum WorkoutAnalytics {
         sets.reduce(0) { $0 + setVolume($1) }
     }
 
+    /// Start of a stats range window ending at `now` — `nil` for `.all` (no
+    /// window). The single home of range→date math; the Stats and PR repos
+    /// previously each carried a private copy (BAK-231).
+    static func windowStart(_ range: StatRange, now: Date = Date(),
+                            calendar: Calendar = .current) -> Date? {
+        switch range {
+        case .d7:   return calendar.date(byAdding: .day, value: -7, to: now)
+        case .d30:  return calendar.date(byAdding: .day, value: -30, to: now)
+        case .m3:   return calendar.date(byAdding: .month, value: -3, to: now)
+        case .year: return calendar.date(byAdding: .year, value: -1, to: now)
+        case .all:  return nil
+        }
+    }
+
     /// Consecutive honored scheduled days ending at `asOf`. A `.done` day already
     /// encodes a completed session, so it counts unconditionally; a scheduled
     /// `.workout` day counts only if a session completed that day (else the streak

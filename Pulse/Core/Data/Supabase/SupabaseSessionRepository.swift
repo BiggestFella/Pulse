@@ -14,17 +14,6 @@ struct SupabaseSessionRepository: SessionRepository {
         let workoutId: UUID
         let startedAt: Date
     }
-    private struct SetInsertRow: Encodable {
-        let id: UUID
-        let sessionId: UUID
-        let exerciseId: UUID
-        let variationId: UUID?
-        let reps: Int
-        let weight: Double
-        let type: String
-        let order: Int
-        let rir: Int?    // Reps In Reserve; nil → SQL NULL (migration 0006)
-    }
     private struct EndedUpdate: Encodable { let endedAt: Date }
 
     // MARK: Writes
@@ -38,10 +27,8 @@ struct SupabaseSessionRepository: SessionRepository {
     }
 
     func appendSet(_ set: SessionSet, to sessionID: WorkoutSession.ID) async throws {
-        try await client.from("session_sets").insert(SetInsertRow(
-            id: set.id, sessionId: sessionID, exerciseId: set.exerciseID,
-            variationId: set.variationID, reps: set.reps, weight: set.weight,
-            type: set.type.rawValue, order: set.order, rir: set.rir)).execute()
+        try await client.from("session_sets")
+            .insert(SessionSetWriteRow(set: set, sessionID: sessionID)).execute()
     }
 
     func finishSession(id: WorkoutSession.ID, endedAt: Date) async throws -> WorkoutSession {

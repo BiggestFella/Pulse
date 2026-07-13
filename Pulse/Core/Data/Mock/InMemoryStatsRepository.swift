@@ -5,18 +5,9 @@ struct InMemoryStatsRepository: StatsRepository {
     let store: MockStore
     private var cal: Calendar { SampleData.calendar }
 
-    private func windowStart(_ range: StatRange, now: Date) -> Date? {
-        switch range {
-        case .d7:   return cal.date(byAdding: .day, value: -7, to: now)
-        case .d30:  return cal.date(byAdding: .day, value: -30, to: now)
-        case .m3:   return cal.date(byAdding: .month, value: -3, to: now)
-        case .year: return cal.date(byAdding: .year, value: -1, to: now)
-        case .all:  return nil
-        }
-    }
     private func sessionsInRange(_ range: StatRange) -> [WorkoutSession] {
-        let now = Date()
-        guard let start = windowStart(range, now: now) else { return store.sessions }
+        // Range→date math lives in WorkoutAnalytics (BAK-231).
+        guard let start = WorkoutAnalytics.windowStart(range, calendar: cal) else { return store.sessions }
         return store.sessions.filter { $0.startedAt > start }
     }
 
@@ -39,7 +30,7 @@ struct InMemoryStatsRepository: StatsRepository {
     func volumeSeries(range: StatRange) async throws -> [VolumePoint] {
         try await store.gate()
         // Anchor 3M week labels to the window start so they read "W1, W2, …".
-        let rangeStart = windowStart(range, now: Date())
+        let rangeStart = WorkoutAnalytics.windowStart(range, calendar: cal)
         var totals: [Date: Double] = [:]
         for session in sessionsInRange(range) {
             totals[bucketKey(session.startedAt, range), default: 0] += WorkoutAnalytics.sessionVolume(session)

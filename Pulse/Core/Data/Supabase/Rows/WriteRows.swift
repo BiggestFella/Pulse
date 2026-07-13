@@ -102,6 +102,52 @@ struct SetSpecWriteRow: Encodable {
     let order: Int
 }
 
+/// One `session_sets` row for writes (insert/upsert). Shared by
+/// `SupabaseSessionRepository.appendSet` and `SupabaseSessionWriter.save`,
+/// which previously each carried a field-for-field copy — a new column (like
+/// `rir` in migration 0006) had to be added in every copy (BAK-231).
+/// (`SessionSetReadRow` stays separate: reads carry no `session_id` and decode
+/// via the embed.)
+struct SessionSetWriteRow: Encodable {
+    let id: UUID
+    let sessionId: UUID
+    let exerciseId: UUID
+    let variationId: UUID?
+    let reps: Int
+    let weight: Double
+    let type: String
+    let order: Int
+    let rir: Int?    // Reps In Reserve; nil → SQL NULL (migration 0006)
+
+    init(set: SessionSet, sessionID: WorkoutSession.ID) {
+        self.id = set.id
+        self.sessionId = sessionID
+        self.exerciseId = set.exerciseID
+        self.variationId = set.variationID
+        self.reps = set.reps
+        self.weight = set.weight
+        self.type = set.type.rawValue
+        self.order = set.order
+        self.rir = set.rir
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, sessionId, exerciseId, variationId, reps, weight, type, order, rir
+    }
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(sessionId, forKey: .sessionId)
+        try c.encode(exerciseId, forKey: .exerciseId)
+        try c.encode(variationId, forKey: .variationId)   // null when nil
+        try c.encode(reps, forKey: .reps)
+        try c.encode(weight, forKey: .weight)
+        try c.encode(type, forKey: .type)
+        try c.encode(order, forKey: .order)
+        try c.encode(rir, forKey: .rir)                   // null when nil
+    }
+}
+
 /// Inserts the exercise/set children of a workout in FK dependency order
 /// (workout_exercises → set_specs). Shared by the program and workout
 /// repositories so the graph write lives in one place. (The old bulk
