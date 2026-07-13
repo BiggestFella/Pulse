@@ -17,6 +17,11 @@ enum HistoryGrouping {
                        calendar: Calendar = .current) -> [HistoryGroup] {
         guard !items.isEmpty else { return [] }
 
+        // Weeks start Monday per product decision, regardless of the device
+        // region's firstWeekday — same two lines PlanModel forces (BAK-217).
+        var calendar = calendar
+        calendar.firstWeekday = 2 // Monday
+
         let sorted = items.sorted { $0.date > $1.date } // most-recent first
         let thisWeekStart = startOfWeek(for: now, calendar: calendar)
         let lastWeekStart = calendar.date(byAdding: .day, value: -7, to: thisWeekStart)!

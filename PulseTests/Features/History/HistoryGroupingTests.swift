@@ -55,6 +55,20 @@ final class HistoryGroupingTests: XCTestCase {
         XCTAssertEqual(groups.map(\.label), ["THIS WEEK"])
     }
 
+    /// BAK-217: weeks are Monday-start per product decision, regardless of the
+    /// device calendar's firstWeekday. On a US-region calendar (Sunday-start),
+    /// last Sunday must still bucket into LAST WEEK, not THIS WEEK.
+    func testSundaySessionGroupsIntoProductWeekRegardlessOfFirstWeekday() {
+        var sundayStart = cal
+        sundayStart.firstWeekday = 1 // US-style Sunday-start device region
+        let now = day("2026-05-28")  // Thursday; product week began Mon 2026-05-25
+        let groups = HistoryGrouping.groups(
+            for: [summary("sun", day("2026-05-24"))], // the Sunday before that Monday
+            now: now, calendar: sundayStart)
+        XCTAssertEqual(groups.map(\.label), ["LAST WEEK"],
+                       "A Sunday session must not leak into THIS WEEK on Sunday-start regions")
+    }
+
     func testMostRecentFirstAcrossGroups() {
         let now = day("2026-05-28")
         let groups = HistoryGrouping.groups(
