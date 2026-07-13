@@ -1,6 +1,7 @@
 import XCTest
 @testable import Pulse
 
+@MainActor
 final class WorkoutLiveActivityContentTests: XCTestCase {
     private func makeModel() -> ActiveWorkoutModel {
         let m = ActiveWorkoutModel(exerciseRepo: MockSwapAlternativesRepository(),

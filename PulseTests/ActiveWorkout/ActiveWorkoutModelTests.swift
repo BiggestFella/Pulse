@@ -1,6 +1,9 @@
 import XCTest
 @testable import Pulse
 
+// Main-actor bound because `ActiveWorkoutModel` is `@MainActor` (BAK-208) —
+// the pattern the Live Activity / watch-sync suites already follow.
+@MainActor
 final class ActiveWorkoutModelTests: XCTestCase {
 
     private struct SaveFailed: Error {}

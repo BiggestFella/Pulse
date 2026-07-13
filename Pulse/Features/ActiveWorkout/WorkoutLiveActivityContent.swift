@@ -8,6 +8,7 @@ import Foundation
 /// (`steps` non-empty). The Live Activity controller gates this — `pre`/`summary`
 /// have no Activity presentation, so the builder force-indexes the current step.
 enum WorkoutLiveActivityContent {
+    @MainActor
     static func make(from model: ActiveWorkoutModel,
                      palette: Palette) -> WorkoutActivityAttributes.ContentState {
         let step = model.currentStep
@@ -41,6 +42,7 @@ enum WorkoutLiveActivityContent {
     }
 
     /// Target reps/weight for a step; failure sets carry nil (render ∞ / no weight).
+    @MainActor
     private static func target(_ model: ActiveWorkoutModel,
                                stepIndex: Int) -> (reps: Int?, weight: Double?) {
         // Bounds-guarded because this is also called for stepIdx+1 (the UP NEXT

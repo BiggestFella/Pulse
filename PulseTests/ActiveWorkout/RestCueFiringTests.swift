@@ -1,6 +1,7 @@
 import XCTest
 @testable import Pulse
 
+@MainActor
 final class RestCueFiringTests: XCTestCase {
 
     private let base = Date(timeIntervalSince1970: 1_000)

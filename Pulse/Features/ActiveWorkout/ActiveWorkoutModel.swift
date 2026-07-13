@@ -8,6 +8,11 @@ struct ExerciseSelection: Equatable {
     var variationID: Variation.ID?
 }
 
+/// Main-actor isolated: the whole session engine is observed UI state, and its
+/// async loaders (`attemptSave`, `loadCatalog`, `loadPRBaselines`,
+/// `loadSuggestion`) mutate that state — without the annotation they'd hop to
+/// the global executor and race the main-thread mutations (BAK-208).
+@MainActor
 @Observable
 final class ActiveWorkoutModel {
     enum Phase { case pre, active, rest, summary }
