@@ -94,20 +94,23 @@ final class LibraryModel {
     }
 
     /// Join logged sessions to their workout names, newest first.
-    static func recent(_ sessions: [WorkoutSession], workouts: [Workout], now: Date = Date()) -> [WorkoutSummary] {
+    static func recent(_ sessions: [WorkoutSession], workouts: [Workout],
+                       now: Date = Date(), calendar: Calendar = .current) -> [WorkoutSummary] {
         let nameByID = Dictionary(workouts.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
         return sessions.map { s in
             let setCount = s.sets.count
             return WorkoutSummary(
                 id: s.id.uuidString,
                 name: nameByID[s.workoutID] ?? "Workout",
-                sub: "\(setCount) set\(setCount == 1 ? "" : "s") · \(relativeDay(s.startedAt, now: now))")
+                sub: "\(setCount) set\(setCount == 1 ? "" : "s") · \(relativeDay(s.startedAt, now: now, calendar: calendar))")
         }
     }
 
     /// Relative day label: Today / Yesterday / "N days ago" (2–6) / "d MMM" (7+).
-    static func relativeDay(_ date: Date, now: Date) -> String {
-        let cal = SampleData.calendar
+    /// The calendar is injectable so tests/previews can pin `SampleData.calendar`;
+    /// production uses the device calendar, not UTC (BAK-216).
+    static func relativeDay(_ date: Date, now: Date, calendar: Calendar = .current) -> String {
+        let cal = calendar
         let days = cal.dateComponents([.day], from: cal.startOfDay(for: date),
                                       to: cal.startOfDay(for: now)).day ?? 0
         switch days {

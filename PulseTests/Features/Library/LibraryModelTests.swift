@@ -88,14 +88,29 @@ final class LibraryModelTests: XCTestCase {
         let cal = SampleData.calendar
         let now = cal.date(from: DateComponents(year: 2026, month: 6, day: 11, hour: 12))!
         func day(_ d: Int) -> Date { cal.date(byAdding: .day, value: -d, to: now)! }
-        XCTAssertEqual(LibraryModel.relativeDay(day(0), now: now), "Today")
-        XCTAssertEqual(LibraryModel.relativeDay(day(1), now: now), "Yesterday")
-        XCTAssertEqual(LibraryModel.relativeDay(day(3), now: now), "3 days ago")
-        XCTAssertEqual(LibraryModel.relativeDay(day(6), now: now), "6 days ago")
-        XCTAssertFalse(LibraryModel.relativeDay(day(7), now: now).hasSuffix("ago"))
-        let old = LibraryModel.relativeDay(day(40), now: now)
+        XCTAssertEqual(LibraryModel.relativeDay(day(0), now: now, calendar: cal), "Today")
+        XCTAssertEqual(LibraryModel.relativeDay(day(1), now: now, calendar: cal), "Yesterday")
+        XCTAssertEqual(LibraryModel.relativeDay(day(3), now: now, calendar: cal), "3 days ago")
+        XCTAssertEqual(LibraryModel.relativeDay(day(6), now: now, calendar: cal), "6 days ago")
+        XCTAssertFalse(LibraryModel.relativeDay(day(7), now: now, calendar: cal).hasSuffix("ago"))
+        let old = LibraryModel.relativeDay(day(40), now: now, calendar: cal)
         XCTAssertFalse(old.isEmpty)
         XCTAssertFalse(old.hasSuffix("ago"))
+    }
+
+    /// BAK-216 regression: the label must respect the caller's calendar, not a
+    /// UTC-pinned one. 9am local today in AEST (UTC+10) is 11pm UTC *yesterday* —
+    /// the row must still say "Today".
+    func testRelativeDayUsesInjectedCalendarNotUTC() {
+        var aest = Calendar(identifier: .gregorian)
+        aest.timeZone = TimeZone(identifier: "Australia/Sydney")!
+        // 2026-06-11 09:00 AEST == 2026-06-10 23:00 UTC.
+        let started = aest.date(from: DateComponents(year: 2026, month: 6, day: 11, hour: 9))!
+        let now = aest.date(from: DateComponents(year: 2026, month: 6, day: 11, hour: 10))!
+        XCTAssertEqual(LibraryModel.relativeDay(started, now: now, calendar: aest), "Today")
+        // Sanity: the old UTC calendar would have said "Yesterday".
+        XCTAssertEqual(LibraryModel.relativeDay(started, now: now, calendar: SampleData.calendar),
+                       "Yesterday")
     }
 
     func testRecentSublineHasSetCountAndRelativeDay() {
@@ -107,7 +122,7 @@ final class LibraryModelTests: XCTestCase {
             id: UUID(), workoutID: wid,
             startedAt: cal.date(byAdding: .day, value: -1, to: now)!, endedAt: nil,
             sets: [SessionSet(exerciseID: UUID(), order: 0, reps: 5, weight: 100, type: .working)])
-        let rows = LibraryModel.recent([session], workouts: [workout], now: now)
+        let rows = LibraryModel.recent([session], workouts: [workout], now: now, calendar: cal)
         XCTAssertEqual(rows.first?.name, "Leg day")
         XCTAssertEqual(rows.first?.sub, "1 set · Yesterday")
     }
