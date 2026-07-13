@@ -9,6 +9,11 @@ struct SetSpec: Codable, Equatable, Identifiable {
     var reps: Int
     var rir: Int
     var type: SetType
+    /// Planned weight target in canonical kilograms (BAK-235). `nil` = no
+    /// target prescribed — never store 0 (a zero/empty entry clears the
+    /// target; bodyweight work simply prescribes no weight). Display/input
+    /// converts through `Units` (BAK-239); storage stays kg.
+    var weight: Double? = nil
 }
 
 struct Variation: Codable, Equatable, Identifiable {

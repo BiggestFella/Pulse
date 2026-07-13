@@ -537,21 +537,31 @@ final class ActiveWorkoutModel {
     }
 
     /// Stepper seeds (kg) — prefer the loaded progression suggestion, else the
-    /// exercise's last logged working weight (`SetSpec` carries no weight — a
-    /// planned weight target is BAK-235).
+    /// set's planned weight target, else the exercise's last logged working
+    /// weight (see `plannedWeight(forStepIndex:)` for the full order — BAK-235).
     var seedReps: Int { currentSuggestion?.reps ?? (currentSet?.reps ?? 0) }
     var seedWeight: Double { plannedWeight(forStepIndex: stepIdx) }
 
     /// Weight seed (kg) for an arbitrary step index — generalises `seedWeight`
     /// (current step only) so the Live Activity projection can read the next step too.
-    /// Prefers the loaded suggestion (current step), else the exercise's last logged
-    /// working weight — a set already logged this session, else the cached history
-    /// weight — then 0 for a never-logged exercise. Never the `ActiveWorkoutSample`
-    /// table, which wrote fictitious weights into real history (BAK-185).
+    /// Preference order: the loaded suggestion (current step) → the slot's planned
+    /// weight target (`SetSpec.weight`, BAK-235) → a working set already logged this
+    /// session → the cached history weight → 0 for a never-logged exercise. Never the
+    /// `ActiveWorkoutSample` table, which wrote fictitious weights into real history
+    /// (BAK-185). The planned target is skipped when the slot's *exercise* was
+    /// swapped — a target prescribed for bench means nothing on the swapped-in
+    /// dumbbell press; the swapped exercise's own session/history weights apply.
     func plannedWeight(forStepIndex i: Int) -> Double {
         guard steps.indices.contains(i) else { return 0 }
         if i == stepIdx, let suggested = currentSuggestion?.weight { return suggested }
-        let exID = displayedExercise(forExercise: steps[i].exIdx).id
+        let step = steps[i]
+        if !isExerciseSwapped(step.exIdx) {
+            let ex = workout.exercises[step.exIdx]
+            if step.setIdx < ex.sets.count, let target = ex.sets[step.setIdx].weight, target > 0 {
+                return target
+            }
+        }
+        let exID = displayedExercise(forExercise: step.exIdx).id
         let inSession = loggedSets.values
             .filter { $0.exerciseID == exID && $0.type == .working && $0.weight > 0 }
             .max { $0.order < $1.order }?

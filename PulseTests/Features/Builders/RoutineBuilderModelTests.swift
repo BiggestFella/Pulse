@@ -112,6 +112,29 @@ final class RoutineBuilderModelTests: XCTestCase {
         XCTAssertEqual(saved?.workouts.first { $0.name == "From scratch" }?.exercises, [])
     }
 
+    // BAK-235 — the clone keeps each set's planned weight target while still
+    // regenerating the SetSpec ids (persisted PKs).
+    func testSaveClonedExercisesKeepPlannedWeight() async throws {
+        let store = MockStore()
+        let routines = InMemoryProgramRepository(store: store)
+        let workouts = InMemoryWorkoutRepository(store: store)
+        let ex = Exercise(name: "Bench", muscleGroup: "Chest", variations: [])
+        let spec = SetSpec(reps: 8, rir: 2, type: .working, weight: 82.5)
+        let source = Workout(name: "With Target", order: 0, exercises: [
+            WorkoutExercise(exercise: ex, variationID: nil, supersetGroup: nil, sets: [spec]),
+        ])
+        _ = try await workouts.saveWorkout(source)
+        let model = RoutineBuilderModel(routines: routines, workouts: workouts, days: [])
+        await model.loadSavedWorkouts()
+        model.addWorkout(BuilderDay(name: source.name, sub: "picked",
+                                    sourceWorkoutID: source.id))
+        await model.save()
+        let saved = (try? await routines.fetchPrograms())?.first { $0.name == model.name }
+        let copied = saved?.workouts.first { $0.name == source.name }?.exercises.first?.sets.first
+        XCTAssertEqual(copied?.weight, 82.5)          // target survives the clone
+        XCTAssertNotEqual(copied?.id, spec.id)        // …with a fresh persisted PK
+    }
+
     // BAK-206: orders are contiguous after rest days are dropped.
     func testSaveNumbersWorkoutsContiguouslyAcrossRestDays() async {
         let store = MockStore()

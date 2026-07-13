@@ -317,4 +317,62 @@ final class WorkoutBuilderModelTests: XCTestCase {
                           tempo: Tempo(eccentric: 3, pauseBottom: 1, concentric: 1, pauseTop: 0))
         XCTAssertEqual(model.makeDraft().exercises.first?.tempo?.canonical, "3-1-1-0")
     }
+
+    // MARK: BAK-235 — planned weight targets
+
+    func testUpdateSetWeightStoresKilogramsAndZeroClearsToNil() {
+        let model = makeModel()
+        let id = model.items[0].id
+        model.updateSetWeight(itemID: id, index: 0, weight: 82.5)
+        XCTAssertEqual(model.items[0].sets[0].weight, 82.5)
+        model.updateSetWeight(itemID: id, index: 0, weight: 0)    // zero = no target
+        XCTAssertNil(model.items[0].sets[0].weight)
+        model.updateSetWeight(itemID: id, index: 0, weight: -5)   // negative never stored
+        XCTAssertNil(model.items[0].sets[0].weight)
+        model.updateSetWeight(itemID: id, index: 0, weight: 60)
+        model.updateSetWeight(itemID: id, index: 0, weight: nil)  // empty entry clears
+        XCTAssertNil(model.items[0].sets[0].weight)
+    }
+
+    func testAddSetClonesLastSetsWeight() {
+        let model = makeModel()
+        let id = model.items[0].id
+        let lastIndex = model.items[0].sets.count - 1
+        model.updateSetWeight(itemID: id, index: lastIndex, weight: 45)
+        model.addSet(itemID: id)
+        XCTAssertEqual(model.items[0].sets.last?.weight, 45)
+    }
+
+    // Builder round-trip: a planned weight survives load → edit → save.
+    func testWeightSurvivesLoadAndSaveRoundTrip() async throws {
+        let store = MockStore(seeded: true)
+        let workouts = InMemoryWorkoutRepository(store: store)
+        var item = BuilderSampleData.defaultWorkoutItems[0]
+        item.sets[1].weight = 77.5
+        let w = Workout(name: "Targets", weekdays: [], order: 0,
+                        exercises: [WorkoutExercise(exercise: item.exercise,
+                                                    variationID: item.variationID,
+                                                    supersetGroup: nil, sets: item.sets)])
+        _ = try await workouts.saveWorkout(w)
+        let m = WorkoutBuilderModel(workoutID: w.id,
+                                    catalog: InMemoryExerciseRepository(store: store),
+                                    workouts: workouts)
+        await m.load()
+        XCTAssertEqual(m.items[0].sets[1].weight, 77.5)           // hydrated into the editor
+        m.updateSetWeight(itemID: m.items[0].id, index: 0, weight: 40)
+        await m.save()
+        let saved = try await workouts.fetchWorkout(id: w.id)
+        XCTAssertEqual(saved?.exercises[0].sets[0].weight, 40)    // new target persisted
+        XCTAssertEqual(saved?.exercises[0].sets[1].weight, 77.5)  // existing target kept
+    }
+
+    // The sheet's input filter: digits plus one decimal separator ("," → "."),
+    // capped at 6 characters.
+    func testSanitizedWeightInputFiltersToOneDecimalNumber() {
+        XCTAssertEqual(SetEditorSheet.sanitizedWeightInput("82.5"), "82.5")
+        XCTAssertEqual(SetEditorSheet.sanitizedWeightInput("62,5"), "62.5")
+        XCTAssertEqual(SetEditorSheet.sanitizedWeightInput("1.2.3"), "1.23")
+        XCTAssertEqual(SetEditorSheet.sanitizedWeightInput("abc"), "")
+        XCTAssertEqual(SetEditorSheet.sanitizedWeightInput("1234567"), "123456")
+    }
 }

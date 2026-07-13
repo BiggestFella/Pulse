@@ -84,8 +84,12 @@ struct SetSpecRow: Codable {
     let rir: Int
     let type: String
     let order: Int
+    /// Planned weight target in kg; NULL (and a pre-0020 payload omitting the
+    /// key entirely) decodes to nil = no target (BAK-235).
+    let weight: Double?
     func toModel() -> SetSpec {
-        SetSpec(id: id, reps: reps, rir: rir, type: SetType(rawValue: type) ?? .working)
+        SetSpec(id: id, reps: reps, rir: rir, type: SetType(rawValue: type) ?? .working,
+                weight: weight)
     }
 }
 

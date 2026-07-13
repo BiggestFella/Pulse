@@ -100,6 +100,21 @@ struct SetSpecWriteRow: Encodable {
     let rir: Int
     let type: String
     let order: Int
+    let weight: Double?   // planned target in kg; nil → SQL NULL (BAK-235)
+
+    enum CodingKeys: String, CodingKey {
+        case id, workoutExerciseId, reps, rir, type, order, weight
+    }
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(workoutExerciseId, forKey: .workoutExerciseId)
+        try c.encode(reps, forKey: .reps)
+        try c.encode(rir, forKey: .rir)
+        try c.encode(type, forKey: .type)
+        try c.encode(order, forKey: .order)
+        try c.encode(weight, forKey: .weight)   // null when nil (bulk insert needs uniform keys)
+    }
 }
 
 /// One `session_sets` row for writes (insert/upsert). Shared by
@@ -170,7 +185,8 @@ struct WorkoutGraphWriter {
             for (setIndex, spec) in we.sets.enumerated() {
                 setRows.append(SetSpecWriteRow(
                     id: spec.id, workoutExerciseId: we.id, reps: spec.reps,
-                    rir: spec.rir, type: spec.type.rawValue, order: setIndex))
+                    rir: spec.rir, type: spec.type.rawValue, order: setIndex,
+                    weight: spec.weight))
             }
         }
         if !exerciseRows.isEmpty {
