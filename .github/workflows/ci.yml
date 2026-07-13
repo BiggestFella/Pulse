@@ -3,12 +3,32 @@ on:
   pull_request:
   push:
     branches: [main]
+
+# Least privilege (BAK-186): jobs here execute repo-controlled code on a
+# self-hosted Mac, so the workflow token must never be able to write.
+permissions:
+  contents: read
+
+# One run per ref: a superseded push cancels the stale run instead of queueing
+# on the single self-hosted Mac.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-test:
     # Self-hosted macOS runner (your Mac): bypasses GitHub-hosted macOS minutes and
     # the account spending limit. Uses the Mac's already-selected Xcode, so the
     # GitHub-image-specific setup-xcode action is intentionally dropped.
+    #
+    # Fork-PR gate (BAK-186): this repo is public and the job runs on a personal
+    # Mac, so it must never execute code from a fork. Only same-repo PR heads
+    # (and pushes to main, which have no fork head) reach the runner.
+    if: >-
+      github.event_name == 'push' ||
+      github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, macOS]
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - name: Show toolchain
