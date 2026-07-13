@@ -14,6 +14,9 @@ final class LibraryModel {
     private(set) var recentWorkouts: [WorkoutSummary] = []
     private(set) var catalog: [MuscleGroupCatalog] = []
     private(set) var pendingDelete: PendingFolderDelete?
+    /// Builders' save lifecycle: a failed folder delete surfaces a one-line
+    /// error instead of silently doing nothing (BAK-228).
+    private(set) var saveState: SaveState = .idle
     var isCreateSheetPresented = false
 
     private let folderRepo: any FolderRepository
@@ -71,8 +74,7 @@ final class LibraryModel {
             $0.folders.count + $0.workouts.count + $0.programs.count
         } ?? 0
         if count == 0 {
-            try? await folderRepo.deleteFolder(id: folder.id)
-            await load()
+            await performDelete(folder.id)
         } else {
             pendingDelete = PendingFolderDelete(folder: folder, itemCount: count)
         }
@@ -81,11 +83,23 @@ final class LibraryModel {
     func confirmDelete() async {
         guard let pending = pendingDelete else { return }
         pendingDelete = nil
-        try? await folderRepo.deleteFolder(id: pending.folder.id)
-        await load()
+        await performDelete(pending.folder.id)
     }
 
     func cancelDelete() { pendingDelete = nil }
+
+    /// Deletes and reloads; a failure (network blip, FK-restricted subtree with
+    /// logged history) surfaces as `saveState.error` instead of silence (BAK-228).
+    private func performDelete(_ id: Folder.ID) async {
+        saveState = .saving
+        do {
+            try await folderRepo.deleteFolder(id: id)
+            saveState = .saved
+            await load()
+        } catch {
+            saveState = .error("Couldn't delete the folder. Try again.")
+        }
+    }
 
     // MARK: - Projections
 

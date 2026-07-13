@@ -33,6 +33,9 @@ final class PlanModel {
 
     // Sheet
     var scheduleSheetDate: Date?   // non-nil == sheet presented (start-of-day)
+    /// One-line failure message shown inside the schedule sheet when a write
+    /// fails; the sheet stays open so the user can retry or cancel (BAK-228).
+    private(set) var scheduleSaveError: String?
     private(set) var savedWorkouts: [SavedWorkoutRef] = []
 
     /// Wired by the app shell to launch the active workout flow (BAK-14).
@@ -199,6 +202,7 @@ final class PlanModel {
         if entry.state == .today {
             onStartWorkout()
         } else {
+            scheduleSaveError = nil
             scheduleSheetDate = key
         }
     }
@@ -222,6 +226,7 @@ final class PlanModel {
 
     private func mutate(date: Date, plan: DayPlan?) async {
         let key = startOfDay(date)
+        scheduleSaveError = nil
         do {
             try await scheduleRepo.setPlan(plan, on: key)
             // Resolve the refreshed cell the same way buildSchedule does (specific
@@ -234,10 +239,12 @@ final class PlanModel {
             scheduleByDate[key] = mapDay(date: key, plan: resolved)
             recomputeSummary()
             try await buildAgenda()
+            scheduleSheetDate = nil   // success — only now does the sheet close
         } catch {
-            // keep existing state; surface no crash
+            // Keep the sheet open with a one-line error so a failed write never
+            // reads as a successful save; the user can retry or cancel (BAK-228).
+            scheduleSaveError = "Couldn't save. Check your connection and try again."
         }
-        scheduleSheetDate = nil
     }
 
     // MARK: - Helpers

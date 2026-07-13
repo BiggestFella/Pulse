@@ -135,6 +135,10 @@ struct LibraryView: View {
                 .accessibilityIdentifier("library.empty")
         } else {
             VStack(alignment: .leading, spacing: 6) {
+                if case let .error(msg) = model.saveState {
+                    Text(msg).foregroundStyle(theme.accent2)
+                        .accessibilityIdentifier("library.save-error")
+                }
                 FolderContentsSection(
                     folders: model.folders, workouts: model.topWorkouts, programs: model.topPrograms,
                     onOpenFolder: { id in

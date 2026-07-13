@@ -22,6 +22,14 @@ struct ScheduleSheet: View {
             case .plan, .today: scheduledContent
             case .empty:       emptyContent
             }
+            // A failed write keeps the sheet open with a one-line error so the
+            // user can retry or cancel explicitly (BAK-228).
+            if let msg = model.scheduleSaveError {
+                Text(msg)
+                    .pulseStyle(.rowSub)
+                    .foregroundStyle(theme.accent2)
+                    .accessibilityIdentifier("plan.sheet.error")
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)   // keep pick/rest rows addressable (BAK-25)

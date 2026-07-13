@@ -27,6 +27,12 @@ struct WorkoutSettingsSheet: View {
                 notesSection
                 folderSection
                 deleteSection
+                // Failed writes surface here instead of being swallowed; the
+                // sheet stays open so the user can retry or cancel (BAK-228).
+                if case let .error(msg) = model.saveState {
+                    Text(msg).foregroundStyle(theme.accent2)
+                        .accessibilityIdentifier("settings.save-error")
+                }
             }
             .padding(.bottom, theme.spacing[6])
             .task { await model.load() }
@@ -159,7 +165,14 @@ struct WorkoutSettingsSheet: View {
         .accessibilityIdentifier("settings.delete")
         .alert("Delete this workout?", isPresented: $confirmDelete) {
             Button("Cancel", role: .cancel) {}
-            Button("Delete", role: .destructive) { Task { await model.delete(); dismiss(); onDeleted() } }
+            Button("Delete", role: .destructive) {
+                Task {
+                    await model.delete()
+                    // Only a successful delete dismisses; a failure keeps the
+                    // sheet open with the error line visible (BAK-228).
+                    if model.deleted { dismiss(); onDeleted() }
+                }
+            }
         } message: { Text("This can't be undone.") }
     }
 }

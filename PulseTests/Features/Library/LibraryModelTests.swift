@@ -138,6 +138,23 @@ final class LibraryModelTests: XCTestCase {
         XCTAssertFalse(store.folders.contains { $0.id == folder.id })
     }
 
+    /// BAK-228: a failed folder delete must surface an error, not silently
+    /// leave the folder in place as if nothing was asked.
+    func testFailedFolderDeleteSurfacesError() async {
+        let store = MockStore(seeded: false)
+        let repo = InMemoryFolderRepository(store: store)
+        let folder = try! await repo.createFolder(name: "Empty", color: .blue, parentID: nil)
+        let model = makeModel(store: store)
+        await model.load()
+        store.forceError = true
+        await model.requestDelete(LibraryModel.project(folder))
+        guard case .error = model.saveState else {
+            return XCTFail("Expected saveState.error after a failed delete, got \(model.saveState)")
+        }
+        store.forceError = false
+        XCTAssertTrue(store.folders.contains { $0.id == folder.id }, "folder must still exist")
+    }
+
     func testRequestDeleteNonEmptyFolderPromptsWithCount() async {
         let store = MockStore(seeded: false)
         let repo = InMemoryFolderRepository(store: store)

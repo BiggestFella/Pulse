@@ -5,6 +5,9 @@ import SwiftUI
 final class MoveToFolderModel {
     let moving: LibraryItemRef
     private(set) var options: [FolderOption] = []     // selectable destinations
+    /// Builders' save lifecycle: a failed move keeps the sheet open with a
+    /// one-line error instead of dismissing as if it worked (BAK-228).
+    private(set) var saveState: SaveState = .idle
     private let folderRepo: any FolderRepository
 
     init(moving: LibraryItemRef, folders: any FolderRepository) {
@@ -34,10 +37,16 @@ final class MoveToFolderModel {
     }
 
     func confirm(destination: UUID?) async {
-        switch moving {
-        case .folder(let id):  try? await folderRepo.moveFolder(id: id, toParent: destination)
-        case .workout(let id): try? await folderRepo.moveWorkout(id: id, toFolder: destination)
-        case .program(let id): try? await folderRepo.moveProgram(id: id, toFolder: destination)
+        saveState = .saving
+        do {
+            switch moving {
+            case .folder(let id):  try await folderRepo.moveFolder(id: id, toParent: destination)
+            case .workout(let id): try await folderRepo.moveWorkout(id: id, toFolder: destination)
+            case .program(let id): try await folderRepo.moveProgram(id: id, toFolder: destination)
+            }
+            saveState = .saved
+        } catch {
+            saveState = .error("Couldn't move it there. Try again.")
         }
     }
 
@@ -66,11 +75,20 @@ struct MoveToFolderSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: theme.spacing[3]) {
             StatLabel("MOVE TO")
+            if case let .error(msg) = model.saveState {
+                Text(msg).foregroundStyle(theme.accent2)
+                    .accessibilityIdentifier("move.save-error")
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(model.options) { opt in
                         Button {
-                            Task { await model.confirm(destination: opt.id); onDone() }
+                            Task {
+                                await model.confirm(destination: opt.id)
+                                // Dismiss only on success; a failure keeps the
+                                // sheet open with the error line (BAK-228).
+                                if model.saveState == .saved { onDone() }
+                            }
                         } label: {
                             HStack(spacing: 8) {
                                 Image(systemName: opt.id == nil ? "tray.full" : "folder")

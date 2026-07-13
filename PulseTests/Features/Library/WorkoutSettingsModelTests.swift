@@ -115,6 +115,57 @@ final class WorkoutSettingsModelTests: XCTestCase {
         XCTAssertEqual(entry, .workout(w.id))
     }
 
+    // MARK: - Failed writes surface instead of being swallowed (BAK-228)
+
+    func testFailedPersistSurfacesErrorState() async throws {
+        let store = MockStore(seeded: true)
+        let w = try await seedWorkout(store)
+        let m = model(store, w.id)
+        await m.load()
+        store.forceError = true
+        await m.setRestSeconds(120)
+        guard case .error = m.saveState else {
+            return XCTFail("Expected saveState.error after a failed persist, got \(m.saveState)")
+        }
+        // Recovery: the next successful write clears the error.
+        store.forceError = false
+        await m.setRestSeconds(120)
+        XCTAssertEqual(m.saveState, .saved)
+    }
+
+    func testFailedDeleteDoesNotMarkDeletedAndSurfacesError() async throws {
+        let store = MockStore(seeded: true)
+        let w = try await seedWorkout(store)
+        let repo = InMemoryWorkoutRepository(store: store)
+        let m = model(store, w.id)
+        await m.load()
+        store.forceError = true
+        await m.delete()
+        XCTAssertFalse(m.deleted, "a failed delete must not read as success")
+        guard case .error = m.saveState else {
+            return XCTFail("Expected saveState.error after a failed delete, got \(m.saveState)")
+        }
+        store.forceError = false
+        let fetched = try await repo.fetchWorkout(id: w.id)
+        XCTAssertNotNil(fetched, "workout must still exist after the failed delete")
+    }
+
+    func testFailedMoveRevertsFolderSelection() async throws {
+        let store = MockStore(seeded: true)
+        let w = try await seedWorkout(store)
+        let folders = InMemoryFolderRepository(store: store)
+        let folder = try await folders.createFolder(name: "Push days", color: .default, parentID: nil)
+        let m = model(store, w.id)
+        await m.load()
+        XCTAssertNil(m.folderID)
+        store.forceError = true
+        await m.setFolder(folder.id)
+        XCTAssertNil(m.folderID, "UI must not claim a move that didn't happen")
+        guard case .error = m.saveState else {
+            return XCTFail("Expected saveState.error after a failed move, got \(m.saveState)")
+        }
+    }
+
     func testLoadHydratesCurrentFolder() async throws {
         let store = MockStore(seeded: true)
         let w = try await seedWorkout(store)

@@ -144,6 +144,44 @@ final class PlanModelInteractionTests: XCTestCase {
         XCTAssertNil(model.scheduleSheetDate)
     }
 
+    // MARK: - Failed writes (BAK-228)
+
+    /// A failed schedule write must not close the sheet as if it saved: the
+    /// sheet stays open with a one-line error, and retrying after recovery works.
+    func testFailedAssignKeepsSheetOpenWithErrorAndAllowsRetry() async {
+        let w = workout("Arms")
+        let (model, sched) = makeModel(plans: [:], workouts: [w])
+        await model.load()
+        model.select(date: date(2026, 5, 15))
+        XCTAssertNil(model.scheduleSaveError)
+
+        sched.shouldThrow = true
+        await model.assign(date: date(2026, 5, 15), workout: model.savedWorkouts[0])
+        XCTAssertEqual(model.scheduleSheetDate, date(2026, 5, 15), "sheet must stay open on failure")
+        XCTAssertNotNil(model.scheduleSaveError)
+        XCTAssertEqual(model.schedule[15]?.state, .empty, "no phantom success in the grid")
+        XCTAssertEqual(model.summary.planned, 0)
+
+        sched.shouldThrow = false
+        await model.assign(date: date(2026, 5, 15), workout: model.savedWorkouts[0])
+        XCTAssertNil(model.scheduleSheetDate, "successful retry closes the sheet")
+        XCTAssertNil(model.scheduleSaveError)
+        XCTAssertEqual(model.schedule[15]?.state, .plan)
+    }
+
+    func testReopeningSheetClearsPreviousError() async {
+        let (model, sched) = makeModel(plans: [:], workouts: [])
+        await model.load()
+        model.select(date: date(2026, 5, 15))
+        sched.shouldThrow = true
+        await model.assignRestDay(date(2026, 5, 15))
+        XCTAssertNotNil(model.scheduleSaveError)
+        model.scheduleSheetDate = nil            // user cancels
+        sched.shouldThrow = false
+        model.select(date: date(2026, 5, 16))    // fresh sheet
+        XCTAssertNil(model.scheduleSaveError)
+    }
+
     // MARK: - Month boundary (BAK-210)
     // now = 2026-05-28, so the 7-day agenda window is May 28-31 + Jun 1-3.
 
