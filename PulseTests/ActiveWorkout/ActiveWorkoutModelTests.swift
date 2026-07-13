@@ -148,6 +148,18 @@ final class ActiveWorkoutModelTests: XCTestCase {
         XCTAssertTrue(m.doneSteps.isEmpty)
     }
 
+    // BAK-219 — Skip on the final set finishes into the summary (nothing left
+    // to advance to); it must not clamp into a dead end, and the skipped set is
+    // not marked done.
+    func testSkipSetOnFinalSetLandsInSummary() {
+        let m = started(); m.beginSets()
+        m.jump(toExerciseIndex: 4)                 // pushup, single failure set = last step
+        XCTAssertEqual(m.currentStep, m.steps.last)
+        m.skipSet()
+        XCTAssertEqual(m.phase, .summary)
+        XCTAssertTrue(m.doneSteps.isEmpty)         // skipped, not logged
+    }
+
     // AC10 — jump to first un-logged, fallback to first
     func testJumpLandsOnFirstUnloggedStepWithFallback() {
         let m = started(); m.beginSets()

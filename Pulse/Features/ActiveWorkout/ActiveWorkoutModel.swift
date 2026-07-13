@@ -209,9 +209,18 @@ final class ActiveWorkoutModel {
         phase = .active
     }
 
-    /// Skip the current set without logging it. Same advance/clamp as afterRest.
+    /// Skip the current set without logging it. On the final step there is
+    /// nothing left to advance to, so Skip finishes into the summary (mirroring
+    /// logSet's last-step transition) instead of clamping into a dead end where
+    /// the button appears broken (BAK-219). Reaches here from the in-app footer
+    /// button and the watch's `.skipSet` command alike.
     func skipSet() {
-        stepIdx = min(stepIdx + 1, steps.count - 1)
+        guard !steps.isEmpty else { return }
+        if stepIdx == steps.count - 1 {
+            phase = .summary
+            return
+        }
+        stepIdx += 1
         phase = .active
     }
 

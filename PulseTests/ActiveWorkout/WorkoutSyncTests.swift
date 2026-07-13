@@ -177,6 +177,16 @@ final class WorkoutCommandApplierTests: XCTestCase {
         XCTAssertTrue(m.doneSteps.isEmpty)
     }
 
+    // BAK-219 — the watch's skipSet on the final set finishes into the summary
+    // (same fix as the in-app footer button; it was a silent no-op before).
+    func testSkipSetCommandOnFinalSetLandsInSummary() {
+        let m = started()
+        m.jump(toExerciseIndex: 4)                  // pushup, single failure set = last step
+        WorkoutCommandApplier.apply(.skipSet, to: m)
+        XCTAssertEqual(m.phase, .summary)
+        XCTAssertTrue(m.doneSteps.isEmpty)
+    }
+
     // AC4: logSet received during rest is ignored (wrong phase).
     func testLogSetIgnoredDuringRest() {
         let m = started()
