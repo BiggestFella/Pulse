@@ -37,7 +37,7 @@ struct WorkoutPickerSheet: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: theme.spacing[2]) {
             Capsule().fill(theme.inkFaint).frame(width: 42, height: 4)
-                .frame(maxWidth: .infinity).padding(.top, 12)
+                .frame(maxWidth: .infinity).padding(.top, theme.spacing[3])
             StatLabel("ADD TO ROUTINE").accessibilityIdentifier("eyebrow-ADD TO ROUTINE")
             Text("Add a workout.").pulseStyle(.h1).foregroundStyle(theme.ink)
 
@@ -48,8 +48,8 @@ struct WorkoutPickerSheet: View {
                         .frame(width: 40, height: 40)
                         .overlay(RoundedRectangle(cornerRadius: 10).stroke(theme.accent, lineWidth: 2))
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Create new workout").foregroundStyle(theme.ink).font(.system(size: 16, weight: .semibold))
-                        Text("Build from scratch").foregroundStyle(theme.inkSoft).font(.system(size: 13))
+                        Text("Create new workout").foregroundStyle(theme.ink).pulseStyle(.rowTitle)
+                        Text("Build from scratch").foregroundStyle(theme.inkSoft).pulseStyle(.caption)
                     }
                     Spacer()
                     Image(systemName: "chevron.right").foregroundStyle(theme.accent)
@@ -83,8 +83,8 @@ struct WorkoutPickerSheet: View {
                         Button { onPick(w) } label: {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(w.name).foregroundStyle(theme.ink).font(.system(size: 16, weight: .semibold))
-                                    Text(sub(for: w)).foregroundStyle(theme.inkSoft).font(.system(size: 13))
+                                    Text(w.name).foregroundStyle(theme.ink).pulseStyle(.rowTitle)
+                                    Text(sub(for: w)).foregroundStyle(theme.inkSoft).pulseStyle(.caption)
                                 }
                                 Spacer()
                                 Image(systemName: "plus").foregroundStyle(theme.accent)

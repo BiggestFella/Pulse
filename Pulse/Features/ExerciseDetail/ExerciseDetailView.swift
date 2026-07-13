@@ -42,7 +42,7 @@ struct ExerciseDetailView: View {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Button("1RM") { showsCalculator = true }
-                    .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                    .pulseStyle(.monoChip)
                     .foregroundStyle(theme.accent)
                     .accessibilityIdentifier("exdetail.calc")
             }
@@ -111,11 +111,11 @@ struct ExerciseDetailView: View {
         case .error(let message):
             VStack(spacing: theme.spacing[2]) {
                 Text(message)
-                    .font(.system(size: 14))
+                    .pulseStyle(.sub)
                     .foregroundStyle(theme.ink)
                     .multilineTextAlignment(.center)
                 Button("Retry") { Task { await model.retry() } }
-                    .font(.system(size: 14, weight: .semibold))
+                    .pulseStyle(.rowName)
                     .foregroundStyle(theme.accent)
                     .accessibilityIdentifier("exdetail.retry")
             }
@@ -133,7 +133,7 @@ struct ExerciseDetailView: View {
 
     private var emptyState: some View {
         Text("No sessions logged yet")
-            .font(.system(size: 14))
+            .pulseStyle(.sub)
             .foregroundStyle(theme.inkSoft)
             .frame(maxWidth: .infinity, alignment: .center)
             .padding(.vertical, theme.spacing[6])

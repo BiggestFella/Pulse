@@ -18,7 +18,7 @@ struct PreferenceValueRow: View {
                 .pulseStyle(.rowSub)
                 .foregroundStyle(theme.inkSoft)
             Image(systemName: "chevron.right")
-                .font(.system(size: 12, weight: .semibold))
+                .pulseStyle(.iconSmall)
                 .foregroundStyle(theme.ink.opacity(0.4))
                 .padding(.leading, theme.spacing[0])
         }

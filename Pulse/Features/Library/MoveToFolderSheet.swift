@@ -97,7 +97,7 @@ struct MoveToFolderSheet: View {
                                 Spacer()
                             }
                             .padding(.leading, CGFloat(opt.depth) * 16)
-                            .padding(.vertical, 10)
+                            .padding(.vertical, theme.spacing[2])
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)

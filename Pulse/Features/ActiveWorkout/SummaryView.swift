@@ -8,7 +8,7 @@ struct SummaryView: View {
         let s = model.summary
         VStack(alignment: .leading, spacing: theme.spacing[3]) {
             Text("WORKOUT COMPLETE · \(dateString)")
-                .font(.system(.caption, design: .monospaced))
+                .pulseStyle(.monoBody)
                 .foregroundStyle(theme.inkSoft)
             Text(model.workout.name + ".")
                 .font(.largeTitle.bold()).foregroundStyle(theme.ink)
@@ -23,7 +23,7 @@ struct SummaryView: View {
             }
 
             Text("LOG")
-                .font(.system(.caption, design: .monospaced)).foregroundStyle(theme.inkSoft)
+                .pulseStyle(.monoBody).foregroundStyle(theme.inkSoft)
             ScrollView {
                 VStack(spacing: 6) {
                     ForEach(model.logRows) { row in
@@ -33,7 +33,7 @@ struct SummaryView: View {
                                 .background(theme.surface2, in: Circle())
                             VStack(alignment: .leading) {
                                 Text(row.name).font(.subheadline).foregroundStyle(theme.ink)
-                                Text(row.summaryLine).font(.system(.caption2, design: .monospaced))
+                                Text(row.summaryLine).pulseStyle(.monoLabel)
                                     .foregroundStyle(theme.inkSoft)
                             }
                             Spacer()
@@ -113,7 +113,7 @@ struct SummaryView: View {
     private func statBox(_ label: String, value: String, sub: String,
                          dim: Bool = false, accent: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(label).font(.system(.caption2, design: .monospaced)).foregroundStyle(theme.inkSoft)
+            Text(label).pulseStyle(.monoLabel).foregroundStyle(theme.inkSoft)
             Text(value).font(.title.bold())
                 .foregroundStyle(dim ? theme.inkSoft : theme.ink)
             Text(sub).font(.caption2).foregroundStyle(theme.inkSoft)

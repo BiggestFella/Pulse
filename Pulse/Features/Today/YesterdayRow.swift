@@ -11,10 +11,10 @@ struct YesterdayRow: View {
             HStack {
                 VStack(alignment: .leading, spacing: theme.spacing[0]) {
                     Text(recap.name)
-                        .font(.system(size: 17, weight: .bold))
+                        .pulseStyle(.rowTitle)
                         .foregroundStyle(theme.ink)
                     Text(recap.subline)
-                        .font(.system(size: 13, weight: .medium))
+                        .pulseStyle(.captionEmphasis)
                         .foregroundStyle(theme.inkSoft)
                 }
                 Spacer()

@@ -45,11 +45,11 @@ struct WorkoutHistoryView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text("History.")
-                .font(.system(size: 30, weight: .heavy))
+                .pulseStyle(.h1)
                 .foregroundStyle(theme.ink)
                 .accessibilityIdentifier("history.h1")
             Text(subLine)
-                .font(.system(size: 13))
+                .pulseStyle(.caption)
                 .foregroundStyle(theme.inkSoft)
                 .accessibilityIdentifier("history.subline")
         }
@@ -114,10 +114,10 @@ struct WorkoutHistoryView: View {
     private var emptyState: some View {
         VStack(spacing: theme.spacing[2]) {
             Text("No sessions yet")
-                .font(.system(size: 18, weight: .bold))
+                .pulseStyle(.sectionTitle)
                 .foregroundStyle(theme.ink)
             Text("Log a workout and it'll show up here.")
-                .font(.system(size: 13))
+                .pulseStyle(.caption)
                 .foregroundStyle(theme.inkSoft)
                 .multilineTextAlignment(.center)
         }
@@ -127,7 +127,7 @@ struct WorkoutHistoryView: View {
 
     private var filterEmptyState: some View {
         Text("No sessions match this filter")
-            .font(.system(size: 13))
+            .pulseStyle(.caption)
             .foregroundStyle(theme.inkSoft)
             .frame(maxWidth: .infinity, alignment: .center)
             .padding(.top, theme.spacing[6])
@@ -137,10 +137,10 @@ struct WorkoutHistoryView: View {
     private var errorState: some View {
         VStack(spacing: theme.spacing[2]) {
             Text("Couldn't load your history.")
-                .font(.system(size: 14))
+                .pulseStyle(.sub)
                 .foregroundStyle(theme.ink)
             Button("Retry") { Task { await model.retry() } }
-                .font(.system(size: 14, weight: .semibold))
+                .pulseStyle(.rowName)
                 .foregroundStyle(theme.accent)
                 .accessibilityIdentifier("history.retry")
         }
@@ -159,23 +159,23 @@ private struct SessionRow: View {
             VStack(alignment: .leading, spacing: 0) {
                 StatLabel(session.dayOfWeek)
                 Text(session.dayNumber)
-                    .font(.system(size: 18, weight: .bold))
+                    .pulseStyle(.sectionTitle)
                     .foregroundStyle(theme.ink)
             }
             .frame(minWidth: 46, alignment: .leading)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(session.name)
-                    .font(.system(size: 14, weight: .bold))
+                    .pulseStyle(.rowName)
                     .foregroundStyle(theme.ink)
                 Text("\(session.durationLabel) · \(session.volumeLabel)")
-                    .font(.system(size: 11))
+                    .pulseStyle(.micro)
                     .foregroundStyle(theme.inkSoft)
             }
             Spacer()
             if session.hasPR { PrBadge() }
             Image(systemName: "chevron.right")
-                .font(.system(size: 12, weight: .semibold))
+                .pulseStyle(.iconSmall)
                 .foregroundStyle(theme.inkFaint)
         }
         .padding(.vertical, theme.spacing[2])
@@ -190,8 +190,7 @@ struct PrBadge: View {
     @Environment(Theme.self) private var theme
     var body: some View {
         Text("PR")
-            .font(.system(size: 9, weight: .heavy, design: .monospaced))
-            .tracking(0.8)
+            .pulseStyle(.monoBadge)
             .foregroundStyle(theme.onAccent)
             .padding(.horizontal, theme.spacing[1])
             .padding(.vertical, 2)

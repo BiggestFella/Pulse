@@ -24,7 +24,7 @@ struct RestView: View {
         VStack(spacing: theme.spacing[3]) {
             HStack {
                 Text("REST · BREATHE")
-                    .font(.system(.caption, design: .monospaced))
+                    .pulseStyle(.monoBody)
                     .foregroundStyle(theme.inkSoft)
                 Spacer()
                 Button { model.afterRest() } label: { Image(systemName: "chevron.right").foregroundStyle(theme.ink) }
@@ -40,13 +40,13 @@ struct RestView: View {
                     .animation(.linear(duration: 0.2), value: pct)
                 VStack {
                     Text(RestClock.timeString(remaining))
-                        .font(.system(size: 64, weight: .bold))
+                        .pulseStyle(.numeralXL)
                         .foregroundStyle(theme.accent2)
                         .accessibilityIdentifier("rest.time")
                     // The effective rest (workout override, else the user's
                     // default) — never a hardcoded 1:30 (BAK-234).
                     Text("OF \(RestClock.timeString(model.restTotal))")
-                        .font(.system(.caption2, design: .monospaced))
+                        .pulseStyle(.monoLabel)
                         .foregroundStyle(theme.inkSoft)
                 }
             }
@@ -68,7 +68,7 @@ struct RestView: View {
 
     private func adjustChip(_ label: String, _ delta: TimeInterval) -> some View {
         Button("\(label)s") { model.adjustRest(delta) }
-            .font(.system(.caption, design: .monospaced))
+            .pulseStyle(.monoBody)
             .foregroundStyle(theme.ink)
             .padding(.vertical, 6).padding(.horizontal, 14)
             .overlay(Capsule().strokeBorder(theme.inkFaint, lineWidth: 1.5))
@@ -85,7 +85,7 @@ struct RestView: View {
                 .background(theme.accent, in: Circle())
             VStack(alignment: .leading) {
                 Text("UP NEXT" + (next.ssLabel(in: model.workout).map { " · \($0)" } ?? ""))
-                    .font(.system(.caption2, design: .monospaced))
+                    .pulseStyle(.monoLabel)
                     .foregroundStyle(theme.inkSoft)
                 Text(model.displayName(forExercise: next.exIdx))
                     .font(.subheadline.bold()).foregroundStyle(theme.ink)

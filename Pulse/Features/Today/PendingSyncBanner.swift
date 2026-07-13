@@ -25,11 +25,11 @@ struct PendingSyncBanner: View {
                     Image(systemName: "icloud.and.arrow.up").foregroundStyle(theme.onAccent)
                 }
                 Text(label)
-                    .font(.system(.footnote, design: .monospaced))
+                    .pulseStyle(.monoBody)
                     .foregroundStyle(theme.onAccent)
                 Spacer()
                 Text(isFlushing ? "SYNCING…" : "RETRY")
-                    .font(.system(.caption2, design: .monospaced).weight(.semibold))
+                    .pulseStyle(.monoLabelEmphasis)
                     .foregroundStyle(theme.onAccent.opacity(0.8))
             }
             .padding(theme.spacing[2])

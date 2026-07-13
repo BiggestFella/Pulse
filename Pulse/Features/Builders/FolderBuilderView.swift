@@ -25,7 +25,7 @@ struct FolderBuilderView: View {
 
                 TextField("Folder name", text: $model.name)
                     .multilineTextAlignment(.center)
-                    .font(.system(size: 26, weight: .bold)).foregroundStyle(theme.ink)
+                    .pulseStyle(.h2).foregroundStyle(theme.ink)
                     .accessibilityIdentifier("folder-name")
 
                 StatLabel("FOLDER COLOR")

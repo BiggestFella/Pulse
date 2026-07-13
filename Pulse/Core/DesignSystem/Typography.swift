@@ -52,14 +52,52 @@ enum PulseFont {
     }
 }
 
-/// The concrete named styles from the spec.
+/// The concrete named styles from the spec (BAK-215 extended the scale so
+/// feature code never needs `.font(.system(...))`).
 enum PulseTextStyle {
-    case h1            // Hanken 800, 30pt, tracking -.025em
-    case eyebrow       // Geist Mono 500, 10pt, uppercase, tracking .16em
-    case rowName       // Hanken 700, 14pt, tracking -.005em
-    case rowSub        // Geist Mono 500, 10pt, uppercase, tracking .1em
-    case statNumeral   // Oswald 700, 26pt, tracking -.01em
-    case heroNumeral   // Oswald 700, 116pt, lineHeight .82
+    // Titles — Hanken Grotesk 800, tracking -.025em.
+    case h1            // 30pt — tab-root / stack-screen titles
+    case h2            // 28pt — detail titles, hero-card names, builder name fields
+    case h3            // 24pt — sheet / wizard step titles
+
+    // Text — Hanken Grotesk.
+    case sectionTitle     // Hanken 700, 18pt — section headers, empty-state titles
+    case rowTitle         // Hanken 700, 16pt — list/picker row names, prominent values
+    case rowName          // Hanken 700, 14pt, tracking -.005em
+    case body             // Hanken 400, 15pt — sentences, empty/error copy
+    case bodyEmphasis     // Hanken 600, 15pt
+    case sub              // Hanken 400, 14pt — secondary copy
+    case caption          // Hanken 400, 13pt — row sublines
+    case captionEmphasis  // Hanken 600, 13pt — chips, small buttons
+    case footnote         // Hanken 400, 12pt
+    case footnoteEmphasis // Hanken 600, 12pt
+    case micro            // Hanken 600, 11pt — smallest text
+    case microEmphasis    // Hanken 800, 11pt — tiny badges / unit suffixes
+
+    // Mono labels — Geist Mono (uppercase transforms only where noted).
+    case eyebrow           // Mono 500, 10pt, uppercase, tracking .16em
+    case rowSub            // Mono 500, 10pt, uppercase, tracking .1em
+    case monoBadge         // Mono 600, 9pt, tracking 1 — PR/NEW pills, index badges
+    case monoLabel         // Mono 500, 11pt — timers' captions, schedule/detail labels
+    case monoLabelEmphasis // Mono 600, 11pt — emphasized mono labels
+    case monoBody          // Mono 500, 12pt — mono body lines, sheet eyebrow rows
+    case monoChip          // Mono 600, 12pt — tag/filter chips, letter badges
+    case monoValue         // Mono 600, 14pt — compact numeric read-outs
+    case monoValueLG       // Mono 600, 15pt — larger numeric read-outs
+    case monoNumeral       // Mono 600, 20pt — numeric inputs / steppers
+
+    // Numerals — Oswald 700 (fixed size, no Dynamic Type, like heroNumeral).
+    case numeralMD     // 24pt — grid-card stat values
+    case statNumeral   // 26pt, tracking -.01em
+    case numeralLG     // 32pt — stat-box values
+    case numeralXL     // 64pt — hero stats, rest countdown
+    case heroNumeral   // 116pt, lineHeight .82
+
+    // SF Symbol sizing — the one legitimate `.system` use (symbols are system
+    // glyphs); lives here so feature code stays free of `.font(.system(...))`.
+    case iconSmall     // 12pt semibold — chevrons
+    case iconMedium    // 16pt bold — row/tile glyphs, "+" buttons
+    case iconLarge     // 22pt regular — stepper circle buttons
 }
 
 private struct PulseTextModifier: ViewModifier {
@@ -70,20 +108,77 @@ private struct PulseTextModifier: ViewModifier {
         case .h1:
             content.font(PulseFont.hanken("HankenGrotesk-ExtraBold", size: 30))
                 .tracking(-0.025 * 30)
-        case .eyebrow:
-            content.font(PulseFont.mono("GeistMono-Medium", size: 10))
-                .tracking(0.16 * 10).textCase(.uppercase)
+        case .h2:
+            content.font(PulseFont.hanken("HankenGrotesk-ExtraBold", size: 28))
+                .tracking(-0.025 * 28)
+        case .h3:
+            content.font(PulseFont.hanken("HankenGrotesk-ExtraBold", size: 24))
+                .tracking(-0.025 * 24)
+        case .sectionTitle:
+            content.font(PulseFont.hanken("HankenGrotesk-Bold", size: 18))
+        case .rowTitle:
+            content.font(PulseFont.hanken("HankenGrotesk-Bold", size: 16))
         case .rowName:
             content.font(PulseFont.hanken("HankenGrotesk-Bold", size: 14))
                 .tracking(-0.005 * 14)
+        case .body:
+            content.font(PulseFont.hanken("HankenGrotesk-Regular", size: 15))
+        case .bodyEmphasis:
+            content.font(PulseFont.hanken("HankenGrotesk-SemiBold", size: 15))
+        case .sub:
+            content.font(PulseFont.hanken("HankenGrotesk-Regular", size: 14))
+        case .caption:
+            content.font(PulseFont.hanken("HankenGrotesk-Regular", size: 13))
+        case .captionEmphasis:
+            content.font(PulseFont.hanken("HankenGrotesk-SemiBold", size: 13))
+        case .footnote:
+            content.font(PulseFont.hanken("HankenGrotesk-Regular", size: 12))
+        case .footnoteEmphasis:
+            content.font(PulseFont.hanken("HankenGrotesk-SemiBold", size: 12))
+        case .micro:
+            content.font(PulseFont.hanken("HankenGrotesk-SemiBold", size: 11))
+        case .microEmphasis:
+            content.font(PulseFont.hanken("HankenGrotesk-ExtraBold", size: 11))
+        case .eyebrow:
+            content.font(PulseFont.mono("GeistMono-Medium", size: 10))
+                .tracking(0.16 * 10).textCase(.uppercase)
         case .rowSub:
             content.font(PulseFont.mono("GeistMono-Medium", size: 10))
                 .tracking(0.10 * 10).textCase(.uppercase)
+        case .monoBadge:
+            content.font(PulseFont.mono("GeistMono-SemiBold", size: 9))
+                .tracking(1)
+        case .monoLabel:
+            content.font(PulseFont.mono("GeistMono-Medium", size: 11))
+        case .monoLabelEmphasis:
+            content.font(PulseFont.mono("GeistMono-SemiBold", size: 11))
+        case .monoBody:
+            content.font(PulseFont.mono("GeistMono-Medium", size: 12))
+        case .monoChip:
+            content.font(PulseFont.mono("GeistMono-SemiBold", size: 12))
+        case .monoValue:
+            content.font(PulseFont.mono("GeistMono-SemiBold", size: 14))
+        case .monoValueLG:
+            content.font(PulseFont.mono("GeistMono-SemiBold", size: 15))
+        case .monoNumeral:
+            content.font(PulseFont.mono("GeistMono-SemiBold", size: 20))
+        case .numeralMD:
+            content.font(PulseFont.oswald("Oswald-Bold", size: 24))
         case .statNumeral:
             content.font(PulseFont.oswald("Oswald-Bold", size: 26))
                 .tracking(-0.01 * 26)
+        case .numeralLG:
+            content.font(PulseFont.oswald("Oswald-Bold", size: 32))
+        case .numeralXL:
+            content.font(PulseFont.oswald("Oswald-Bold", size: 64))
         case .heroNumeral:
             content.font(PulseFont.hero(size: 116))
+        case .iconSmall:
+            content.font(.system(size: 12, weight: .semibold))
+        case .iconMedium:
+            content.font(.system(size: 16, weight: .bold))
+        case .iconLarge:
+            content.font(.system(size: 22))
         }
     }
 }

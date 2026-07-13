@@ -15,7 +15,7 @@ struct StatsView: View {
                 StatsTopBar(onBack: { dismiss() })
 
                 Text("Your numbers.")
-                    .font(.system(size: 30, weight: .heavy))
+                    .pulseStyle(.h1)
                     .foregroundStyle(theme.ink)
                     .accessibilityIdentifier("stats.h1")
 
@@ -71,12 +71,12 @@ struct StatsView: View {
                       color: theme.onAccent.opacity(0.85))
             HStack(alignment: .firstTextBaseline) {
                 Text(model.volumeDisplay)
-                    .font(.system(size: 60, weight: .bold))
+                    .pulseStyle(.numeralXL)
                     .foregroundStyle(theme.onAccent)
                     .accessibilityIdentifier("stats.volume")
                 Spacer()
                 Text(trendString(model.trendPct))
-                    .font(.system(size: 12, weight: .semibold))
+                    .pulseStyle(.footnoteEmphasis)
                     .foregroundStyle(theme.onAccent.opacity(0.85))
                     .accessibilityIdentifier("stats.trend")
             }
@@ -116,7 +116,7 @@ struct StatsView: View {
         VStack(spacing: theme.spacing[2]) {
             StatLabel("NO DATA YET")
             Text("Log a workout to see your numbers here.")
-                .font(.system(size: 15))
+                .pulseStyle(.body)
                 .foregroundStyle(theme.inkSoft)
         }
         .frame(maxWidth: .infinity, minHeight: 200)
@@ -126,7 +126,7 @@ struct StatsView: View {
     private var errorState: some View {
         VStack(spacing: theme.spacing[2]) {
             Text("Couldn't load your stats.")
-                .font(.system(size: 15))
+                .pulseStyle(.body)
                 .foregroundStyle(theme.ink)
             Button("Retry") { Task { await model.retry() } }
                 .foregroundStyle(theme.accent)

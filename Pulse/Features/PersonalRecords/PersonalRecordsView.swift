@@ -39,7 +39,7 @@ struct PersonalRecordsView: View {
             StatLabel("PERSONAL RECORDS")
             Spacer()
             Button("1RM") { showsCalculator = true }
-                .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                .pulseStyle(.monoChip)
                 .foregroundStyle(theme.accent)
                 .accessibilityIdentifier("pr.calc")
         }
@@ -78,11 +78,11 @@ struct PersonalRecordsView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text("PRs.")
-                .font(.system(size: 30, weight: .heavy))
+                .pulseStyle(.h1)
                 .foregroundStyle(theme.ink)
                 .accessibilityIdentifier("pr.h1")
             Text("\(model.trackedCount) lifts tracked · \(model.freshThisMonthCount) new this month")
-                .font(.system(size: 13))
+                .pulseStyle(.caption)
                 .foregroundStyle(theme.inkSoft)
                 .accessibilityIdentifier("pr.subline")
         }
@@ -106,8 +106,7 @@ struct PersonalRecordsView: View {
             HStack(alignment: .top) {
                 if pr.isFresh {
                     Text("NEW · \(relativeDate(pr.achievedAt))".uppercased())
-                        .font(.system(size: 9, weight: .semibold, design: .monospaced))
-                        .tracking(1.2)
+                        .pulseStyle(.monoBadge)
                         .foregroundStyle(theme.accent)
                         .padding(.horizontal, theme.spacing[1])
                         .padding(.vertical, 2)
@@ -118,22 +117,22 @@ struct PersonalRecordsView: View {
                 StatLabel(pr.muscleGroup, color: theme.onAccent.opacity(0.85))
             }
             Text(pr.exerciseName)
-                .font(.system(size: 18, weight: .heavy))
+                .pulseStyle(.sectionTitle)
                 .foregroundStyle(theme.onAccent)
                 .accessibilityIdentifier("pr.hero.name")
             HStack(alignment: .firstTextBaseline, spacing: theme.spacing[4]) {
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     Text(numeral(pr.weight))
-                        .font(.system(size: 64, weight: .bold))
+                        .pulseStyle(.numeralXL)
                         .foregroundStyle(theme.onAccent)
                     Text(unitSuffix)
-                        .font(.system(size: 14, weight: .heavy))
+                        .pulseStyle(.rowName)
                         .foregroundStyle(theme.onAccent.opacity(0.85))
                 }
                 // Per the design, the rep numeral is an intentional accent-2 figure
                 // (not "small highlight text") even on the accent card.
                 Text("×\(pr.reps)")
-                    .font(.system(size: 34, weight: .bold))
+                    .pulseStyle(.numeralLG)
                     .foregroundStyle(theme.accent2)
             }
             Text("EST. 1RM · \(WeightFormat.kg(pr.estimatedOneRepMax))")
@@ -162,20 +161,20 @@ struct PersonalRecordsView: View {
                 if pr.isFresh { StatLabel("New", color: theme.accent2) }
             }
             Text(pr.exerciseName)
-                .font(.system(size: 13, weight: .bold))
+                .pulseStyle(.captionEmphasis)
                 .foregroundStyle(theme.ink)
                 .lineLimit(1)
             HStack(alignment: .firstTextBaseline, spacing: theme.spacing[2]) {
                 HStack(alignment: .firstTextBaseline, spacing: 2) {
                     Text(numeral(pr.weight))
-                        .font(.system(size: 24, weight: .bold))
+                        .pulseStyle(.numeralMD)
                         .foregroundStyle(theme.ink)
                     Text(unitSuffix)
-                        .font(.system(size: 10, weight: .heavy))
+                        .pulseStyle(.microEmphasis)
                         .foregroundStyle(theme.inkSoft)
                 }
                 Text("×\(pr.reps)")
-                    .font(.system(size: 14, weight: .bold))
+                    .pulseStyle(.rowName)
                     .foregroundStyle(theme.accent2)
             }
             Text("EST. 1RM · \(WeightFormat.kg(pr.estimatedOneRepMax))")
@@ -194,10 +193,10 @@ struct PersonalRecordsView: View {
     private var emptyState: some View {
         VStack(spacing: theme.spacing[2]) {
             Text("No personal records yet")
-                .font(.system(size: 18, weight: .bold))
+                .pulseStyle(.sectionTitle)
                 .foregroundStyle(theme.ink)
             Text("Log a few working sets and your bests will show up here.")
-                .font(.system(size: 13))
+                .pulseStyle(.caption)
                 .foregroundStyle(theme.inkSoft)
                 .multilineTextAlignment(.center)
         }
@@ -207,7 +206,7 @@ struct PersonalRecordsView: View {
 
     private var filterEmptyState: some View {
         Text("No PRs for \(model.selectedMuscle ?? "") yet")
-            .font(.system(size: 13))
+            .pulseStyle(.caption)
             .foregroundStyle(theme.inkSoft)
             .frame(maxWidth: .infinity, alignment: .center)
             .padding(.top, theme.spacing[6])
@@ -217,10 +216,10 @@ struct PersonalRecordsView: View {
     private var errorState: some View {
         VStack(spacing: theme.spacing[2]) {
             Text("Couldn't load your records.")
-                .font(.system(size: 14))
+                .pulseStyle(.sub)
                 .foregroundStyle(theme.ink)
             Button("Retry") { Task { await model.retry() } }
-                .font(.system(size: 14, weight: .semibold))
+                .pulseStyle(.rowName)
                 .foregroundStyle(theme.accent)
                 .accessibilityIdentifier("pr.retry")
         }

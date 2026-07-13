@@ -15,14 +15,14 @@ struct Eyebrow: View {
 }
 
 /// Giant condensed poster numeral (Oswald per design; fixed point-size, no
-/// Dynamic Type scaling per product decision). System until BAK-7 vendors Oswald.
+/// Dynamic Type scaling per product decision).
 struct PosterNumeral: View {
     let value: Int
     var size: CGFloat = 72
     var color: Color
     var body: some View {
         Text("\(value)")
-            .font(.system(size: size, weight: .bold, design: .default))
+            .font(PulseFont.hero(size: size))
             .foregroundStyle(color)
             .lineLimit(1)
             .minimumScaleFactor(0.6)

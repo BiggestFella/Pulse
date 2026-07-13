@@ -28,7 +28,7 @@ struct WorkoutBuilderView: View {
             case .loaded: loadedContent
             case .error:
                 Text("Couldn't load this workout.")
-                    .font(.system(size: 15)).foregroundStyle(theme.inkSoft)
+                    .pulseStyle(.body).foregroundStyle(theme.inkSoft)
                     .frame(maxWidth: .infinity).padding(.top, theme.spacing[5])
                     .accessibilityIdentifier("editor.error")
             case .loading:
@@ -78,7 +78,7 @@ struct WorkoutBuilderView: View {
     @ViewBuilder private var loadedContent: some View {
         VStack(alignment: .leading, spacing: theme.spacing[4]) {
             TextField("Workout name", text: $model.name)
-                .font(.system(size: 30, weight: .bold))
+                .pulseStyle(.h1)
                 .foregroundStyle(theme.ink)
                 .accessibilityIdentifier("workout-name")
 
@@ -89,7 +89,7 @@ struct WorkoutBuilderView: View {
                 if model.items.count > 1 {
                     Button { model.isReordering.toggle() } label: {
                         Text(model.isReordering ? "DONE" : "REORDER")
-                            .font(.system(size: 11, weight: .bold, design: .monospaced))
+                            .pulseStyle(.monoLabelEmphasis)
                             .tracking(1)
                             .foregroundStyle(theme.accent)
                     }
@@ -103,7 +103,7 @@ struct WorkoutBuilderView: View {
 
             Button { model.replacingItemID = nil; model.pickerPresented = true } label: {
                 Text("+ ADD EXERCISE")
-                    .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                    .pulseStyle(.monoValue)
                     .foregroundStyle(theme.accent)
                     .frame(maxWidth: .infinity).padding(theme.spacing[4])
                     .overlay(RoundedRectangle(cornerRadius: 14)
@@ -112,7 +112,7 @@ struct WorkoutBuilderView: View {
             .accessibilityIdentifier("add-exercise")
 
             Text("Tap ⛓ on an exercise to superset it with the one below.")
-                .font(.system(size: 12)).foregroundStyle(theme.inkSoft)
+                .pulseStyle(.footnote).foregroundStyle(theme.inkSoft)
 
             if case let .error(msg) = model.saveState {
                 Text(msg).foregroundStyle(theme.accent2).accessibilityIdentifier("save-error")
@@ -133,7 +133,7 @@ struct WorkoutBuilderView: View {
                     Image(systemName: "line.3.horizontal").foregroundStyle(theme.inkFaint)
                     Text(item.exercise.name)
                         .foregroundStyle(theme.ink)
-                        .font(.system(size: 16, weight: .semibold))
+                        .pulseStyle(.rowTitle)
                     Spacer()
                 }
                 // Pin each row to reorderRowHeight (zero insets) so the List's row
@@ -198,7 +198,7 @@ struct WorkoutBuilderView: View {
                 Spacer()
                 Button { model.toggleLink(at: run.startIndex) } label: {
                     Text("UNLINK")
-                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                        .pulseStyle(.monoLabelEmphasis)
                         .tracking(1)
                         .foregroundStyle(theme.accent2)
                 }
@@ -221,11 +221,11 @@ struct WorkoutBuilderView: View {
             BuilderBadge(text: badgeText(idx: idx, item: item), tinted: inSuperset)
             Button { model.editingItemID = item.id } label: {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(item.exercise.name).foregroundStyle(theme.ink).font(.system(size: 16, weight: .semibold))
-                    Text(item.subLine).foregroundStyle(theme.inkSoft).font(.system(size: 13))
+                    Text(item.exercise.name).foregroundStyle(theme.ink).pulseStyle(.rowTitle)
+                    Text(item.subLine).foregroundStyle(theme.inkSoft).pulseStyle(.caption)
                     if let tempo = item.tempo {
                         Text("TEMPO \(tempo.display)")
-                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .pulseStyle(.monoLabelEmphasis)
                             .tracking(1)
                             .foregroundStyle(theme.accent2)
                             .accessibilityIdentifier("exercise-tempo-\(item.exercise.name)")

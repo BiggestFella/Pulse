@@ -56,7 +56,7 @@ struct ExercisePickerSheet: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: theme.spacing[2]) {
             Capsule().fill(theme.inkFaint).frame(width: 42, height: 4)
-                .frame(maxWidth: .infinity).padding(.top, 12)
+                .frame(maxWidth: .infinity).padding(.top, theme.spacing[3])
             StatLabel(mode == .replace ? "REPLACE EXERCISE" : "ADD EXERCISE")
                 .accessibilityIdentifier(mode == .replace ? "eyebrow-REPLACE EXERCISE" : "eyebrow-ADD EXERCISE")
             Text(mode == .replace ? "Pick a replacement." : "Pick exercises.")
@@ -145,13 +145,13 @@ struct ExercisePickerSheet: View {
                         withAnimation { proxy.scrollTo(target, anchor: .top) }
                     }
                 } label: {
-                    Text(l).font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    Text(l).pulseStyle(.monoLabelEmphasis)
                         .foregroundStyle(theme.inkSoft)
                 }
                 .accessibilityIdentifier("scrubber-\(l)")
             }
         }
-        .padding(.trailing, 4)
+        .padding(.trailing, theme.spacing[0])
     }
 
     private var footer: some View {
@@ -204,7 +204,7 @@ struct ExercisePickerSheet: View {
                 else { selected.append(ex.id); chosenVariation[ex.id] = ex.defaultVariationID }
             } label: {
                 HStack {
-                    Text(ex.name).foregroundStyle(theme.ink).font(.system(size: 16, weight: .semibold))
+                    Text(ex.name).foregroundStyle(theme.ink).pulseStyle(.rowTitle)
                     Spacer()
                     Image(systemName: (added || isSel) ? "checkmark" : "plus")
                         .foregroundStyle(added ? theme.inkSoft : theme.accent)
@@ -237,8 +237,8 @@ struct ExercisePickerSheet: View {
         } label: {
             HStack(spacing: theme.spacing[2]) {
                 StatLabel("VARIATION")
-                Text(current?.name ?? "Default").font(.system(size: 14, weight: .semibold)).foregroundStyle(theme.ink)
-                Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.inkSoft)
+                Text(current?.name ?? "Default").pulseStyle(.rowName).foregroundStyle(theme.ink)
+                Image(systemName: "chevron.down").pulseStyle(.iconSmall).foregroundStyle(theme.inkSoft)
             }
             .padding(.horizontal, theme.spacing[3])
         }

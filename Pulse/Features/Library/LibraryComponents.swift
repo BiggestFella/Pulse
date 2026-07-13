@@ -9,7 +9,7 @@ struct FolderIcon: View {
         ZStack {
             RoundedRectangle(cornerRadius: 10).fill(tint.opacity(0.18))
             Image(systemName: "folder.fill")
-                .font(.system(size: 16, weight: .semibold))
+                .pulseStyle(.iconMedium)
                 .foregroundStyle(tint)
         }
         .frame(width: 38, height: 38)
@@ -21,8 +21,7 @@ struct PrTag: View {
     @Environment(Theme.self) private var theme
     var body: some View {
         Text("PR")
-            .font(.system(size: 9, weight: .bold, design: .monospaced))
-            .tracking(1)
+            .pulseStyle(.monoBadge)
             .foregroundStyle(theme.accent2)
             .padding(.horizontal, 6).padding(.vertical, 2)
             .overlay(Capsule().strokeBorder(theme.accent2, lineWidth: 1.5))
@@ -37,12 +36,12 @@ struct RowNameBlock: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(name)
-                .font(.system(size: 15, weight: .semibold))
+                .pulseStyle(.bodyEmphasis)
                 .foregroundStyle(theme.ink)
                 .lineLimit(1)
             if !sub.isEmpty {
                 Text(sub)
-                    .font(.system(size: 12))
+                    .pulseStyle(.footnote)
                     .foregroundStyle(theme.inkSoft)
                     .lineLimit(1)
             }
@@ -77,10 +76,10 @@ struct LibraryRow<Leading: View, Content: View>: View {
                 Spacer()
                 if let trailing { trailing }
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 13, weight: .semibold))
+                    .pulseStyle(.iconSmall)
                     .foregroundStyle(theme.inkSoft)
             }
-            .padding(.vertical, 10)
+            .padding(.vertical, theme.spacing[2])
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

@@ -52,7 +52,7 @@ struct OneRepMaxCalculatorSheet: View {
                     .foregroundStyle(theme.onAccent)
                     .accessibilityIdentifier("calc.est1rm")
                 Text("kg")
-                    .font(.system(size: 16, weight: .heavy))
+                    .pulseStyle(.rowTitle)
                     .foregroundStyle(theme.onAccent.opacity(0.85))
             }
             Text("Estimated from \(WeightFormat.eyebrow(weight: model.weight, reps: model.reps)).")
@@ -75,11 +75,11 @@ struct OneRepMaxCalculatorSheet: View {
             ForEach(model.percentRows) { row in
                 HStack {
                     Text("\(row.percent)%")
-                        .font(.system(size: 14, weight: .bold))
+                        .pulseStyle(.rowName)
                         .foregroundStyle(theme.ink)
                     Spacer()
                     Text(WeightFormat.kg(row.weight))
-                        .font(.system(size: 16, weight: .bold))
+                        .pulseStyle(.rowTitle)
                         .foregroundStyle(theme.ink)
                 }
                 .padding(.vertical, theme.spacing[1])

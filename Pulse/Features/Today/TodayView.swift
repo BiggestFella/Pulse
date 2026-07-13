@@ -105,7 +105,7 @@ struct TodayView: View {
                     .pulseStyle(.statNumeral)
                     .foregroundStyle(theme.accent2)
                 Text("D")
-                    .font(.system(size: 11, weight: .semibold))
+                    .pulseStyle(.micro)
                     .foregroundStyle(theme.accent2.opacity(0.7))
             }
             .accessibilityIdentifier("today.streak")
@@ -115,7 +115,7 @@ struct TodayView: View {
     private var errorState: some View {
         VStack(spacing: theme.spacing[4]) {
             Text("Couldn't load Today.")
-                .font(.system(size: 18, weight: .bold))
+                .pulseStyle(.sectionTitle)
                 .foregroundStyle(theme.ink)
             Button("Retry") { Task { await model.load() } }
                 .buttonStyle(PressableButtonStyle(variant: .primary, size: .sm))

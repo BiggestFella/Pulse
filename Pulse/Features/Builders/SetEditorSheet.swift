@@ -82,7 +82,7 @@ struct SetEditorSheet: View {
                 model.addSet(itemID: item.id)
             } label: {
                 Text("+ Add set")
-                    .font(.system(size: 14, weight: .semibold))
+                    .pulseStyle(.rowName)
                     .foregroundStyle(theme.accent)
                     .frame(maxWidth: .infinity)
                     .padding(theme.spacing[3])
@@ -120,10 +120,10 @@ struct SetEditorSheet: View {
             HStack(spacing: theme.spacing[2]) {
                 StatLabel("VARIATION")
                 Text(current?.name ?? "Default")
-                    .font(.system(size: 15, weight: .semibold))
+                    .pulseStyle(.bodyEmphasis)
                     .foregroundStyle(theme.ink)
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 11, weight: .semibold))
+                    .pulseStyle(.iconSmall)
                     .foregroundStyle(theme.inkSoft)
                 Spacer()
             }
@@ -141,10 +141,10 @@ struct SetEditorSheet: View {
                 StatLabel("TEMPO")
                 Spacer()
                 Text(item.tempo?.display ?? "None")
-                    .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                    .pulseStyle(.monoValueLG)
                     .foregroundStyle(item.tempo == nil ? theme.inkSoft : theme.ink)
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 11, weight: .semibold))
+                    .pulseStyle(.iconSmall)
                     .foregroundStyle(theme.inkSoft)
             }
             .contentShape(Rectangle())   // make the whole row (incl. the Spacer) tappable
@@ -180,7 +180,7 @@ struct SetEditorSheet: View {
                         .keyboardType(.numberPad)
                         .multilineTextAlignment(.center)
                         .focused($focusedReps, equals: idx)
-                        .font(.system(size: 20, weight: .bold, design: .monospaced))
+                        .pulseStyle(.monoNumeral)
                         .foregroundStyle(theme.ink)
                         .frame(width: 56)
                         .accessibilityIdentifier("set-reps-\(idx)")
@@ -195,7 +195,7 @@ struct SetEditorSheet: View {
                     }
                     .accessibilityIdentifier("set-reps-inc-\(idx)")
                 }
-                .font(.system(size: 16, weight: .bold))
+                .pulseStyle(.rowTitle)
                 .foregroundStyle(theme.ink)
                 .frame(width: repsColWidth)
 
@@ -211,7 +211,7 @@ struct SetEditorSheet: View {
                     }
                     .accessibilityIdentifier("set-rir-inc-\(idx)")
                 }
-                .font(.system(size: 16, weight: .bold))
+                .pulseStyle(.rowTitle)
                 .foregroundStyle(theme.ink)
                 .frame(width: rirColWidth)
 

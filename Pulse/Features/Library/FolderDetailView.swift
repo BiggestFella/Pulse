@@ -101,12 +101,12 @@ struct FolderDetailView: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
                     Text(model.title)
-                        .font(.system(size: 28, weight: .bold))
+                        .pulseStyle(.h2)
                         .foregroundStyle(theme.ink)
                         .accessibilityIdentifier("folderDetail.title")
                     Spacer()
                     Button { onCreateHere() } label: {
-                        Image(systemName: "plus").font(.system(size: 16, weight: .bold)).foregroundStyle(theme.ink)
+                        Image(systemName: "plus").pulseStyle(.iconMedium).foregroundStyle(theme.ink)
                             .frame(width: 34, height: 34).overlay(Circle().strokeBorder(theme.inkFaint, lineWidth: 1.5))
                     }
                     .buttonStyle(.plain).accessibilityIdentifier("folderDetail.create")
@@ -121,7 +121,7 @@ struct FolderDetailView: View {
                     case .loaded:
                         if case let .error(msg) = model.saveState {
                             Text(msg).foregroundStyle(theme.accent2)
-                                .padding(.top, 14)
+                                .padding(.top, theme.spacing[4])
                                 .accessibilityIdentifier("folderDetail.save-error")
                         }
                         FolderContentsSection(
@@ -134,11 +134,11 @@ struct FolderDetailView: View {
                             onMove: onMove,
                             onEdit: onEdit,
                             onDelete: { folder in Task { await model.requestDelete(folder) } })
-                            .padding(.top, 14)
+                            .padding(.top, theme.spacing[4])
                     }
                 }
             }
-            .padding(.horizontal, 18).padding(.top, 8)
+            .padding(.horizontal, theme.spacing[5]).padding(.top, theme.spacing[1])
         }
         .background(theme.bg.ignoresSafeArea())
         .task { await model.load() }

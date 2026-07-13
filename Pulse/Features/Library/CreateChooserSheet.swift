@@ -13,7 +13,7 @@ struct CreateChooserSheet: View {
                 VStack(alignment: .leading, spacing: 4) {
                     StatLabel("CREATE NEW")
                     Text("What are you making?")
-                        .font(.system(size: 22, weight: .heavy))
+                        .pulseStyle(.h3)
                         .foregroundStyle(theme.ink)
                 }
                 Spacer()
@@ -48,7 +48,7 @@ struct CreateChooserSheet: View {
                 ZStack {
                     RoundedRectangle(cornerRadius: 10).fill(tile)
                     Image(systemName: icon)
-                        .font(.system(size: 16, weight: .bold))
+                        .pulseStyle(.iconMedium)
                         .foregroundStyle(glyph)
                 }
                 .frame(width: 38, height: 38)

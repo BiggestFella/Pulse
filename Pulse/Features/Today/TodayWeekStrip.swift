@@ -28,7 +28,7 @@ private struct WeekCell: View {
 
     var body: some View {
         Text(cell.dayLetter)
-            .font(.system(size: 12, weight: .medium, design: .monospaced))
+            .pulseStyle(.monoBody)
             .foregroundStyle(textColor)
             .frame(maxWidth: .infinity)
             .aspectRatio(0.82, contentMode: .fit)

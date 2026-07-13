@@ -17,7 +17,7 @@ struct DeloadBanner: View {
                     .pulseStyle(.rowName)
                     .foregroundStyle(theme.ink)
                 Text(suggestion.message)
-                    .font(.system(size: 13))
+                    .pulseStyle(.caption)
                     .foregroundStyle(theme.inkSoft)
                     .fixedSize(horizontal: false, vertical: true)
             }

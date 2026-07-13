@@ -13,9 +13,9 @@ struct ProgramDetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 header
-                content.padding(.top, 14)
+                content.padding(.top, theme.spacing[4])
             }
-            .padding(.horizontal, 18).padding(.top, 8)
+            .padding(.horizontal, theme.spacing[5]).padding(.top, theme.spacing[1])
             .padding(.bottom, 40)
         }
         .background(theme.bg.ignoresSafeArea())
@@ -25,17 +25,17 @@ struct ProgramDetailView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(model.title)
-                .font(.system(size: 28, weight: .bold))
+                .pulseStyle(.h2)
                 .foregroundStyle(theme.ink)
                 .accessibilityIdentifier("programDetail.title")
-                .padding(.top, 8)
+                .padding(.top, theme.spacing[1])
             HStack(spacing: 8) {
                 StatLabel(model.weeksLabel.uppercased())
                 if model.isActive {
                     Text("ACTIVE")
-                        .font(.system(size: 11, weight: .bold))
+                        .pulseStyle(.microEmphasis)
                         .foregroundStyle(theme.onAccent)        // highlight text on an accent fill
-                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .padding(.horizontal, theme.spacing[1]).padding(.vertical, 3)
                         .background(theme.accent, in: Capsule())
                         .accessibilityIdentifier("programDetail.activeBadge")
                 }
@@ -50,7 +50,7 @@ struct ProgramDetailView: View {
                 .accessibilityIdentifier("programDetail.loading")
         case .error:
             Text("Couldn't load this program.")
-                .font(.system(size: 15)).foregroundStyle(theme.inkSoft)
+                .pulseStyle(.body).foregroundStyle(theme.inkSoft)
                 .frame(maxWidth: .infinity).padding(.top, 40)
                 .accessibilityIdentifier("programDetail.error")
         case .loaded:
@@ -61,14 +61,14 @@ struct ProgramDetailView: View {
                     }
                     .buttonStyle(PressableButtonStyle(variant: .primary, size: .lg))
                     .accessibilityIdentifier("programDetail.setActive")
-                    .padding(.bottom, 8)
+                    .padding(.bottom, theme.spacing[1])
                 }
 
                 StatLabel("WORKOUTS · \(model.workouts.count)")
                 if model.workouts.isEmpty {
                     Text("No workouts in this program yet.")
-                        .font(.system(size: 14)).foregroundStyle(theme.inkSoft)
-                        .padding(.vertical, 12)
+                        .pulseStyle(.sub).foregroundStyle(theme.inkSoft)
+                        .padding(.vertical, theme.spacing[3])
                         .accessibilityIdentifier("programDetail.empty")
                 } else {
                     ForEach(model.workouts) { workout in
@@ -84,12 +84,12 @@ struct ProgramDetailView: View {
     private func workoutRow(_ w: Workout) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(w.name)
-                .font(.system(size: 16, weight: .semibold)).foregroundStyle(theme.ink)
+                .pulseStyle(.rowTitle).foregroundStyle(theme.ink)
             Text(Self.scheduleSub(w))
-                .font(.system(size: 13, weight: .medium)).foregroundStyle(theme.inkSoft)
+                .pulseStyle(.captionEmphasis).foregroundStyle(theme.inkSoft)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 12).padding(.horizontal, 14)
+        .padding(.vertical, theme.spacing[3]).padding(.horizontal, theme.spacing[4])
         .background(theme.surface, in: RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(theme.inkFaint, lineWidth: 1.5))
     }

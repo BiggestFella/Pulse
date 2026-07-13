@@ -54,11 +54,11 @@ struct SessionDetailView: View {
         VStack(alignment: .leading, spacing: theme.spacing[3]) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(session.name)
-                    .font(.system(size: 30, weight: .heavy))
+                    .pulseStyle(.h1)
                     .foregroundStyle(theme.ink)
                     .accessibilityIdentifier("session.h1")
                 Text(session.subLine)
-                    .font(.system(size: 13))
+                    .pulseStyle(.caption)
                     .foregroundStyle(theme.inkSoft)
                     .accessibilityIdentifier("session.subline")
             }
@@ -106,10 +106,10 @@ struct SessionDetailView: View {
     private var errorState: some View {
         VStack(spacing: theme.spacing[2]) {
             Text("Couldn't load this session.")
-                .font(.system(size: 14))
+                .pulseStyle(.sub)
                 .foregroundStyle(theme.ink)
             Button("Retry") { Task { await model.retry() } }
-                .font(.system(size: 14, weight: .semibold))
+                .pulseStyle(.rowName)
                 .foregroundStyle(theme.accent)
                 .accessibilityIdentifier("session.retry")
         }
@@ -132,11 +132,11 @@ struct StatBox: View {
             StatLabel(label, color: accent ? theme.accent2 : nil)
             HStack(alignment: .firstTextBaseline, spacing: 1) {
                 Text(value)
-                    .font(.system(size: 32, weight: .bold))
+                    .pulseStyle(.numeralLG)
                     .foregroundStyle(accent ? theme.accent : theme.ink)
                 if let unit {
                     Text(unit)
-                        .font(.system(size: 11, weight: .heavy))
+                        .pulseStyle(.microEmphasis)
                         .foregroundStyle(theme.ink.opacity(0.6))
                 }
             }
@@ -162,23 +162,22 @@ private struct LogRowView: View {
     var body: some View {
         HStack(spacing: theme.spacing[2]) {
             Text("\(index)")
-                .font(.system(size: 10, weight: .heavy, design: .monospaced))
+                .pulseStyle(.monoBadge)
                 .foregroundStyle(theme.onAccent)
                 .frame(width: 20, height: 20)
                 .background(theme.accent, in: RoundedRectangle(cornerRadius: 6))
             VStack(alignment: .leading, spacing: 2) {
                 Text(row.name)
-                    .font(.system(size: 13, weight: .bold))
+                    .pulseStyle(.captionEmphasis)
                     .foregroundStyle(theme.ink)
                 Text(row.detail.uppercased())
-                    .font(.system(size: 9, weight: .medium, design: .monospaced))
-                    .tracking(0.6)
+                    .pulseStyle(.monoBadge)
                     .foregroundStyle(theme.inkSoft)
             }
             Spacer()
             if row.hasPR { PrBadge() }
             Text(row.volumeLabel)
-                .font(.system(size: 14, weight: .bold))
+                .pulseStyle(.rowName)
                 .foregroundStyle(theme.ink)
         }
         .padding(.vertical, theme.spacing[2])

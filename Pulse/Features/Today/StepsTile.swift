@@ -16,7 +16,7 @@ struct StepsTile: View {
             if let steps = model.steps, steps > 0 {
                 HStack(spacing: theme.spacing[2]) {
                     Image(systemName: "figure.walk")
-                        .font(.system(size: 14, weight: .bold))
+                        .pulseStyle(.iconMedium)
                         .foregroundStyle(theme.onAccent)
                         .frame(width: 32, height: 32)
                         .background(theme.accent, in: RoundedRectangle(cornerRadius: theme.spacing[0]))
