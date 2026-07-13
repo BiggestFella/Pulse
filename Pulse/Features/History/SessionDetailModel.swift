@@ -11,9 +11,11 @@ import Observation
 final class SessionDetailModel {
     enum Phase: Equatable { case loading, loaded, error }
 
-    /// One numbered LOG line.
+    /// One numbered LOG line. `id` derives from the exercise / superset group
+    /// so rows keep a stable identity across reloads and SwiftUI can diff them
+    /// instead of remove+insert on every load (BAK-232).
     struct LogRow: Identifiable, Equatable {
-        let id = UUID()
+        let id: String
         let name: String
         let detail: String       // "15·12·10·8 @ 140kg", "3 rounds", "To failure · 18"
         let volumeLabel: String  // "5.7k", "BW"
@@ -117,7 +119,7 @@ final class SessionDetailModel {
                        calendar: Calendar) -> Detail {
         let nameByExercise = Dictionary(catalog.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
         let totalVolume = WorkoutAnalytics.sessionVolume(session)
-        let (volumeLabel, volumeUnit) = splitAbbreviated(totalVolume)
+        let compactVolume = VolumeFormatter.compact(totalVolume)
 
         let prIDs = Set(SessionPRs.prExerciseIDs(in: session, allSessions: allSessions))
         let prSource = prIDs.first.flatMap { nameByExercise[$0] }
@@ -130,8 +132,8 @@ final class SessionDetailModel {
             name: workout?.name ?? "Workout",
             subLine: subLine(workout: workout, activeProgram: activeProgram,
                              sessionOrdinal: completedOrdinal(of: session, in: allSessions)),
-            volumeLabel: volumeLabel,
-            volumeUnit: volumeUnit,
+            volumeLabel: compactVolume.value,
+            volumeUnit: compactVolume.unit,
             prCount: prIDs.count,
             prSource: prSource,
             log: log)
@@ -148,7 +150,7 @@ final class SessionDetailModel {
               program.workouts.contains(where: { $0.id == workout.id }) else {
             return "One-off · completed"
         }
-        let label = programAbbreviation(program.name)
+        let label = program.abbreviatedName
         let (week, day) = ProgramWeekDay.weekAndDay(sessionOrdinal: sessionOrdinal,
                                                     perWeek: program.workouts.count)
         return "\(label) · Week \(min(week, program.weeks)) · Day \(day) · completed"
@@ -166,15 +168,6 @@ final class SessionDetailModel {
         // Defensive: if the session is missing from the list (e.g. still open),
         // fall back to its chronological position.
         return completed.filter { $0.startedAt <= session.startedAt }.count + 1
-    }
-
-    /// "Push / Pull / Legs" → "PPL"; otherwise the program name itself.
-    private static func programAbbreviation(_ name: String) -> String {
-        let words = name.split(whereSeparator: { $0 == "/" || $0 == " " })
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
-        guard words.count >= 2 else { return name }
-        return words.compactMap { $0.first.map(String.init) }.joined().uppercased()
     }
 
     /// One row per logged exercise (in first-appearance order). Superset members
@@ -217,6 +210,7 @@ final class SessionDetailModel {
                 let title = names.joined(separator: " / ") + " superset"
                 let volume = memberSets.reduce(0.0) { $0 + WorkoutAnalytics.setVolume($1) }
                 rows.append(LogRow(
+                    id: "superset-\(group)",
                     name: title,
                     detail: "\(max(rounds, 1)) rounds",
                     volumeLabel: volumeLabel(for: memberSets, volume: volume),
@@ -226,6 +220,7 @@ final class SessionDetailModel {
                 let name = nameByExercise[exID] ?? "Exercise"
                 let volume = sets.reduce(0.0) { $0 + WorkoutAnalytics.setVolume($1) }
                 rows.append(LogRow(
+                    id: exID.uuidString,
                     name: name,
                     detail: detailString(for: sets),
                     volumeLabel: volumeLabel(for: sets, volume: volume),
@@ -270,16 +265,7 @@ final class SessionDetailModel {
         if allBodyweight || (volume == 0 && counting.allSatisfy { $0.weight == 0 }) {
             return "BW"
         }
-        return HistoryFormat.abbreviate(volume)
-    }
-
-    /// Split "12.4k"/"800" into (value, unit) for the two-line VOLUME stat box.
-    private static func splitAbbreviated(_ v: Double) -> (String, String) {
-        let s = HistoryFormat.abbreviate(v)
-        if let last = s.last, last == "k" || last == "m" {
-            return (String(s.dropLast()), String(last).uppercased())
-        }
-        return (s, "")
+        return VolumeFormatter.abbreviated(volume)
     }
 
     private static func trimmed(_ w: Double) -> String {

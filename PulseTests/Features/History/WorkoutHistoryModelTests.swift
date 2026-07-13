@@ -106,4 +106,28 @@ final class WorkoutHistoryModelTests: XCTestCase {
         XCTAssertEqual(m.headerCount, 10)
         XCTAssertFalse(m.sinceLabel.isEmpty)
     }
+
+    /// BAK-232: the program chip shows the active program's abbreviated name,
+    /// not a hardcoded "PPL".
+    func testProgramChipLabelDerivesFromActiveProgram() async {
+        // Seeded active program is "Push / Pull / Legs" → "PPL".
+        let seeded = model(MockStore())
+        await seeded.load()
+        XCTAssertEqual(seeded.chipLabel(for: .program), "PPL")
+
+        // A differently-named active program abbreviates from its own name.
+        let store = MockStore(seeded: false)
+        let w = Workout(name: "A", order: 0, exercises: [])
+        store.programs = [Program(name: "Upper Lower", weeks: 4, isActive: true, workouts: [w])]
+        store.sessions = [WorkoutSession(workoutID: w.id, startedAt: Date(), endedAt: Date(), sets: [])]
+        let m = model(store)
+        await m.load()
+        XCTAssertEqual(m.chipLabel(for: .program), "UL")
+        XCTAssertEqual(m.chipLabel(for: .all), "All")
+
+        // No active program → neutral fallback.
+        let bare = model(MockStore(seeded: false))
+        await bare.load()
+        XCTAssertEqual(bare.chipLabel(for: .program), "Program")
+    }
 }

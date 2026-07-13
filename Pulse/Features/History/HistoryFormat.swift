@@ -38,10 +38,6 @@ enum HistoryFormat {
         return "\(max(minutes, 0))m"
     }
 
-    /// Abbreviated volume with a lowercase k: "12.4k", "5.7k", "800".
-    static func abbreviate(_ v: Double) -> String {
-        if v >= 1_000_000 { return String(format: "%.1fm", v / 1_000_000) }
-        if v >= 1_000 { return String(format: "%.1fk", v / 1_000) }
-        return "\(Int(v.rounded()))"
-    }
+    // Volume abbreviation lives in `VolumeFormatter` (single source of truth,
+    // BAK-232) — the local copy here diverged from Stats/Today.
 }

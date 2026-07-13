@@ -133,14 +133,20 @@ struct LibraryView: View {
         if model.isAllEmpty {
             emptyState("Nothing here yet. Tap + to build your first workout.")
                 .accessibilityIdentifier("library.empty")
+        } else if model.isFilteredEmpty {
+            // The active chip has no matching content (BAK-232).
+            emptyState("Nothing here for this filter yet.")
+                .accessibilityIdentifier("library.filterEmpty")
         } else {
             VStack(alignment: .leading, spacing: 6) {
                 if case let .error(msg) = model.saveState {
                     Text(msg).foregroundStyle(theme.accent2)
                         .accessibilityIdentifier("library.save-error")
                 }
+                // The Workouts/Folders/Programs chips filter which sections
+                // render — the model projects the visible subset (BAK-232).
                 FolderContentsSection(
-                    folders: model.folders, workouts: model.topWorkouts, programs: model.topPrograms,
+                    folders: model.visibleFolders, workouts: model.visibleWorkouts, programs: model.visiblePrograms,
                     onOpenFolder: { id in
                         let name = model.folders.first { $0.id == id }?.name ?? "Folder"
                         path.append(.folderDetail(folderID: id, name: name))
@@ -151,16 +157,18 @@ struct LibraryView: View {
                     onEdit: { folder in path.append(.folderEdit(folderID: folder.id, name: folder.name, colorToken: folder.color.rawValue)) },
                     onDelete: { folder in Task { await model.requestDelete(folder) } })
 
-                HStack {
-                    StatLabel("RECENT")
-                    Spacer()
-                    StatLabel("BROWSE EXERCISES →")
-                        .contentShape(Rectangle())
-                        .onTapGesture { model.select(.exercises) }
-                        .accessibilityIdentifier("library.browseExercises")
+                if model.showsRecent {
+                    HStack {
+                        StatLabel("RECENT")
+                        Spacer()
+                        StatLabel("BROWSE EXERCISES →")
+                            .contentShape(Rectangle())
+                            .onTapGesture { model.select(.exercises) }
+                            .accessibilityIdentifier("library.browseExercises")
+                    }
+                    .padding(.top, 8)
+                    ForEach(model.recentWorkouts) { RecentRow(workout: $0) }
                 }
-                .padding(.top, 8)
-                ForEach(model.recentWorkouts) { RecentRow(workout: $0) }
             }
         }
     }

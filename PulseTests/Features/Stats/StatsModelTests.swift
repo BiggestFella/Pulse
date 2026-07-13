@@ -137,12 +137,8 @@ final class StatsModelTests: XCTestCase {
         XCTAssertEqual(m.phase, .loaded)
     }
 
-    func testAbbreviate() {
-        XCTAssertEqual(StatsModel.abbreviate(920), "920")
-        XCTAssertEqual(StatsModel.abbreviate(184_000), "184K")
-        XCTAssertEqual(StatsModel.abbreviate(1_200_000), "1.2M")
-        XCTAssertEqual(StatsModel.abbreviate(999_950), "1.0M")   // boundary promotes to M
-    }
+    // Volume abbreviation moved to VolumeFormatter (single source of truth,
+    // BAK-232) — see VolumeFormatterTests.
 
     func testTrendDerivation() {
         XCTAssertNil(StatsModel.trend(forVolumes: []))
@@ -151,5 +147,12 @@ final class StatsModelTests: XCTestCase {
         XCTAssertEqual(StatsModel.trend(forVolumes: [100, 100, 150, 150]), 50) // +50%
         XCTAssertEqual(StatsModel.trend(forVolumes: [100, 100, 80, 80]), -20) // -20%
         XCTAssertNil(StatsModel.trend(forVolumes: [0, 0, 80, 80]))           // no baseline
+    }
+
+    /// BAK-232: odd-length series split 3-vs-4 — comparing raw sums biased a
+    /// flat series to "+33%"; comparing means reports 0%.
+    func testTrendComparesMeansNotSumsOnOddLengthSeries() {
+        XCTAssertEqual(StatsModel.trend(forVolumes: [100, 100, 100, 100, 100, 100, 100]), 0)
+        XCTAssertEqual(StatsModel.trend(forVolumes: [100, 100, 100, 150, 150, 150, 150]), 50)
     }
 }

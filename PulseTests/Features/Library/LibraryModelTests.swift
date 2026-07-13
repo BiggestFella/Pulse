@@ -51,6 +51,51 @@ final class LibraryModelTests: XCTestCase {
         XCTAssertEqual(model.selectedFilter, .exercises)
     }
 
+    /// BAK-232: the Workouts/Folders/Programs chips actually filter which
+    /// sections render (previously they highlighted but changed nothing).
+    func testFilterChipsProjectOnlyMatchingSections() async {
+        let model = makeModel(store: MockStore(seeded: true))
+        await model.load()
+        XCTAssertFalse(model.folders.isEmpty)
+        XCTAssertFalse(model.topWorkouts.isEmpty)
+
+        model.select(.folders)
+        XCTAssertEqual(model.visibleFolders, model.folders)
+        XCTAssertTrue(model.visibleWorkouts.isEmpty)
+        XCTAssertTrue(model.visiblePrograms.isEmpty)
+        XCTAssertFalse(model.showsRecent)
+
+        model.select(.programs)
+        XCTAssertTrue(model.visibleFolders.isEmpty)
+        XCTAssertEqual(model.visiblePrograms, model.topPrograms)
+
+        model.select(.workouts)
+        XCTAssertTrue(model.visibleFolders.isEmpty)
+        XCTAssertTrue(model.visiblePrograms.isEmpty)
+        XCTAssertEqual(model.visibleWorkouts, model.topWorkouts)
+
+        model.select(.all)
+        XCTAssertEqual(model.visibleFolders, model.folders)
+        XCTAssertEqual(model.visibleWorkouts, model.topWorkouts)
+        XCTAssertEqual(model.visiblePrograms, model.topPrograms)
+        XCTAssertTrue(model.showsRecent)
+    }
+
+    func testIsFilteredEmptyWhenChipHasNoContent() async {
+        // A world with only a folder: the Workouts chip has nothing to show.
+        let store = MockStore(seeded: false)
+        _ = try! await InMemoryFolderRepository(store: store)
+            .createFolder(name: "Cardio", color: .pink, parentID: nil)
+        let model = makeModel(store: store)
+        await model.load()
+        model.select(.workouts)
+        XCTAssertTrue(model.isFilteredEmpty)
+        model.select(.folders)
+        XCTAssertFalse(model.isFilteredEmpty)
+        model.select(.all)
+        XCTAssertFalse(model.isFilteredEmpty)
+    }
+
     func testPresentAndDismissCreate() {
         let model = makeModel(store: MockStore(seeded: false))
         model.presentCreate()

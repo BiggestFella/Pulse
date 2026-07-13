@@ -56,6 +56,19 @@ struct Program: Codable, Equatable, Identifiable {
     var workouts: [Workout]
 }
 
+extension Program {
+    /// "Push / Pull / Legs" → "PPL"; single-word names return themselves.
+    /// Shared by the Session Detail receipt and the History program chip
+    /// (BAK-232 — was duplicated/hardcoded per screen).
+    var abbreviatedName: String {
+        let words = name.split(whereSeparator: { $0 == "/" || $0 == " " })
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        guard words.count >= 2 else { return name }
+        return words.compactMap { $0.first.map(String.init) }.joined().uppercased()
+    }
+}
+
 /// A logged set — actual performance against a Workout. `exerciseID` lets logged
 /// sets group per-exercise (Session Detail, History, PR derivation); `order`
 /// mirrors the SQL `"order"` column so round-trips preserve sequence.

@@ -67,11 +67,11 @@ struct WorkoutHistoryView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: theme.spacing[1]) {
                 ForEach(HistoryFilter.allCases, id: \.self) { filter in
-                    FilterChip(label: filter.chipLabel,
+                    FilterChip(label: model.chipLabel(for: filter),
                                isOn: model.selectedFilter == filter) {
                         model.select(filter)
                     }
-                    .accessibilityIdentifier("history.chip.\(filter.chipLabel)")
+                    .accessibilityIdentifier("history.chip.\(model.chipLabel(for: filter))")
                 }
             }
         }

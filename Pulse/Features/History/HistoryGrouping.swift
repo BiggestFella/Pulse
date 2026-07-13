@@ -40,10 +40,12 @@ enum HistoryGrouping {
         if !lastWeek.isEmpty { result.append(.init(label: "LAST WEEK", sessions: lastWeek)) }
 
         // Older: one group per calendar month, preserving most-recent-first order.
+        // One formatter for the whole pass — was one allocation per item (BAK-232).
+        let monthFormatter = monthFormatter(calendar: calendar)
         var bucketed: [String: [WorkoutHistoryModel.Item]] = [:]
         var order: [String] = []
         for item in older {
-            let key = monthLabel(for: item.date, calendar: calendar)
+            let key = monthFormatter.string(from: item.date).uppercased()
             if bucketed[key] == nil { order.append(key) }
             bucketed[key, default: []].append(item)
         }
@@ -56,12 +58,13 @@ enum HistoryGrouping {
         return calendar.date(from: comps)!
     }
 
-    private static func monthLabel(for date: Date, calendar: Calendar) -> String {
+    /// "APRIL 2026"-style month-header formatter.
+    private static func monthFormatter(calendar: Calendar) -> DateFormatter {
         let f = DateFormatter()
         f.calendar = calendar
         f.timeZone = calendar.timeZone
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "MMMM yyyy"
-        return f.string(from: date).uppercased()
+        return f
     }
 }

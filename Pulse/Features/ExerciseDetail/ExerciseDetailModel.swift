@@ -4,8 +4,11 @@ import Observation
 /// One logged session reduced to what Exercise Detail displays. Derived in the
 /// model from `WorkoutSession`/`SessionSet` via `WorkoutAnalytics` so the view
 /// stays declarative. `date` is the session start; the view formats the label.
+/// `id` is the source session's id so rows keep a stable identity across
+/// reloads instead of minting a fresh UUID each time (BAK-232).
 struct ExerciseSessionSummary: Equatable, Identifiable {
-    var id = UUID()
+    var id: WorkoutSession.ID { sessionID }
+    var sessionID: WorkoutSession.ID
     var date: Date
     var repLine: String       // e.g. "12 · 10 · 8" (counting sets only)
     var topWeight: Double     // heaviest counting set, kg (0 = bodyweight)
@@ -23,9 +26,10 @@ struct ExerciseDetailPB: Equatable {
     var date: Date
 }
 
-/// A selectable variation pill ("All" + named variations).
+/// A selectable variation pill ("All" + named variations). `id` derives from
+/// the variation so pills keep a stable identity across reloads (BAK-232).
 struct VariationOption: Equatable, Identifiable {
-    var id = UUID()
+    var id: String { variationID?.uuidString ?? "all" }
     var label: String
     var variationID: Variation.ID?   // nil for the "All" pill
 }
@@ -145,7 +149,8 @@ final class ExerciseDetailModel {
         }
         let topWeight = WorkoutAnalytics.topWorkingWeight(in: sets) ?? 0
         let volume = WorkoutAnalytics.volume(of: sets)
-        return ExerciseSessionSummary(date: session.startedAt, repLine: repLine,
+        return ExerciseSessionSummary(sessionID: session.id,
+                                      date: session.startedAt, repLine: repLine,
                                       topWeight: topWeight, volume: volume)
     }
 

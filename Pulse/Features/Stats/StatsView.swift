@@ -58,7 +58,7 @@ struct StatsView: View {
             StatLabel("VOLUME BY MUSCLE")
             ForEach(model.muscles) { m in
                 MuscleBarRow(muscle: m.muscleGroup,
-                             valueDisplay: StatsModel.abbreviate(m.volume),
+                             valueDisplay: VolumeFormatter.abbreviatedUpper(m.volume),
                              pct: model.musclePct(m),
                              isMax: m.id == model.maxVolumeMuscleID)
             }

@@ -68,7 +68,7 @@ final class StatsModel {
     // MARK: - derived display
 
     var totalVolume: Double { series.reduce(0) { $0 + $1.volume } }
-    var volumeDisplay: String { Self.abbreviate(totalVolume) }
+    var volumeDisplay: String { VolumeFormatter.abbreviatedUpper(totalVolume) }
     var chartValues: [Double] { series.map(\.volume) }
 
     /// Max for bar scaling, with a floor so a lone non-zero bar never collapses.
@@ -80,13 +80,17 @@ final class StatsModel {
     var trendPct: Int? { Self.trend(forVolumes: chartValues) }
 
     /// Pure, testable trend: % change of the later half vs the earlier half.
+    /// Compares per-point *means*, not raw sums — an odd-length series splits
+    /// 3-vs-4 and comparing sums biased a flat series upward by ~a third (BAK-232).
     static func trend(forVolumes v: [Double]) -> Int? {
         guard v.count >= 2 else { return nil }
         let mid = v.count / 2
-        let first = v[..<mid].reduce(0, +)
-        let second = v[mid...].reduce(0, +)
-        guard first > 0 else { return nil }
-        return Int((((second - first) / first) * 100).rounded())
+        let earlier = v[..<mid]
+        let later = v[mid...]
+        let earlierMean = earlier.reduce(0, +) / Double(earlier.count)
+        let laterMean = later.reduce(0, +) / Double(later.count)
+        guard earlierMean > 0 else { return nil }
+        return Int((((laterMean - earlierMean) / earlierMean) * 100).rounded())
     }
 
     var sessions: Int { base?.sessions ?? 0 }
@@ -101,15 +105,5 @@ final class StatsModel {
     func musclePct(_ m: MuscleVolume) -> Double {
         let maxVol = muscles.map(\.volume).max() ?? 0
         return maxVol > 0 ? m.volume / maxVol : 0
-    }
-
-    /// "184K" / "1.2M" / "920".
-    static func abbreviate(_ v: Double) -> String {
-        if v >= 1_000_000 { return String(format: "%.1fM", v / 1_000_000) }
-        if v >= 1_000 {
-            let k = Int((v / 1_000).rounded())
-            return k >= 1_000 ? String(format: "%.1fM", Double(k) / 1_000) : "\(k)K"
-        }
-        return "\(Int(v.rounded()))"
     }
 }

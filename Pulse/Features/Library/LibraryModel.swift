@@ -42,6 +42,27 @@ final class LibraryModel {
     }
     var isCatalogEmpty: Bool { catalog.allSatisfy(\.items.isEmpty) }
 
+    // MARK: - Filter chips (BAK-232)
+    // The Workouts/Folders/Programs chips filter which sections render;
+    // previously they highlighted but changed nothing.
+
+    var visibleFolders: [LibraryFolder] {
+        (selectedFilter == .all || selectedFilter == .folders) ? folders : []
+    }
+    var visibleWorkouts: [Workout] {
+        (selectedFilter == .all || selectedFilter == .workouts) ? topWorkouts : []
+    }
+    var visiblePrograms: [Program] {
+        (selectedFilter == .all || selectedFilter == .programs) ? topPrograms : []
+    }
+    /// The RECENT session strip only belongs to the unfiltered view.
+    var showsRecent: Bool { selectedFilter == .all }
+    /// Nothing to show under the current chip.
+    var isFilteredEmpty: Bool {
+        visibleFolders.isEmpty && visibleWorkouts.isEmpty && visiblePrograms.isEmpty
+            && (!showsRecent || recentWorkouts.isEmpty)
+    }
+
     func load() async {
         loadState = .loading
         do {

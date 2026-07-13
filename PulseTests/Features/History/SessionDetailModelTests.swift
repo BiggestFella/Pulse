@@ -151,6 +151,21 @@ final class SessionDetailModelTests: XCTestCase {
         XCTAssertEqual(m.phase, .error)
     }
 
+    /// BAK-232: LOG row identities derive from content, so a reload yields the
+    /// same ids (SwiftUI can diff instead of remove+insert every row).
+    func testLogRowIDsAreStableAcrossReloads() async {
+        let store = MockStore()
+        let legsSession = store.sessions.first { $0.workoutID == SampleData.legsWorkout.id }!
+        let m = model(store, id: legsSession.id)
+        await m.load()
+        let first = m.session?.log.map(\.id) ?? []
+        await m.load()
+        let second = m.session?.log.map(\.id) ?? []
+        XCTAssertFalse(first.isEmpty)
+        XCTAssertEqual(first, second)
+        XCTAssertEqual(Set(first).count, first.count, "ids must also be unique")
+    }
+
     func testDuplicateAndRepeatInvokeHooks() async {
         let store = MockStore()
         let id = anySessionID(store)

@@ -2,13 +2,15 @@ import Foundation
 import Observation
 
 /// The four History filter chips. Single-select; `.all` is the default.
+/// The `.program` chip's label is dynamic — the model supplies the active
+/// program's abbreviated name (BAK-232); this is only the fallback.
 enum HistoryFilter: CaseIterable {
     case all, program, oneOff, pr
 
     var chipLabel: String {
         switch self {
         case .all:     return "All"
-        case .program: return "PPL"
+        case .program: return "Program"
         case .oneOff:  return "One-offs"
         case .pr:      return "+ PR"
         }
@@ -41,6 +43,9 @@ final class WorkoutHistoryModel {
     private(set) var phase: Phase = .loading
     private(set) var sessions: [Item] = []   // all loaded rows, most-recent first
     var selectedFilter: HistoryFilter = .all
+    /// Label for the `.program` chip: the active program's abbreviated name
+    /// ("Push / Pull / Legs" → "PPL"), not a hardcoded string (BAK-232).
+    private(set) var programChipLabel = HistoryFilter.program.chipLabel
 
     private let sessionRepo: any SessionRepository
     private let workoutRepo: any WorkoutRepository
@@ -70,6 +75,7 @@ final class WorkoutHistoryModel {
             async let workoutsFetch = workoutRepo.fetchWorkouts()
             async let activeProgramFetch = programRepo.activeProgram()
             let (raw, workouts, activeProgram) = try await (rawFetch, workoutsFetch, activeProgramFetch)
+            programChipLabel = activeProgram?.abbreviatedName ?? HistoryFilter.program.chipLabel
             let activeWorkoutIDs = Set(activeProgram?.workouts.map(\.id) ?? [])
             let workoutsByID = Dictionary(workouts.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
             // PR badges in one forward pass instead of rescanning every prior
@@ -92,6 +98,11 @@ final class WorkoutHistoryModel {
 
     func select(_ filter: HistoryFilter) { selectedFilter = filter }
     func retry() async { await load() }
+
+    /// Chip label for a filter — `.program` uses the active program's name.
+    func chipLabel(for filter: HistoryFilter) -> String {
+        filter == .program ? programChipLabel : filter.chipLabel
+    }
 
     // MARK: - derived
 
@@ -141,7 +152,7 @@ final class WorkoutHistoryModel {
             dayNumber: dayNumber,
             name: workout?.name ?? "Workout",
             durationLabel: duration,
-            volumeLabel: "\(HistoryFormat.abbreviate(volume)) KG",
+            volumeLabel: "\(VolumeFormatter.abbreviated(volume)) KG",
             hasPR: hasPR,
             isProgram: activeWorkoutIDs.contains(session.workoutID))
     }

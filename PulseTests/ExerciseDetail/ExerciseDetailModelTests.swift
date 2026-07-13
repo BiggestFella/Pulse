@@ -131,6 +131,24 @@ final class ExerciseDetailModelTests: XCTestCase {
         XCTAssertEqual(m.selectedVariationIndex, 1)
     }
 
+    // MARK: - Stable identities (BAK-232)
+
+    /// Row/pill ids derive from content (session id / variation id), so a
+    /// reload yields identical ids and SwiftUI can diff instead of
+    /// remove+insert every row.
+    func testSessionAndVariationIDsAreStableAcrossReloads() async {
+        let (m, _) = makeModel()
+        await m.load()
+        let sessionIDs = m.sessions.map(\.id)
+        let variationIDs = m.variations.map(\.id)
+        await m.load()
+        XCTAssertFalse(sessionIDs.isEmpty)
+        XCTAssertEqual(m.sessions.map(\.id), sessionIDs)
+        XCTAssertEqual(m.variations.map(\.id), variationIDs)
+        XCTAssertEqual(Set(sessionIDs).count, sessionIDs.count, "session ids must be unique")
+        XCTAssertEqual(Set(variationIDs).count, variationIDs.count, "variation ids must be unique")
+    }
+
     // MARK: - Chart scaling
 
     func testMaxVolumeIsNeverZero() async {

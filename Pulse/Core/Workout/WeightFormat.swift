@@ -27,10 +27,11 @@ enum WeightFormat {
     }
 
     /// Total volume abbreviated to thousands ("3.6k"); whole numbers under 1000
-    /// render rounded ("840"); "—" when zero/negative.
+    /// render rounded ("840"); "—" when zero/negative. Delegates the numeric
+    /// abbreviation to `VolumeFormatter` (single source of truth, BAK-232),
+    /// keeping only the zero-handling contract here.
     static func volume(_ value: Double) -> String {
         guard value > 0 else { return "—" }
-        if value < 1000 { return String(Int(value.rounded())) }
-        return String(format: "%.1fk", value / 1000)
+        return VolumeFormatter.abbreviated(value)
     }
 }
