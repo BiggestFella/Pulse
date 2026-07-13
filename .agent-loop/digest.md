@@ -41,3 +41,27 @@ Append-only log of merges and holds. Most recent first.
 - **Fresh-context review:** PASS — no blocking findings on standards / spec / risk / test.
 - **Why held:** the required `test` check is red. The red is an unrelated, pre-existing flake (reds `main` too today), not this change. Not auto-merging per the no-red-CI norm. Awaiting Leon's call on how to unblock (see session).
 - **Revert:** nothing merged — no revert needed. To drop the work: `git push origin --delete feature/bak-70-tempo-uitests` and close PR #73.
+
+## 2026-07-13 — Review-backlog sweep: 39 audit tickets (PR #76) — HELD FOR HUMAN MERGE
+- **What:** BAK-182…BAK-240 (every ticket from the 2026-07-06 full-repo audit), one commit
+  per ticket on `claude/review-tickets-backlog-vy6xl3`: 3 urgent data-corruption fixes,
+  10 high bugs (incl. @MainActor isolation, credential leak), 15 medium, design-token
+  sweep (190 fonts), 8 SQL migrations (renumber + FK semantics + RLS ownership + indexes
+  + constraints), CI hardening (fork-PR gate, migration/RLS gate, scoped retry), and 6
+  features (rest notification, lb/kg, planned SetSpec weight, e1RM chart, offline read
+  cache, watch HealthKit session). Also absorbed main's PR #75 via rebase.
+- **Risk:** HIGH (supabase/, workflows, core/data, auth) ⇒ auto-merge requires the
+  deep-review panel; panel not run this session ⇒ **merge held**, PR stays draft for Leon.
+  Fresh-context review: no blocking findings (run artifacts:
+  `.agent-loop/runs/2026-07-13-review-backlog-sweep/`). Follow-ups filed: BAK-262/263/264.
+- **Checks:** migration apply-from-scratch PASS in CI; RLS smoke fixed in `2ba0057`
+  (re-run pending); xcodebuild build/unit/UI pending on the Mac runner — nothing on this
+  branch compiled locally (no toolchain).
+- **Manual steps for Leon (outward actions, explicit yes/no each):**
+  1. Rotate the dev Supabase password (BAK-203 — old builds shipped it in Info.plist).
+  2. `supabase migration repair` (0013/0014 renames), then apply migrations 0013–0020.
+  3. Hosted dashboard: disable public signup, raise min password length (BAK-225 parity).
+  4. Runner hardening (BAK-186): ephemeral runner/dedicated user; require approval for
+     all outside collaborators in repo Actions settings.
+- **Revert:** the branch merges as one PR — `git revert -m 1 <merge-commit>` after merge,
+  or close PR #76 unmerged; migrations are unapplied until step 2, so DB state is safe.
