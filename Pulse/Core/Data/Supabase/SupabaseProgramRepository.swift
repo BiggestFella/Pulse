@@ -84,10 +84,15 @@ struct SupabaseProgramRepository: ProgramRepository {
 
     func setActiveProgram(id: Program.ID) async throws {
         // Two targeted `is_active` flips — no workout-graph rewrite. RLS scopes
-        // both to the user.
-        try await client.from("programs")
-            .update(ActiveFlag(isActive: false)).neq("id", value: id.uuidString).execute()
+        // both to the user. Activate the target FIRST, then deactivate the rest:
+        // if the second write fails (or the app dies between them), the worst
+        // case is briefly two active programs — which `activeProgram()`'s
+        // `.limit(1)` tolerates — never zero, which silently reparented later
+        // standalone workouts to an arbitrary program via
+        // `targetProgramID()`'s created_at fallback (BAK-221).
         try await client.from("programs")
             .update(ActiveFlag(isActive: true)).eq("id", value: id.uuidString).execute()
+        try await client.from("programs")
+            .update(ActiveFlag(isActive: false)).neq("id", value: id.uuidString).execute()
     }
 }
