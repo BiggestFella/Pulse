@@ -1,0 +1,129 @@
+name: Deploy to Device
+
+# Manually-triggered: build the app on the self-hosted Mac runner and install it
+# onto Leon's iPhone with devicectl. The phone must be paired with the runner Mac
+# (USB or Wi-Fi) and reachable when this runs.
+#
+# Two triggers:
+#  - workflow_dispatch (Actions tab -> Deploy to Device -> Run workflow), or
+#  - adding the `deploy-device` label to a same-repo PR — the escape hatch for
+#    automation that lacks `actions: write` (the Claude GitHub integration can
+#    label PRs but not dispatch workflows). Remove + re-add the label to re-run.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Git ref to build and install"
+        required: false
+        default: main
+  pull_request:
+    types: [labeled]
+
+jobs:
+  build-install:
+    if: github.event_name != 'pull_request' || github.event.label.name == 'deploy-device'
+    runs-on: [self-hosted, macOS]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # dispatch: the requested ref (default main). Label trigger: the PR's
+          # own head, so what gets installed is exactly what the PR proposes.
+          ref: ${{ inputs.ref || github.event.pull_request.head.sha || 'main' }}
+
+      - name: Show toolchain
+        run: |
+          xcode-select -p
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: which xcodegen >/dev/null 2>&1 || brew install xcodegen
+
+      - name: Provision Secrets
+        # Unlike CI (mock data path), a device build should talk to the real
+        # backend. actions/checkout wipes gitignored files, so the real
+        # Secrets.xcconfig must live OUTSIDE the workspace: put a copy at
+        # ~/actions-runner-pulse/Secrets.xcconfig on the runner Mac. Falls back
+        # to the example values with a visible warning so the install still
+        # succeeds (app runs, but against placeholder Supabase config).
+        run: |
+          if [ -f "$HOME/actions-runner-pulse/Secrets.xcconfig" ]; then
+            cp "$HOME/actions-runner-pulse/Secrets.xcconfig" Secrets.xcconfig
+            echo "Using Secrets.xcconfig from ~/actions-runner-pulse/"
+          else
+            cp Secrets.example.xcconfig Secrets.xcconfig
+            echo "::warning::No ~/actions-runner-pulse/Secrets.xcconfig on the runner — built with EXAMPLE Supabase values. Copy your real Secrets.xcconfig there for a device build that hits the real backend."
+          fi
+
+      - name: Generate project
+        run: xcodegen generate
+
+      - name: Unlock keychain for codesign
+        # Device builds sign with the real Apple Development key, and codesign
+        # under the headless runner service fails with errSecInternalComponent
+        # while the login keychain is locked. Add a KEYCHAIN_PASSWORD repo
+        # secret (the runner Mac's login password) to let this step unlock it;
+        # set-key-partition-list additionally lets codesign use the key without
+        # a UI prompt.
+        env:
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+        run: |
+          if [ -n "$KEYCHAIN_PASSWORD" ]; then
+            security unlock-keychain -p "$KEYCHAIN_PASSWORD" ~/Library/Keychains/login.keychain-db
+            security set-key-partition-list -S apple-tool:,apple:,codesign: \
+              -s -k "$KEYCHAIN_PASSWORD" ~/Library/Keychains/login.keychain-db >/dev/null 2>&1 || true
+          else
+            echo "::warning::KEYCHAIN_PASSWORD secret not set — codesign will fail with errSecInternalComponent if the login keychain is locked."
+          fi
+
+      - name: Find connected iPhone
+        id: device
+        run: |
+          xcrun devicectl list devices
+          xcrun devicectl list devices --json-output /tmp/pulse-devices.json >/dev/null
+          DEVICE_ID=$(python3 - <<'EOF'
+          import json, sys
+          data = json.load(open("/tmp/pulse-devices.json"))
+          devices = data.get("result", {}).get("devices", [])
+          phones = [d for d in devices
+                    if d.get("hardwareProperties", {}).get("deviceType") == "iPhone"]
+          if not phones:
+              sys.exit("No iPhone is paired with this Mac. Plug the phone in "
+                       "(or pair over Wi-Fi), trust the Mac, and re-run.")
+          # Prefer a device that is reachable right now over one merely paired.
+          phones.sort(key=lambda d: 0 if d.get("connectionProperties", {})
+                      .get("tunnelState") == "connected" else 1)
+          chosen = phones[0]
+          print(chosen["deviceProperties"]["name"], "->",
+                chosen["hardwareProperties"]["udid"], file=sys.stderr)
+          print(chosen["hardwareProperties"]["udid"])
+          EOF
+          )
+          echo "id=$DEVICE_ID" >> "$GITHUB_OUTPUT"
+
+      - name: Build for device
+        # Automatic signing (personal team, set in project.yml) needs
+        # -allowProvisioningUpdates so xcodebuild can refresh the short-lived
+        # personal-team profile, and device registration in case the phone
+        # isn't on the profile yet.
+        run: |
+          xcodebuild -project Pulse.xcodeproj -scheme Pulse \
+            -configuration Debug \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            -allowProvisioningUpdates \
+            -allowProvisioningDeviceRegistration \
+            build
+
+      - name: Install on device
+        run: |
+          xcrun devicectl device install app \
+            --device "${{ steps.device.outputs.id }}" \
+            build/Build/Products/Debug-iphoneos/Pulse.app
+
+      - name: Launch (best effort)
+        # Fails if the phone is locked — the app is installed either way.
+        run: |
+          xcrun devicectl device process launch \
+            --device "${{ steps.device.outputs.id }}" \
+            au.com.codeheroes.pulse \
+            || echo "Installed. Launch failed (phone locked?) — open Pulse from the home screen."
