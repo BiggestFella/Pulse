@@ -44,6 +44,14 @@ struct WorkoutSyncSnapshot: Codable, Hashable {
     func remainingRest(now: Date = Date()) -> TimeInterval {
         RestClock.remaining(endsAt: restEndsAt, now: now)
     }
+
+    /// Whether this snapshot mirrors a session that is still being performed —
+    /// mid-set or resting, not idle and not the finished-workout summary.
+    /// Drives the watch's own `HKWorkoutSession` lifecycle (BAK-238): start
+    /// while true, end + save on the first snapshot where it turns false.
+    var mirrorsRunningSession: Bool {
+        isActive && (phase == .active || phase == .rest)
+    }
 }
 
 /// Watch → phone command. The phone applies it to `ActiveWorkoutModel` then

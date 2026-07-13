@@ -24,6 +24,7 @@ struct WatchSetView: View {
                 .buttonStyle(.borderedProminent)
             Button("Skip set") { model.skipSet() }
                 .buttonStyle(.bordered)
+            WatchMetricsStrip(metrics: model.metrics)
         }
         .padding(.horizontal, 4)
     }

@@ -148,11 +148,16 @@ targets:
       # Weight unit + kg↔lb conversion (BAK-239) — the snapshot carries the
       # display unit and WatchSessionModel converts with it.
       - path: Pulse/Core/Models/Units.swift
+      # Live HR/calorie display projection (BAK-238) — pure value type shared
+      # so its merge/label logic is unit-tested from PulseTests (no watch tests).
+      - path: Pulse/Core/Workout/WorkoutHealthMetrics.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: au.com.codeheroes.pulse.watchkitapp
         INFOPLIST_FILE: PulseWatch/Info.plist
         GENERATE_INFOPLIST_FILE: NO
+        # HealthKit on the watch (BAK-238): HKWorkoutSession + live builder.
+        CODE_SIGN_ENTITLEMENTS: PulseWatch/PulseWatch.entitlements
         # Single-target watchOS app (watchOS 7+): no separate extension target.
         WATCHOS_DEPLOYMENT_TARGET: "26.0"
   PulseTests:

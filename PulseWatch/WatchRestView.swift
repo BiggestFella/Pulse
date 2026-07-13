@@ -31,6 +31,7 @@ struct WatchRestView: View {
                         .font(.system(.caption2, design: .monospaced))
                         .foregroundStyle(.secondary).lineLimit(1)
                 }
+                WatchMetricsStrip(metrics: model.metrics)
             }
             .padding(.horizontal, 4)
         }

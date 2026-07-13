@@ -10,14 +10,26 @@ import Observation
 @Observable
 final class WatchSessionModel {
     private(set) var snapshot: WorkoutSyncSnapshot = .idle
+    /// Live heart rate / active calories from the watch's own HealthKit
+    /// session (BAK-238). Empty until the first sample lands.
+    private(set) var metrics = WorkoutHealthMetrics()
     private let channel: WorkoutSyncChannel
     private let restCues: RestCueScheduling
+    private let health: WorkoutHealthSessionControlling?
 
-    init(channel: WorkoutSyncChannel, restCues: RestCueScheduling = UNRestCueScheduler()) {
+    /// `health` defaults to nil so previews/stubs stay inert — only the real
+    /// app entry point wires the HealthKit-backed controller.
+    init(channel: WorkoutSyncChannel,
+         restCues: RestCueScheduling = UNRestCueScheduler(),
+         health: WorkoutHealthSessionControlling? = nil) {
         self.channel = channel
         self.restCues = restCues
+        self.health = health
         channel.onState { [weak self] state in
             Task { @MainActor in self?.receive(state) }
+        }
+        health?.onMetrics = { [weak self] metrics in
+            self?.metrics = metrics
         }
     }
 
@@ -29,6 +41,17 @@ final class WatchSessionModel {
         snapshot = state
         let resting = state.phase == .rest && state.soundOnRestEnd
         restCues.schedule(restEndsAt: resting ? state.restEndsAt : nil, now: now)
+        // Mirror the phone session into a watch-native HKWorkoutSession
+        // (BAK-238): start while the phone is mid-workout, end + save when it
+        // reaches the summary or goes idle. `startIfNeeded` is idempotent, so
+        // driving it from every snapshot also recovers after a watch relaunch
+        // mid-session.
+        if state.mirrorsRunningSession {
+            health?.startIfNeeded()
+        } else {
+            health?.end()
+            metrics = WorkoutHealthMetrics()
+        }
     }
 
     // MARK: - commands (fire-and-forget; phone re-broadcasts the result)
