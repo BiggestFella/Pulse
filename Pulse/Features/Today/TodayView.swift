@@ -58,8 +58,9 @@ struct TodayView: View {
                     DeloadBanner(suggestion: suggestion) { model.dismissDeload() }
                 }
                 greetingRow
-                if let store = pendingStore, store.pendingCount > 0 {
-                    PendingSyncBanner(count: store.pendingCount) {
+                if let store = pendingStore, store.pendingCount > 0 || store.quarantinedCount > 0 {
+                    PendingSyncBanner(count: store.pendingCount,
+                                      failedCount: store.quarantinedCount) {
                         await onFlushPending?()
                     }
                 }

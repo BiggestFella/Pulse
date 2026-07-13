@@ -2,11 +2,14 @@ import SwiftUI
 
 /// Global "pending sync" indicator (BAK-32). Shown on the Today tab whenever the
 /// offline buffer holds finished-but-unsynced sessions, so the state is visible
-/// after the user leaves the summary. Tapping it retries the flush; the
-/// connectivity monitor also flushes automatically on reconnect.
+/// after the user leaves the summary. Tapping it retries the flush (including
+/// quarantined hard-failed sessions — BAK-214); the connectivity monitor also
+/// flushes the pending queue automatically on reconnect.
 struct PendingSyncBanner: View {
     @Environment(Theme.self) private var theme
     let count: Int
+    /// Sessions quarantined after a hard (permanent) sync failure (BAK-214).
+    var failedCount: Int = 0
     let onTap: () async -> Void
     @State private var isFlushing = false
 
@@ -38,6 +41,10 @@ struct PendingSyncBanner: View {
     }
 
     private var label: String {
-        count == 1 ? "1 workout pending sync" : "\(count) workouts pending sync"
+        let pendingText = count == 1 ? "1 workout pending sync" : "\(count) workouts pending sync"
+        guard failedCount > 0 else { return pendingText }
+        let failedText = failedCount == 1
+            ? "1 workout failed to sync" : "\(failedCount) workouts failed to sync"
+        return count > 0 ? "\(failedText) · \(count) pending" : failedText
     }
 }

@@ -75,9 +75,12 @@ final class BufferedSessionWriter: SessionWriter {
         store.remove(id: session.id)      // only reached on success
     }
 
-    /// Drains the buffer best-effort and serially. Stops at the first entry that
-    /// still fails (likely still offline) and leaves the remainder queued for the
-    /// next launch / foreground / reconnect.
+    /// Drains the buffer best-effort and serially. An offline failure stops the
+    /// pass (nothing behind it can succeed until reconnect) and stays quiet. A
+    /// hard error (duplicate row, FK, auth) won't fix itself on plain retry, so
+    /// the entry is quarantined — persisted separately, surfaced via
+    /// `lastFlushError` (BAK-65/BAK-67 channel) — and the pass CONTINUES, so one
+    /// poisoned session can never block every session queued behind it (BAK-214).
     func flushPending() async {
         guard !isFlushing else { return }
         isFlushing = true
@@ -86,17 +89,22 @@ final class BufferedSessionWriter: SessionWriter {
             do {
                 try await inner.save(session)
                 store.remove(id: session.id)
-                lastFlushError = nil                 // progress → the buffer is healthy
             } catch {
-                // Offline is transient — stay quiet and retry on reconnect. A hard
-                // error (duplicate row, FK, auth) won't fix itself on plain retry:
-                // record it instead of failing silently (BAK-67), then stop.
-                if !SaveClassification.isOffline(error) {
-                    lastFlushError = SaveClassification.failureMessage(for: error)
-                    print("[Pulse] pending-sync flush stuck: \(lastFlushError ?? "")")
-                }
-                break
+                if SaveClassification.isOffline(error) { break }   // transient — retry on reconnect
+                store.quarantine(id: session.id)
+                lastFlushError = SaveClassification.failureMessage(for: error)
+                print("[Pulse] pending-sync flush quarantined session \(session.id): \(lastFlushError ?? "")")
             }
         }
+        // Healthy again once nothing sits in quarantine (drained or requeued+saved).
+        if store.quarantinedCount == 0 { lastFlushError = nil }
+    }
+
+    /// User-initiated retry (the Today banner): puts quarantined sessions back
+    /// in the queue and flushes. Automatic flushes (launch/foreground/reconnect)
+    /// never touch the quarantine, so a permanent failure isn't hammered forever.
+    func retryQuarantined() async {
+        store.requeueQuarantined()
+        await flushPending()
     }
 }

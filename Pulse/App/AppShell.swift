@@ -161,7 +161,9 @@ struct AppShell: View {
         TabView(selection: $selectedTab) {
             TodayView(model: todayModel,
                       pendingStore: container.pendingStore,
-                      onFlushPending: { await container.flushPending() })
+                      // The banner's manual retry also re-attempts quarantined
+                      // (hard-failed) sessions (BAK-214).
+                      onFlushPending: { await container.retryPendingSync() })
                 .tabItem { Label("Today", systemImage: "bolt.fill") }
                 .tag(Tab.today)
             LibraryView(onStartWorkout: { session.startWorkout($0) })

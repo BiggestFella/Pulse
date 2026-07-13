@@ -131,7 +131,15 @@ final class RepositoryContainer {
 
     /// Drains the offline buffer best-effort (BAK-32). Call on launch and on
     /// foreground; the connectivity monitor also triggers it on reconnect.
+    /// Never touches quarantined (hard-failed) sessions — see `retryPendingSync`.
     func flushPending() async { await bufferedWriter.flushPending() }
+
+    /// User-initiated retry (Today's pending-sync banner): also re-attempts
+    /// quarantined sessions, unlike the automatic flushes (BAK-214).
+    func retryPendingSync() async { await bufferedWriter.retryQuarantined() }
+
+    /// The most recent hard flush failure, for the banner's failed state (BAK-214).
+    var lastFlushError: String? { bufferedWriter.lastFlushError }
 
     /// `-uiMock` launch argument (or DEBUG default) selects the mock path.
     static func useMock(arguments: [String] = CommandLine.arguments) -> Bool {
