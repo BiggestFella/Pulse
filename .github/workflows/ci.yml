@@ -74,29 +74,38 @@ jobs:
         run: '[ -f Secrets.xcconfig ] || cp Secrets.example.xcconfig Secrets.xcconfig'
       - name: Generate project
         run: xcodegen generate
-      - name: Build & test
+      - name: Select simulator
+        # Selection + pre-boot logic is shared with .agent-loop/checks.yml
+        # (BAK-227) so local checks and CI always test on the same device.
+        id: sim
+        run: echo "id=$(scripts/select-simulator.sh)" >> "$GITHUB_OUTPUT"
+      - name: Build for testing
         run: |
-          # Pick whatever iPhone simulator the runner image actually has,
-          # rather than pinning a model/OS that drifts between images.
-          DEVICE_ID=$(xcrun simctl list devices available \
-            | grep -E 'iPhone' | head -1 \
-            | grep -oE '[0-9A-Fa-f-]{36}')
-          echo "Using simulator: $DEVICE_ID"
-          # Pre-boot the simulator so the first XCUITest launch isn't paying for a
-          # cold boot (traces showed ~24s "setting up automation session" otherwise).
-          xcrun simctl boot "$DEVICE_ID" || true
-          xcrun simctl bootstatus "$DEVICE_ID" -b || true
-          # UI tests on shared CI runners are timing-sensitive under contention:
-          #  - one simulator (no parallel clones) to cut cross-process load,
-          #  - auto-retry only the tests that fail (≤3 attempts) so a transient
-          #    flake passes on retry while a genuine failure still fails,
-          #  - a per-test time allowance so one pathologically slow test fails
-          #    cleanly instead of hanging the whole job.
-          # Unit tests are unaffected.
           xcodebuild -project Pulse.xcodeproj -scheme Pulse \
-            -destination "platform=iOS Simulator,id=$DEVICE_ID" \
+            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.id }}" \
+            clean build-for-testing
+      - name: Unit tests (strict — no retry)
+        # BAK-227: a genuine 1-in-3 concurrency race in a unit test must fail
+        # the job, not pass on retry. The per-test time allowance stays so one
+        # pathologically slow test fails cleanly instead of hanging the job.
+        run: |
+          xcodebuild -project Pulse.xcodeproj -scheme Pulse \
+            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.id }}" \
+            -parallel-testing-enabled NO \
+            -test-timeouts-enabled YES \
+            -maximum-test-execution-time-allowance 300 \
+            test-without-building -only-testing:PulseTests
+      - name: UI tests (retry transient flakes, ≤3 attempts)
+        # UI tests on shared CI runners are timing-sensitive under contention:
+        #  - one simulator (no parallel clones) to cut cross-process load,
+        #  - auto-retry only the tests that fail (≤3 attempts) so a transient
+        #    flake passes on retry while a genuine failure still fails.
+        # Retry is scoped to PulseUITests only — unit tests above are strict.
+        run: |
+          xcodebuild -project Pulse.xcodeproj -scheme Pulse \
+            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.id }}" \
             -parallel-testing-enabled NO \
             -retry-tests-on-failure -test-iterations 3 \
             -test-timeouts-enabled YES \
             -maximum-test-execution-time-allowance 300 \
-            clean test
+            test-without-building -only-testing:PulseUITests
