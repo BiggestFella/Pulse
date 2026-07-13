@@ -221,10 +221,12 @@ final class ActiveWorkoutModel {
         restCue.prepare()
     }
 
-    /// Called every `TimelineView` tick while resting. Computes remaining time,
-    /// fires the warn cue once at <= 10s and the end transition at <= 0, and
-    /// returns the remaining seconds for the view. Edge-triggering lives here
-    /// (not the view) so the 0.2s cadence and stray ticks can't double-fire.
+    /// Driven from `RestView`'s `onChange(of: context.date)` on every timeline
+    /// tick while resting — never from inside body evaluation (BAK-209).
+    /// Computes remaining time, fires the warn cue once at <= 10s and the end
+    /// transition at <= 0, and returns the remaining seconds. Edge-triggering
+    /// lives here (not the view) so the 0.2s cadence and stray ticks can't
+    /// double-fire.
     @discardableResult
     func tick(now: Date = .now) -> TimeInterval {
         let remaining = remainingRest(now: now)

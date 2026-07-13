@@ -6,11 +6,14 @@ struct RestView: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.2)) { context in
-            // tick(now:) advances cue firing AND returns remaining for the view.
-            // afterRest() is now called inside tick at remaining <= 0, so the
-            // previous onChange(remaining <= 0) trigger is removed.
-            let remaining = model.tick(now: context.date)
-            content(remaining: remaining)
+            // Body stays pure: it only *reads* the remaining time. The mutating
+            // tick(now:) — warn cue at <= 10s, afterRest() at 0 (phase change +
+            // end chime) — runs from onChange, after the render pass, never
+            // inside body evaluation (BAK-209).
+            content(remaining: model.remainingRest(now: context.date))
+                .onChange(of: context.date) { _, now in
+                    model.tick(now: now)
+                }
         }
     }
 
