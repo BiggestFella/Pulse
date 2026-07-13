@@ -84,7 +84,7 @@ final class WorkoutHistoryModel {
 
             sessions = raw.map { session in
                 Self.item(from: session,
-                          workout: workoutsByID[session.workoutID],
+                          workout: session.workoutID.flatMap { workoutsByID[$0] },
                           activeWorkoutIDs: activeWorkoutIDs,
                           hasPR: prSessionIDs.contains(session.id),
                           calendar: calendar)
@@ -150,10 +150,12 @@ final class WorkoutHistoryModel {
             dayOfWeek: dow,
             date: session.startedAt,
             dayNumber: dayNumber,
-            name: workout?.name ?? "Workout",
+            // The stored snapshot survives template deletion/rename (BAK-211);
+            // the live template is only a fallback for pre-migration rows.
+            name: session.workoutName ?? workout?.name ?? "Workout",
             durationLabel: duration,
             volumeLabel: "\(VolumeFormatter.abbreviated(volume)) KG",
             hasPR: hasPR,
-            isProgram: activeWorkoutIDs.contains(session.workoutID))
+            isProgram: session.workoutID.map(activeWorkoutIDs.contains) ?? false)
     }
 }

@@ -90,7 +90,16 @@ struct SessionSet: Codable, Equatable, Identifiable {
 
 struct WorkoutSession: Codable, Equatable, Identifiable {
     var id = UUID()
-    var workoutID: Workout.ID
+    /// The workout template this session was logged against. Optional because
+    /// history outlives template deletion (BAK-211): `sessions.workout_id` is
+    /// `on delete set null`, so old sessions read back with `nil` here.
+    var workoutID: Workout.ID?
+    /// Workout name snapshotted at logging time (`sessions.workout_name`), so
+    /// History/Session Detail still read sensibly after the template is gone.
+    /// Display should prefer this over a live template lookup. `nil` on rows
+    /// written before the BAK-211 migration (and on old buffered sessions —
+    /// optional-with-default keeps their Codable decode working).
+    var workoutName: String? = nil
     var startedAt: Date
     var endedAt: Date?
     var sets: [SessionSet]

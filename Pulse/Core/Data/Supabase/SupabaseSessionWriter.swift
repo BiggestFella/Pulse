@@ -11,7 +11,8 @@ struct SupabaseSessionWriter: SessionWriter {
     private struct SessionRow: Encodable {
         let id: UUID
         let userId: UUID
-        let workoutId: UUID
+        let workoutId: UUID?      // nullable since BAK-211 (history outlives templates)
+        let workoutName: String?  // name snapshot written at save time (BAK-211)
         let startedAt: Date
         let endedAt: Date?
     }
@@ -24,6 +25,7 @@ struct SupabaseSessionWriter: SessionWriter {
         // resolution defaults to the PK (`id`).
         try await client.from("sessions").upsert(SessionRow(
             id: session.id, userId: userID, workoutId: session.workoutID,
+            workoutName: session.workoutName,
             startedAt: session.startedAt, endedAt: session.endedAt)).execute()
 
         // Shared write DTO (BAK-231); its explicit-null encoding also keeps every

@@ -79,7 +79,14 @@ final class SessionDetailModel {
                 phase = .error
                 return
             }
-            let workout = try await workoutRepo.fetchWorkout(id: session.workoutID)
+            // nil workoutID = the template was deleted after logging (BAK-211);
+            // the detail still renders from the session's own data.
+            let workout: Workout?
+            if let workoutID = session.workoutID {
+                workout = try await workoutRepo.fetchWorkout(id: workoutID)
+            } else {
+                workout = nil
+            }
             let (activeProgram, catalog, allSessions) =
                 try await (activeProgramFetch, catalogFetch, allSessionsFetch)
 
@@ -129,7 +136,8 @@ final class SessionDetailModel {
 
         return Detail(
             dateEyebrow: HistoryFormat.detailEyebrow(session.startedAt, end: session.endedAt, calendar: calendar),
-            name: workout?.name ?? "Workout",
+            // Stored snapshot first (survives template deletion/rename, BAK-211).
+            name: session.workoutName ?? workout?.name ?? "Workout",
             subLine: subLine(workout: workout, activeProgram: activeProgram,
                              sessionOrdinal: completedOrdinal(of: session, in: allSessions)),
             volumeLabel: compactVolume.value,

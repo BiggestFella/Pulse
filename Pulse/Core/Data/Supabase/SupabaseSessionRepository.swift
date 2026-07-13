@@ -12,17 +12,20 @@ struct SupabaseSessionRepository: SessionRepository {
         let id: UUID
         let userId: UUID
         let workoutId: UUID
+        let workoutName: String?  // name snapshot; survives template deletion (BAK-211)
         let startedAt: Date
     }
     private struct EndedUpdate: Encodable { let endedAt: Date }
 
     // MARK: Writes
 
-    func startSession(workoutID: Workout.ID, at: Date) async throws -> WorkoutSession {
+    func startSession(workoutID: Workout.ID, workoutName: String?, at: Date) async throws -> WorkoutSession {
         let userID = try await client.auth.session.user.id
-        let session = WorkoutSession(workoutID: workoutID, startedAt: at, endedAt: nil, sets: [])
+        let session = WorkoutSession(workoutID: workoutID, workoutName: workoutName,
+                                     startedAt: at, endedAt: nil, sets: [])
         try await client.from("sessions").insert(SessionInsertRow(
-            id: session.id, userId: userID, workoutId: workoutID, startedAt: at)).execute()
+            id: session.id, userId: userID, workoutId: workoutID,
+            workoutName: workoutName, startedAt: at)).execute()
         return session
     }
 

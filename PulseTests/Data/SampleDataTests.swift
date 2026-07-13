@@ -49,7 +49,7 @@ final class SampleDataTests: XCTestCase {
         let cutoff = Calendar.current.date(byAdding: .day, value: -31, to: Date())!
         XCTAssertTrue((8...12).contains(SampleData.sessions.count))
         for s in SampleData.sessions {
-            XCTAssertTrue(workoutIDs.contains(s.workoutID))
+            XCTAssertTrue(s.workoutID.map(workoutIDs.contains) ?? false)
             XCTAssertGreaterThan(s.startedAt, cutoff)
             for set in s.sets { XCTAssertTrue(exerciseIDs.contains(set.exerciseID)) }
         }

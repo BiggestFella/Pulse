@@ -50,6 +50,30 @@ final class PendingSessionStoreTests: XCTestCase {
         XCTAssertEqual(reloaded?.sets.first?.weight, 100)
     }
 
+    // MARK: - BAK-211: buffered-session decode compatibility
+
+    // A buffer written before `workoutName` existed on WorkoutSession must still
+    // decode after the upgrade — the new field is optional-with-default, so the
+    // missing key reads back as nil instead of dropping the entry.
+    func testDecodesBufferedSessionsWithoutWorkoutNameField() throws {
+        let dir = tempDir()
+        var s = session()
+        s.workoutName = "Push"   // ensure the key is present before we strip it
+        PendingSessionStore(directory: dir).enqueue(s)
+        // Rewrite the persisted JSON as its pre-BAK-211 shape (no workoutName).
+        let url = dir.appendingPathComponent("pending-sessions.json")
+        var array = try XCTUnwrap(JSONSerialization.jsonObject(
+            with: Data(contentsOf: url)) as? [[String: Any]])
+        XCTAssertNotNil(array[0].removeValue(forKey: "workoutName"))
+        try JSONSerialization.data(withJSONObject: array).write(to: url)
+
+        let reloaded = PendingSessionStore(directory: dir)
+        XCTAssertEqual(reloaded.pendingCount, 1)
+        XCTAssertEqual(reloaded.all().first?.id, s.id)
+        XCTAssertNil(reloaded.all().first?.workoutName)
+        XCTAssertEqual(reloaded.all().first?.workoutID, s.workoutID)
+    }
+
     // MARK: - BAK-214: lenient loading
 
     private func bufferURL(in dir: URL) -> URL {

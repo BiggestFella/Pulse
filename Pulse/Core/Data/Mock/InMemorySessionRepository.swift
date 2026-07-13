@@ -4,9 +4,10 @@ import Foundation
 struct InMemorySessionRepository: SessionRepository {
     let store: MockStore
 
-    func startSession(workoutID: Workout.ID, at: Date) async throws -> WorkoutSession {
+    func startSession(workoutID: Workout.ID, workoutName: String?, at: Date) async throws -> WorkoutSession {
         try await store.gate()
-        let session = WorkoutSession(workoutID: workoutID, startedAt: at, endedAt: nil, sets: [])
+        let session = WorkoutSession(workoutID: workoutID, workoutName: workoutName,
+                                     startedAt: at, endedAt: nil, sets: [])
         store.sessions.append(session)
         return session
     }

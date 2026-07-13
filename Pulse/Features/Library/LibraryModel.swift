@@ -136,7 +136,8 @@ final class LibraryModel {
             let setCount = s.sets.count
             return WorkoutSummary(
                 id: s.id.uuidString,
-                name: nameByID[s.workoutID] ?? "Workout",
+                // Stored snapshot first (survives template deletion, BAK-211).
+                name: s.workoutName ?? s.workoutID.flatMap { nameByID[$0] } ?? "Workout",
                 sub: "\(setCount) set\(setCount == 1 ? "" : "s") · \(relativeDay(s.startedAt, now: now, calendar: calendar))")
         }
     }

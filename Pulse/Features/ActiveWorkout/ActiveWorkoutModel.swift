@@ -161,8 +161,8 @@ final class ActiveWorkoutModel {
     /// is never silently dropped (BAK-31). Called from the summary's Done button.
     func finishAndSave(now: Date = .now) async {
         let sets = loggedSets.values.sorted { $0.order < $1.order }
-        pendingSession = WorkoutSession(workoutID: workout.id, startedAt: startedAt,
-                                        endedAt: now, sets: sets)
+        pendingSession = WorkoutSession(workoutID: workout.id, workoutName: workout.name,
+                                        startedAt: startedAt, endedAt: now, sets: sets)
         await attemptSave()
     }
 

@@ -86,6 +86,30 @@ final class RowMappingTests: XCTestCase {
         XCTAssertEqual(session.sets.map(\.weight), [60, 100])
     }
 
+    /// BAK-211: `workout_id` is NULL once the source template was deleted
+    /// (`on delete set null`), and `workout_name` carries the snapshot taken at
+    /// logging time. Both must decode; a pre-0015 row omitting `workout_name`
+    /// must decode to nil.
+    func testSessionRowToleratesNullWorkoutIdAndMapsWorkoutName() throws {
+        let orphaned = #"""
+        {"id":"00000000-0000-0000-0000-00000000f001","workout_id":null,"workout_name":"Push Day",
+         "started_at":"2026-06-04T08:00:00+00:00","ended_at":"2026-06-04T09:00:00+00:00",
+         "session_sets":[]}
+        """#.data(using: .utf8)!
+        let session = try SupabaseDecoding.decoder.decode(SessionReadRow.self, from: orphaned).toModel()
+        XCTAssertNil(session.workoutID)
+        XCTAssertEqual(session.workoutName, "Push Day")
+
+        let legacy = #"""
+        {"id":"00000000-0000-0000-0000-00000000f002","workout_id":"00000000-0000-0000-0000-00000000f0aa",
+         "started_at":"2026-06-04T08:00:00+00:00","ended_at":null,"session_sets":[]}
+        """#.data(using: .utf8)!
+        let legacySession = try SupabaseDecoding.decoder.decode(SessionReadRow.self, from: legacy).toModel()
+        XCTAssertEqual(legacySession.workoutID?.uuidString.lowercased(),
+                       "00000000-0000-0000-0000-00000000f0aa")
+        XCTAssertNil(legacySession.workoutName)
+    }
+
     func testSessionSetRowMapsRIRWhenPresentAndNilWhenAbsent() throws {
         // First set carries `rir`; second omits the key entirely (a legacy row
         // written before migration 0006) → must decode to nil.

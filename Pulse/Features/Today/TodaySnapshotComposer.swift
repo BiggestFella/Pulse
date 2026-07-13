@@ -100,8 +100,8 @@ struct TodaySnapshotComposer {
         let offsetFromMonday = (weekday + 5) % 7                  // Mon→0 … Sun→6
         let monday = calendar.date(byAdding: .day, value: -offsetFromMonday, to: today)!
         let letters = ["M", "T", "W", "T", "F", "S", "S"]
-        let sessionWorkout = Dictionary(sessions.map { ($0.id, $0.workoutID) },
-                                        uniquingKeysWith: { first, _ in first })
+        let sessionByID = Dictionary(sessions.map { ($0.id, $0) },
+                                     uniquingKeysWith: { first, _ in first })
 
         var cells: [WeekDayCell] = []
         for i in 0..<7 {
@@ -115,7 +115,8 @@ struct TodaySnapshotComposer {
                                          workouts: allWorkouts, calendar: calendar) {
             case .done(let sessionID)?:
                 state = .done
-                label = sessionWorkout[sessionID].flatMap { workoutName[$0] } ?? "Done"
+                label = sessionByID[sessionID]
+                    .flatMap { Self.displayName(of: $0, workoutName: workoutName) } ?? "Done"
             case .workout(let id)?:
                 state = calendar.isDate(day, inSameDayAs: today) ? .today : .plan
                 label = workoutName[id] ?? "Workout"
@@ -143,8 +144,16 @@ struct TodaySnapshotComposer {
         let prs = SessionPRs.count(in: session, allSessions: all)
         return SessionRecap(
             sessionID: session.id,
-            name: workoutName[session.workoutID] ?? "Workout",
+            name: Self.displayName(of: session, workoutName: workoutName) ?? "Workout",
             subline: "\(minutes)M · \(volumeText) · +\(prs) PR")
+    }
+
+    /// The session's display name: the stored `workoutName` snapshot wins (it
+    /// survives template deletion/rename — BAK-211), then a live template
+    /// lookup; `nil` when neither resolves so callers pick their own fallback.
+    private static func displayName(of session: WorkoutSession,
+                                    workoutName: [UUID: String]) -> String? {
+        session.workoutName ?? session.workoutID.flatMap { workoutName[$0] }
     }
 
     // MARK: - Formatting

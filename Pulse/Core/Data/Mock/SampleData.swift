@@ -156,8 +156,8 @@ enum SampleData {
         return plan.map { item in
             let start = calendar.date(byAdding: .hour, value: 18, to: daysAgo(item.daysAgo))!
             let end = calendar.date(byAdding: .minute, value: 62, to: start)!
-            return WorkoutSession(workoutID: item.workout.id, startedAt: start,
-                                  endedAt: end,
+            return WorkoutSession(workoutID: item.workout.id, workoutName: item.workout.name,
+                                  startedAt: start, endedAt: end,
                                   sets: loggedSets(for: item.workout, weightBump: item.bump))
         }
     }()
