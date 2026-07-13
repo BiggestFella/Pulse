@@ -1,15 +1,16 @@
 import SwiftUI
 
-/// Read-only 1RM calculator / what-if. Two steppers (weight 2.5 kg, reps 1),
-/// a large est-1RM numeral, and a %-of-1RM working-weight table (90→70%,
-/// rounded to 2.5 kg). Present inside the shared `pulseSheet` chrome. No
-/// persistence; the model recomputes everything live as the steppers change.
+/// Read-only 1RM calculator / what-if. Two steppers (weight 2.5 kg / 5 lb per
+/// the units preference, reps 1), a large est-1RM numeral, and a %-of-1RM
+/// working-weight table (90→70%, rounded to the plate jump). Present inside the
+/// shared `pulseSheet` chrome. No persistence; the model recomputes everything
+/// live as the steppers change. `weight` is canonical kg; `unit` is display only.
 struct OneRepMaxCalculatorSheet: View {
     @Environment(Theme.self) private var theme
     @State private var model: OneRepMaxCalculatorModel
 
-    init(weight: Double = 60, reps: Int = 5) {
-        _model = State(initialValue: OneRepMaxCalculatorModel(weight: weight, reps: reps))
+    init(weight: Double = 60, reps: Int = 5, unit: Units = .kg) {
+        _model = State(initialValue: OneRepMaxCalculatorModel(weight: weight, reps: reps, unit: unit))
     }
 
     var body: some View {
@@ -26,7 +27,7 @@ struct OneRepMaxCalculatorSheet: View {
     private var steppers: some View {
         HStack(spacing: theme.spacing[2]) {
             CalcStepperField(label: "WEIGHT",
-                             value: WeightFormat.kg(model.weight),
+                             value: WeightFormat.weight(model.weight, unit: model.unit),
                              idBase: "calc.stepper.weight",
                              onDec: model.decrementWeight,
                              onInc: model.incrementWeight)
@@ -47,15 +48,15 @@ struct OneRepMaxCalculatorSheet: View {
                 .pulseStyle(.eyebrow)
                 .foregroundStyle(theme.onAccent.opacity(0.85))
             HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(WeightFormat.kgNumeral(model.estimatedOneRepMax))
+                Text(WeightFormat.numeral(model.estimatedOneRepMax, unit: model.unit))
                     .font(PulseFont.hero(size: 64))
                     .foregroundStyle(theme.onAccent)
                     .accessibilityIdentifier("calc.est1rm")
-                Text("kg")
+                Text(model.unit.suffix)
                     .pulseStyle(.rowTitle)
                     .foregroundStyle(theme.onAccent.opacity(0.85))
             }
-            Text("Estimated from \(WeightFormat.eyebrow(weight: model.weight, reps: model.reps)).")
+            Text("Estimated from \(WeightFormat.eyebrow(weight: model.weight, reps: model.reps, unit: model.unit)).")
                 .pulseStyle(.rowSub)
                 .foregroundStyle(theme.onAccent.opacity(0.85))
         }
@@ -78,7 +79,7 @@ struct OneRepMaxCalculatorSheet: View {
                         .pulseStyle(.rowName)
                         .foregroundStyle(theme.ink)
                     Spacer()
-                    Text(WeightFormat.kg(row.weight))
+                    Text(WeightFormat.weight(row.weight, unit: model.unit))
                         .pulseStyle(.rowTitle)
                         .foregroundStyle(theme.ink)
                 }

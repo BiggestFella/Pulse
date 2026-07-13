@@ -88,6 +88,11 @@ final class ActiveWorkoutModel {
     /// the user's persisted value once async settings load (BAK-44). Read per-step
     /// in `suggestion(forStep:history:)`, so a late update takes effect.
     var autoProgress: Bool
+    /// Mirrors `UserSettings.units` (BAK-239). Display/input conversion only —
+    /// every weight in this engine (seeds, logged sets, baselines, snapshots)
+    /// stays canonical kg. `AppShell` seeds it once settings load and keeps it
+    /// in sync when the You tab changes the preference.
+    var units: Units = .kg
     /// Default kg increment for v1 (single value; per-movement is an Open Question).
     private let progressionIncrement: Double = 2.5
     /// Suggestion for the current step, loaded async from history. `nil` until
@@ -426,7 +431,8 @@ final class ActiveWorkoutModel {
         return suggestProgression(ProgressionInput(target: spec,
                                                    lastSets: last,
                                                    increment: progressionIncrement,
-                                                   autoProgress: autoProgress))
+                                                   autoProgress: autoProgress,
+                                                   unit: units))
     }
 
     /// Fetch history for the step's exercise and cache the resulting suggestion.
@@ -613,7 +619,7 @@ final class ActiveWorkoutModel {
             } else {
                 let reps = sets.map { String($0.reps) }.joined(separator: "·")
                 let topWeight = sets.map(\.weight).max() ?? 0
-                let weightPart = topWeight > 0 ? " @ \(WeightFormat.kg(topWeight))" : ""
+                let weightPart = topWeight > 0 ? " @ \(WeightFormat.weight(topWeight, unit: units))" : ""
                 line = (hasFailure ? "To failure · " : "") + "\(reps)\(weightPart)"
             }
             // Same first-time rule as `summary.prCount` (BAK-234): no history

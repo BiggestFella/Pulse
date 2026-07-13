@@ -22,6 +22,10 @@ struct WorkoutSyncSnapshot: Codable, Hashable {
     var restEndsAt: Date?           // absolute end; nil when not resting
     var totalRest: TimeInterval     // ring fraction base; 0 when not resting
     var soundOnRestEnd: Bool        // gates the wrist haptics
+    /// Display unit for `targetWeight` (which stays canonical kg — BAK-239).
+    /// Optional for Codable back-compat: a snapshot from an older phone build
+    /// has no `unit` key, decodes as nil, and the watch falls back to kg.
+    var unit: Units? = nil
 
     /// Shown when no session is running (join-only: phone hasn't started one).
     static let idle = WorkoutSyncSnapshot(

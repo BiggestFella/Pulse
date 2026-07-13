@@ -16,8 +16,12 @@ final class StatsModel {
     private(set) var base: StatsSummary?            // sessions / newPRs / avgDuration / streak
     private(set) var muscles: [MuscleVolume] = []
 
-    /// kg-only in v1 (product decision); shown in the hero eyebrow.
-    let unitsLabel = "KG"
+    /// Display unit (BAK-239) — set by `StatsView` from the app-wide preference.
+    /// Volume math stays kg; only `volumeDisplay`/`unitsLabel` convert.
+    var units: Units = .kg
+
+    /// Hero eyebrow unit token ("KG"/"LB").
+    var unitsLabel: String { units.suffix.uppercased() }
 
     private let repository: any StatsRepository
 
@@ -68,7 +72,7 @@ final class StatsModel {
     // MARK: - derived display
 
     var totalVolume: Double { series.reduce(0) { $0 + $1.volume } }
-    var volumeDisplay: String { VolumeFormatter.abbreviatedUpper(totalVolume) }
+    var volumeDisplay: String { VolumeFormatter.abbreviatedUpper(totalVolume, unit: units) }
     var chartValues: [Double] { series.map(\.volume) }
 
     /// Max for bar scaling, with a floor so a lone non-zero bar never collapses.

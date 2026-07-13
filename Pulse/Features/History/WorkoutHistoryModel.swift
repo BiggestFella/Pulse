@@ -20,7 +20,8 @@ enum HistoryFilter: CaseIterable {
 /// Read-only Workout History model. Loads logged sessions, resolves each into a
 /// presentation-ready row (name / duration / volume / PR / program flag) from the
 /// merged BAK-6 repositories + `WorkoutAnalytics`, holds the selected filter, and
-/// derives Monday-start recency groups. kg-only volume copy (product decision).
+/// derives Monday-start recency groups. Volume math stays kg; the label
+/// display-converts via the units preference (BAK-239).
 @MainActor
 @Observable
 final class WorkoutHistoryModel {
@@ -39,6 +40,10 @@ final class WorkoutHistoryModel {
         let hasPR: Bool
         let isProgram: Bool        // belongs to the active program
     }
+
+    /// Display unit for the volume labels (BAK-239) — set by the view from the
+    /// app-wide preference before `load()`; volume math stays kg.
+    var units: Units = .kg
 
     private(set) var phase: Phase = .loading
     private(set) var sessions: [Item] = []   // all loaded rows, most-recent first
@@ -87,7 +92,8 @@ final class WorkoutHistoryModel {
                           workout: session.workoutID.flatMap { workoutsByID[$0] },
                           activeWorkoutIDs: activeWorkoutIDs,
                           hasPR: prSessionIDs.contains(session.id),
-                          calendar: calendar)
+                          calendar: calendar,
+                          units: units)
             }
             phase = sessions.isEmpty ? .empty : .loaded
         } catch {
@@ -140,7 +146,8 @@ final class WorkoutHistoryModel {
                      workout: Workout?,
                      activeWorkoutIDs: Set<Workout.ID>,
                      hasPR: Bool,
-                     calendar: Calendar) -> Item {
+                     calendar: Calendar,
+                     units: Units = .kg) -> Item {
         let dow = HistoryFormat.dayOfWeek(session.startedAt, calendar: calendar)
         let dayNumber = HistoryFormat.dayNumber(session.startedAt, calendar: calendar)
         let duration = HistoryFormat.durationLabel(start: session.startedAt, end: session.endedAt)
@@ -154,7 +161,7 @@ final class WorkoutHistoryModel {
             // the live template is only a fallback for pre-migration rows.
             name: session.workoutName ?? workout?.name ?? "Workout",
             durationLabel: duration,
-            volumeLabel: "\(VolumeFormatter.abbreviated(volume)) KG",
+            volumeLabel: "\(VolumeFormatter.abbreviated(volume, unit: units)) \(units.suffix.uppercased())",
             hasPR: hasPR,
             isProgram: session.workoutID.map(activeWorkoutIDs.contains) ?? false)
     }

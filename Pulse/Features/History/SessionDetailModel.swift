@@ -34,6 +34,10 @@ final class SessionDetailModel {
         let log: [LogRow]
     }
 
+    /// Display unit for weight/volume strings (BAK-239) — set by the view from
+    /// the app-wide preference before `load()`; all math stays canonical kg.
+    var units: Units = .kg
+
     private(set) var phase: Phase = .loading
     private(set) var session: Detail?
 
@@ -92,7 +96,8 @@ final class SessionDetailModel {
 
             self.session = Self.detail(from: session, workout: workout,
                                        activeProgram: activeProgram, catalog: catalog,
-                                       allSessions: allSessions, calendar: calendar)
+                                       allSessions: allSessions, calendar: calendar,
+                                       units: units)
             phase = .loaded
         } catch {
             session = nil
@@ -123,16 +128,17 @@ final class SessionDetailModel {
                        activeProgram: Program?,
                        catalog: [Exercise],
                        allSessions: [WorkoutSession],
-                       calendar: Calendar) -> Detail {
+                       calendar: Calendar,
+                       units: Units = .kg) -> Detail {
         let nameByExercise = Dictionary(catalog.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
         let totalVolume = WorkoutAnalytics.sessionVolume(session)
-        let compactVolume = VolumeFormatter.compact(totalVolume)
+        let compactVolume = VolumeFormatter.compact(totalVolume, unit: units)
 
         let prIDs = Set(SessionPRs.prExerciseIDs(in: session, allSessions: allSessions))
         let prSource = prIDs.first.flatMap { nameByExercise[$0] }
 
         let log = logRows(for: session, workout: workout,
-                          nameByExercise: nameByExercise, prIDs: prIDs)
+                          nameByExercise: nameByExercise, prIDs: prIDs, units: units)
 
         return Detail(
             dateEyebrow: HistoryFormat.detailEyebrow(session.startedAt, end: session.endedAt, calendar: calendar),
@@ -183,7 +189,8 @@ final class SessionDetailModel {
     static func logRows(for session: WorkoutSession,
                         workout: Workout?,
                         nameByExercise: [Exercise.ID: String],
-                        prIDs: Set<Exercise.ID>) -> [LogRow] {
+                        prIDs: Set<Exercise.ID>,
+                        units: Units = .kg) -> [LogRow] {
         // Group session sets by exercise, preserving first-seen order.
         var order: [Exercise.ID] = []
         var setsByExercise: [Exercise.ID: [SessionSet]] = [:]
@@ -221,7 +228,7 @@ final class SessionDetailModel {
                     id: "superset-\(group)",
                     name: title,
                     detail: "\(max(rounds, 1)) rounds",
-                    volumeLabel: volumeLabel(for: memberSets, volume: volume),
+                    volumeLabel: volumeLabel(for: memberSets, volume: volume, units: units),
                     hasPR: memberIDs.contains { prIDs.contains($0) }))
             } else {
                 let sets = setsByExercise[exID] ?? []
@@ -230,8 +237,8 @@ final class SessionDetailModel {
                 rows.append(LogRow(
                     id: exID.uuidString,
                     name: name,
-                    detail: detailString(for: sets),
-                    volumeLabel: volumeLabel(for: sets, volume: volume),
+                    detail: detailString(for: sets, units: units),
+                    volumeLabel: volumeLabel(for: sets, volume: volume, units: units),
                     hasPR: prIDs.contains(exID)))
             }
         }
@@ -241,7 +248,7 @@ final class SessionDetailModel {
     /// "15·12·10·8 @ 140kg", or "To failure · N" when the set is to-failure,
     /// or "N reps" when there's no weight. Appends "· @RIR n" (floored average
     /// across tagged counting sets) when any counting set carries a recorded RIR.
-    private static func detailString(for sets: [SessionSet]) -> String {
+    private static func detailString(for sets: [SessionSet], units: Units = .kg) -> String {
         if let failure = sets.first(where: { $0.type == .failure }) {
             return "To failure · \(failure.reps)"
         }
@@ -255,7 +262,8 @@ final class SessionDetailModel {
         let reps = counting.map { String($0.reps) }.joined(separator: "·")
         let weight = counting.map(\.weight).max() ?? 0
         if weight == 0 { return "\(reps) reps" + rirSuffix }
-        return "\(reps) @ \(trimmed(weight))kg" + rirSuffix
+        // Stored weight is canonical kg; display-convert (BAK-239).
+        return "\(reps) @ \(WeightFormat.numeral(weight, unit: units))\(units.suffix)" + rirSuffix
     }
 
     /// " · @RIR n" (floored average over tagged counting sets) or "" when none tagged.
@@ -267,16 +275,13 @@ final class SessionDetailModel {
     }
 
     /// Per-exercise volume figure: "5.7k", "800", or "BW" when all weight is zero.
-    private static func volumeLabel(for sets: [SessionSet], volume: Double) -> String {
+    private static func volumeLabel(for sets: [SessionSet], volume: Double,
+                                    units: Units = .kg) -> String {
         let counting = sets.filter { WorkoutAnalytics.counts($0.type) }
         let allBodyweight = !sets.isEmpty && sets.allSatisfy { $0.weight == 0 }
         if allBodyweight || (volume == 0 && counting.allSatisfy { $0.weight == 0 }) {
             return "BW"
         }
-        return VolumeFormatter.abbreviated(volume)
-    }
-
-    private static func trimmed(_ w: Double) -> String {
-        w.truncatingRemainder(dividingBy: 1) == 0 ? String(Int(w)) : String(w)
+        return VolumeFormatter.abbreviated(volume, unit: units)
     }
 }

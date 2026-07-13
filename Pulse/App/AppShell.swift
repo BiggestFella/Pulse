@@ -14,9 +14,14 @@ struct AppShell: View {
     @State private var todayModel: TodayModel
     /// Held for dev-user sign-in (`bootstrap()`); children resolve it from the environment.
     private let container: RepositoryContainer
+    /// The app-wide kg/lb preference mirror (BAK-239). Seeded here once the
+    /// persisted settings load; the You tab writes it; the models that bake
+    /// weight strings (session engine, Today recap) are kept in sync below.
+    private let unitsStore: UnitsStore
     /// Mirrors the Today snapshot to the widget App Group (BAK-19).
     private let widgetWriter: WidgetSnapshotWriter
-    init(container: RepositoryContainer) {
+    init(container: RepositoryContainer, unitsStore: UnitsStore = UnitsStore()) {
+        self.unitsStore = unitsStore
         self.container = container
         // Seed autoProgress from the default; the persisted value is applied once
         // settings load asynchronously in `.task` (BAK-44), mirroring defaultRestSeconds.
@@ -111,6 +116,10 @@ struct AppShell: View {
             shell
             #endif
         }
+        // Fan the preference out as a read-only environment value (BAK-239).
+        // Injected here — a View body, where @Observable reads are tracked — so
+        // every display surface below re-renders the moment the unit changes.
+        .environment(\.weightUnit, unitsStore.unit)
         .task {
             await container.bootstrap()
             await container.flushPending()   // BAK-32: drain any buffered session at launch
@@ -120,7 +129,20 @@ struct AppShell: View {
             if let settings = try? await container.settings.load() {
                 session.defaultRestSeconds = settings.defaultRestSeconds
                 session.autoProgress = settings.autoProgressWeight
+                // Seed the kg/lb preference (BAK-239) — the store fans it out to
+                // every display surface; the two models below bake weight strings
+                // themselves, so mirror it onto them directly.
+                unitsStore.unit = settings.units
+                session.units = settings.units
+                todayModel.units = settings.units
             }
+        }
+        // The You tab (or the load above) changed the preference: keep the
+        // string-baking models in step so the active flow / Today recap don't
+        // lag behind the rest of the app (BAK-239).
+        .onChange(of: unitsStore.unit) { _, unit in
+            session.units = unit
+            todayModel.units = unit
         }
         .onChange(of: scenePhase) { _, phase in
             // Returning to the foreground is a good moment to retry a pending sync.
@@ -222,4 +244,8 @@ struct AppShell: View {
     }
 }
 
-#Preview { AppShell(container: RepositoryContainer(useMock: true)).environment(Theme()) }
+#Preview {
+    AppShell(container: RepositoryContainer(useMock: true))
+        .environment(Theme())
+        .environment(UnitsStore())
+}

@@ -18,7 +18,7 @@ struct HistorySheet: View {
                 HStack {
                     Text("\(s.reps) reps").foregroundStyle(theme.ink)
                     Spacer()
-                    Text(WeightFormat.kg(s.weight))
+                    Text(WeightFormat.weight(s.weight, unit: model.units))
                         .pulseStyle(.monoBody)
                         .foregroundStyle(theme.inkSoft)
                 }

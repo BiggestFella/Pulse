@@ -3,6 +3,7 @@ import SwiftUI
 struct SessionDetailView: View {
     @Environment(Theme.self) private var theme
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.weightUnit) private var weightUnit
     @State private var model: SessionDetailModel
 
     init(model: SessionDetailModel) {
@@ -18,7 +19,10 @@ struct SessionDetailView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(theme.bg.ignoresSafeArea())
         .navigationBarBackButtonHidden(true)
-        .task { await model.load() }
+        .task {
+            model.units = weightUnit   // weight/volume strings display-convert (BAK-239)
+            await model.load()
+        }
     }
 
     private var topBar: some View {
@@ -83,7 +87,7 @@ struct SessionDetailView: View {
         HStack(spacing: theme.spacing[1]) {
             StatBox(label: "VOLUME", value: session.volumeLabel,
                     unit: session.volumeUnit.isEmpty ? nil : session.volumeUnit,
-                    sub: "kg", accent: false)
+                    sub: weightUnit.suffix, accent: false)
                 .accessibilityIdentifier("session.volumeBox")
             StatBox(label: "PR", value: model.prValueLabel, unit: nil,
                     sub: model.prSubLabel, accent: model.prIsAccent)

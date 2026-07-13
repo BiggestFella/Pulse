@@ -26,6 +26,10 @@ struct WorkoutActivityAttributes: ActivityAttributes {
         var completedSets: Int          // doneSteps.count
         var totalStepCount: Int         // steps.count
         var palette: Palette            // theme token snapshot for the widget
+        /// Display unit for `targetWeight`/`nextWeight` (canonical kg — BAK-239).
+        /// Defaults to .kg so fixtures/tests stay terse; app and extension ship
+        /// together, so no cross-version decode concern here.
+        var unit: Units = .kg
 
         /// remaining / totalRest, clamped to 0...1. Drives the rest ring.
         /// Delegates to the shared `RestClock` (BAK-234).

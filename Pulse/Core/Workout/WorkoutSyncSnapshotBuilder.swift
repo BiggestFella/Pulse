@@ -41,6 +41,7 @@ enum WorkoutSyncSnapshotBuilder {
             },
             restEndsAt: isRest ? model.restEndsAt : nil,
             totalRest: isRest ? model.restTotal : 0,
-            soundOnRestEnd: soundOnRestEnd)
+            soundOnRestEnd: soundOnRestEnd,
+            unit: model.units)
     }
 }

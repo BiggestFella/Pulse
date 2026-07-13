@@ -1,16 +1,7 @@
 import Foundation
 
-/// Weight unit system. v1 is kg-only (product decision); a real toggle + conversion
-/// is a later feature. Keeping the label here localizes that future change.
-enum Units: String, Codable, CaseIterable {
-    case kg
-
-    var displayLabel: String {
-        switch self {
-        case .kg: return "KG · METRIC"
-        }
-    }
-}
+// `Units` (kg/lb) lives in Core/Models/Units.swift — it is also compiled into
+// the watch + widget targets, which must not pull in the rest of this file.
 
 /// Lifter identity shown in the You header.
 struct UserProfile: Codable, Equatable {

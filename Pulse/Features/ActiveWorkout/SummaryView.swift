@@ -16,7 +16,8 @@ struct SummaryView: View {
                 .font(.subheadline).foregroundStyle(theme.inkSoft)
 
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                statBox("VOLUME", value: WeightFormat.volume(s.totalVolume), sub: "kg total")
+                statBox("VOLUME", value: WeightFormat.volume(s.totalVolume, unit: model.units),
+                        sub: "\(model.units.suffix) total")
                 statBox("TIME", value: "\(s.elapsedMinutes)", sub: "min elapsed")
                 statBox("SETS", value: "\(s.completedSets)/\(s.totalSets)", sub: "complete", dim: true)
                 statBox("PR", value: "+\(s.prCount)", sub: "this session", accent: true)
@@ -38,7 +39,8 @@ struct SummaryView: View {
                             }
                             Spacer()
                             if row.isPR { Text("PR").font(.caption2.bold()).foregroundStyle(theme.accent2) }
-                            Text(WeightFormat.volume(row.volume)).foregroundStyle(theme.ink)
+                            Text(WeightFormat.volume(row.volume, unit: model.units))
+                                .foregroundStyle(theme.ink)
                         }
                         .padding(theme.spacing[2])
                         .frame(maxWidth: .infinity)

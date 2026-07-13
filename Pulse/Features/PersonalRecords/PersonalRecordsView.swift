@@ -3,6 +3,7 @@ import SwiftUI
 struct PersonalRecordsView: View {
     @Environment(Theme.self) private var theme
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.weightUnit) private var weightUnit
     @State private var model: PersonalRecordsModel
     @State private var showsCalculator = false
 
@@ -22,9 +23,9 @@ struct PersonalRecordsView: View {
         .task { await model.load() }
         .pulseSheet(isPresented: $showsCalculator, eyebrow: "WHAT-IF", title: "1RM calculator.") {
             if let hero = model.hero {
-                OneRepMaxCalculatorSheet(weight: hero.weight, reps: hero.reps)
+                OneRepMaxCalculatorSheet(weight: hero.weight, reps: hero.reps, unit: weightUnit)
             } else {
-                OneRepMaxCalculatorSheet()
+                OneRepMaxCalculatorSheet(unit: weightUnit)
             }
         }
     }
@@ -135,7 +136,7 @@ struct PersonalRecordsView: View {
                     .pulseStyle(.numeralLG)
                     .foregroundStyle(theme.accent2)
             }
-            Text("EST. 1RM · \(WeightFormat.kg(pr.estimatedOneRepMax))")
+            Text("EST. 1RM · \(WeightFormat.weight(pr.estimatedOneRepMax, unit: weightUnit))")
                 .pulseStyle(.eyebrow)
                 .foregroundStyle(theme.onAccent.opacity(0.85))
                 .accessibilityIdentifier("pr.hero.est1rm")
@@ -177,7 +178,7 @@ struct PersonalRecordsView: View {
                     .pulseStyle(.rowName)
                     .foregroundStyle(theme.accent2)
             }
-            Text("EST. 1RM · \(WeightFormat.kg(pr.estimatedOneRepMax))")
+            Text("EST. 1RM · \(WeightFormat.weight(pr.estimatedOneRepMax, unit: weightUnit))")
                 .pulseStyle(.eyebrow)
                 .foregroundStyle(theme.inkSoft)
                 .accessibilityIdentifier("pr.grid.est1rm")
@@ -227,11 +228,12 @@ struct PersonalRecordsView: View {
         .accessibilityIdentifier("pr.error")
     }
 
-    /// Big numeral without a trailing ".0".
+    /// Big numeral without a trailing ".0" — converted to the display unit;
+    /// stored PR weights stay canonical kg (BAK-239).
     private func numeral(_ w: Double) -> String {
-        w.truncatingRemainder(dividingBy: 1) == 0 ? String(Int(w)) : String(w)
+        WeightFormat.numeral(w, unit: weightUnit)
     }
-    private var unitSuffix: String { "kg" }   // kg-only v1
+    private var unitSuffix: String { weightUnit.suffix }
 
     private static let relFormatter: RelativeDateTimeFormatter = {
         let f = RelativeDateTimeFormatter(); f.unitsStyle = .abbreviated; return f

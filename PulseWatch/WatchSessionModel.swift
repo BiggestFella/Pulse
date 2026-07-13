@@ -38,9 +38,12 @@ final class WatchSessionModel {
     func adjustRest(_ d: TimeInterval) { channel.send(command: .adjustRest(delta: d)) }
 
     // MARK: - derived display
+    /// `targetWeight` is canonical kg; render in the phone's display unit
+    /// (BAK-239). An older phone build sends no `unit` → fall back to kg.
     var weightLabel: String {
         guard let w = snapshot.targetWeight, w > 0 else { return "BW" }
-        return "\(Int(w)) kg"
+        let unit = snapshot.unit ?? .kg
+        return "\(unit.numeral(fromKg: w)) \(unit.suffix)"
     }
     var repsLabel: String {
         snapshot.isFailure ? "∞" : "\(snapshot.targetReps ?? 0)"

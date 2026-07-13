@@ -38,7 +38,8 @@ enum WorkoutLiveActivityContent {
             nextSsLabel: next?.ssLabel(in: model.workout),
             completedSets: model.doneSteps.count,
             totalStepCount: model.steps.count,
-            palette: palette)
+            palette: palette,
+            unit: model.units)
     }
 
     /// Target reps/weight for a step; failure sets carry nil (render ∞ / no weight).

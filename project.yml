@@ -116,6 +116,9 @@ targets:
       # Shared rest-ring math (BAK-234) — WorkoutActivityAttributes.restFraction
       # delegates to it, so the widget process must compile it too.
       - path: Pulse/Core/Workout/RestClock.swift
+      # Weight unit + kg↔lb conversion (BAK-239) — ContentState carries the
+      # display unit and the Live Activity views convert with it.
+      - path: Pulse/Core/Models/Units.swift
       - path: Pulse/Core/DesignSystem/Palette.swift
       - path: Pulse/Core/DesignSystem/Theme.swift
       - path: Pulse/Features/ActiveWorkout/SkipRestIntent.swift
@@ -142,6 +145,9 @@ targets:
       # Shared rest-ring math + mm:ss label (BAK-234) — WorkoutSyncSnapshot and
       # WatchRestView delegate to it.
       - path: Pulse/Core/Workout/RestClock.swift
+      # Weight unit + kg↔lb conversion (BAK-239) — the snapshot carries the
+      # display unit and WatchSessionModel converts with it.
+      - path: Pulse/Core/Models/Units.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: au.com.codeheroes.pulse.watchkitapp

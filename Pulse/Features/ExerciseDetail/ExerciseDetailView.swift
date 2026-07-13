@@ -6,6 +6,7 @@ import SwiftUI
 struct ExerciseDetailView: View {
     @Environment(Theme.self) private var theme
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.weightUnit) private var weightUnit
     @State private var model: ExerciseDetailModel
     @State private var showsCalculator = false
 
@@ -50,9 +51,9 @@ struct ExerciseDetailView: View {
         .task { await model.load() }
         .pulseSheet(isPresented: $showsCalculator, eyebrow: "WHAT-IF", title: "1RM calculator.") {
             if let pb = model.personalBest {
-                OneRepMaxCalculatorSheet(weight: pb.topWeight, reps: pb.reps)
+                OneRepMaxCalculatorSheet(weight: pb.topWeight, reps: pb.reps, unit: weightUnit)
             } else {
-                OneRepMaxCalculatorSheet()
+                OneRepMaxCalculatorSheet(unit: weightUnit)
             }
         }
     }
@@ -147,12 +148,12 @@ struct ExerciseDetailView: View {
             // On the accent-filled card all small highlight text uses `onAccent`,
             // never `accent2` (design rule).
             VStack(alignment: .leading, spacing: theme.spacing[1]) {
-                Lockup(value: WeightFormat.kgNumeral(pb.topWeight),
+                Lockup(value: WeightFormat.numeral(pb.topWeight, unit: weightUnit),
                        top: "PERSONAL BEST",
-                       bottom: "kg ·\ntop set.",
+                       bottom: "\(weightUnit.suffix) ·\ntop set.",
                        size: 72,
                        topColor: theme.onAccent.opacity(0.85))
-                Text("EST. 1RM · \(WeightFormat.kg(pb.estimatedOneRepMax))")
+                Text("EST. 1RM · \(WeightFormat.weight(pb.estimatedOneRepMax, unit: weightUnit))")
                     .pulseStyle(.eyebrow)
                     .foregroundStyle(theme.onAccent.opacity(0.85))
                     .accessibilityIdentifier("exdetail.pb.est1rm")
@@ -215,10 +216,10 @@ struct ExerciseDetailView: View {
             }
             Spacer()
             VStack(alignment: .trailing, spacing: 2) {
-                Text(session.topWeight > 0 ? WeightFormat.kgNumeral(session.topWeight) : "BW")
+                Text(session.topWeight > 0 ? WeightFormat.numeral(session.topWeight, unit: weightUnit) : "BW")
                     .font(PulseFont.oswald("Oswald-Bold", size: 20))
                     .foregroundStyle(first ? theme.accent : theme.ink)
-                Text("\(WeightFormat.volume(session.volume)) VOL")
+                Text("\(WeightFormat.volume(session.volume, unit: weightUnit)) VOL")
                     .pulseStyle(.rowSub)
                     .foregroundStyle(theme.inkSoft)
             }

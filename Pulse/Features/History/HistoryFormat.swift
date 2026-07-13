@@ -1,8 +1,8 @@
 import Foundation
 
 /// Shared, fixed-locale formatting for the history-stack screens. Centralised so
-/// volume/date/duration copy is consistent and a future unit toggle is localised.
-/// v1 is kilograms-only (product decision).
+/// volume/date/duration copy is consistent. Weight/volume strings are unit-aware
+/// via `WeightFormat`/`VolumeFormatter` (BAK-239); only dates/durations live here.
 enum HistoryFormat {
     private static func posix(_ format: String, _ calendar: Calendar) -> DateFormatter {
         let f = DateFormatter()

@@ -18,7 +18,7 @@ struct TodaySnapshotComposer {
     /// (avoids day-boundary drift between independent calendar copies).
     var calendar: Calendar = SampleData.calendar
 
-    func compose(now: Date) async throws -> TodaySnapshot {
+    func compose(now: Date, units: Units = .kg) async throws -> TodaySnapshot {
         let profile = try await user.currentProfile()
         // Pass `now` so the streak is computed against the same reference day as
         // the rest of the snapshot (consistent under the pinned mock/test clock).
@@ -42,7 +42,7 @@ struct TodaySnapshotComposer {
                                          sessions: history,
                                          allWorkouts: allWorkouts)
         let yesterday = composeRecap(completed.first, all: history,
-                                     workoutName: workoutName)
+                                     workoutName: workoutName, units: units)
 
         return TodaySnapshot(
             dateEyebrow: eyebrow(now),
@@ -133,14 +133,16 @@ struct TodaySnapshotComposer {
     // MARK: - Yesterday recap
 
     private func composeRecap(_ session: WorkoutSession?, all: [WorkoutSession],
-                              workoutName: [UUID: String]) -> SessionRecap? {
+                              workoutName: [UUID: String], units: Units) -> SessionRecap? {
         guard let session else { return nil }
         let minutes = session.endedAt.map {
             max(0, Int(($0.timeIntervalSince(session.startedAt) / 60).rounded()))
         } ?? 0
-        let compact = VolumeFormatter.compact(WorkoutAnalytics.sessionVolume(session))
-        let volumeText = compact.unit.isEmpty ? "\(compact.value) KG"
-                                              : "\(compact.value)\(compact.unit) KG"
+        // Session volume stays canonical kg; display-convert at the end (BAK-239).
+        let compact = VolumeFormatter.compact(WorkoutAnalytics.sessionVolume(session), unit: units)
+        let suffix = units.suffix.uppercased()
+        let volumeText = compact.unit.isEmpty ? "\(compact.value) \(suffix)"
+                                              : "\(compact.value)\(compact.unit) \(suffix)"
         let prs = SessionPRs.count(in: session, allSessions: all)
         return SessionRecap(
             sessionID: session.id,

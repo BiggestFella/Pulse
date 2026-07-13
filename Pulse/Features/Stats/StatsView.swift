@@ -3,6 +3,7 @@ import SwiftUI
 struct StatsView: View {
     @Environment(Theme.self) private var theme
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.weightUnit) private var weightUnit
     @State private var model: StatsModel
 
     init(repository: any StatsRepository) {
@@ -26,7 +27,11 @@ struct StatsView: View {
         }
         .background(theme.bg.ignoresSafeArea())
         .navigationBarBackButtonHidden(true)
-        .task { await model.load() }
+        .task {
+            model.units = weightUnit   // display conversion only (BAK-239)
+            await model.load()
+        }
+        .onChange(of: weightUnit) { _, unit in model.units = unit }
     }
 
     private var rangeChips: some View {
@@ -58,7 +63,7 @@ struct StatsView: View {
             StatLabel("VOLUME BY MUSCLE")
             ForEach(model.muscles) { m in
                 MuscleBarRow(muscle: m.muscleGroup,
-                             valueDisplay: VolumeFormatter.abbreviatedUpper(m.volume),
+                             valueDisplay: VolumeFormatter.abbreviatedUpper(m.volume, unit: weightUnit),
                              pct: model.musclePct(m),
                              isMax: m.id == model.maxVolumeMuscleID)
             }
