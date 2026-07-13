@@ -29,7 +29,9 @@ final class ActiveWorkoutModelTests: XCTestCase {
             workout.exercises[$0.exIdx].sets[$0.setIdx].type == .working
         })
         let target = workout.exercises[step.exIdx].sets[step.setIdx]
-        let history = [SessionSet(exerciseID: UUID(), order: step.setIdx,
+        // `order` is a realistic global step index (what `logSet` writes), not a
+        // per-exercise value — matching is positional (BAK-207).
+        let history = [SessionSet(exerciseID: UUID(), order: 9,
                                   reps: target.reps, weight: 60, type: .working)]
 
         m.autoProgress = true
@@ -459,6 +461,42 @@ final class ActiveWorkoutModelTests: XCTestCase {
         XCTAssertEqual(m.plannedWeight(forStepIndex: inclineStep), 0, accuracy: 0.001)
     }
 
+    // BAK-207 — slot matching must survive the global-order write: `logSet`
+    // stamps `order` with the workout-wide step index, so a second exercise's
+    // history rows never carry 0-based orders. Each pyramid slot must get its
+    // own prior weight back (positional match), not the top set's.
+    func testSecondExercisePyramidSlotsMatchPositionally() throws {
+        let opener = Exercise(name: "Flat Press", muscleGroup: "Chest", variations: [])
+        let pyramid = Exercise(name: "Incline Press", muscleGroup: "Chest", variations: [])
+        let w = Workout(name: "Push", order: 0, exercises: [
+            WorkoutExercise(exercise: opener, variationID: nil, supersetGroup: nil,
+                            sets: [SetSpec(reps: 15, rir: 3, type: .warmup),
+                                   SetSpec(reps: 12, rir: 2, type: .working)]),
+            WorkoutExercise(exercise: pyramid, variationID: nil, supersetGroup: nil,
+                            sets: [SetSpec(reps: 12, rir: 2, type: .working),
+                                   SetSpec(reps: 10, rir: 1, type: .working),
+                                   SetSpec(reps: 8,  rir: 0, type: .working)]),
+        ])
+        let m = makeModel()
+        m.startWorkout(w)
+        m.autoProgress = false   // repeat-last → the suggestion IS the matched slot
+        // Last session's pyramid rows as production wrote them: global step
+        // indices 2/3/4 (the opener consumed steps 0–1), 12@60 → 10@70 → 8@80.
+        let history = [
+            SessionSet(exerciseID: pyramid.id, order: 2, reps: 12, weight: 60, type: .working),
+            SessionSet(exerciseID: pyramid.id, order: 3, reps: 10, weight: 70, type: .working),
+            SessionSet(exerciseID: pyramid.id, order: 4, reps: 8,  weight: 80, type: .working),
+        ]
+        let expected: [Double] = [60, 70, 80]
+        let pyramidSteps = m.steps.filter { $0.exIdx == 1 }
+        XCTAssertEqual(pyramidSteps.count, 3)
+        for (slot, step) in pyramidSteps.enumerated() {
+            let s = try XCTUnwrap(m.suggestion(forStep: step, history: history))
+            XCTAssertEqual(s.weight, expected[slot], accuracy: 0.001,
+                           "slot \(slot) must repeat its own prior weight, not the top set's")
+        }
+    }
+
     // Warmup sets get no suggestion even with history.
     func testWarmupStepHasNoSuggestion() async {
         let m = ActiveWorkoutModel(
@@ -604,9 +642,11 @@ private struct PerExerciseHistoryRepository: HistoryRepository {
     let withHistory: Exercise.ID
     func recentSets(exerciseID: Exercise.ID) async throws -> [SessionSet] {
         guard exerciseID == withHistory else { return [] }
-        return [SessionSet(exerciseID: exerciseID, order: 0, reps: 15, weight: 40, type: .warmup),
-                SessionSet(exerciseID: exerciseID, order: 1, reps: 12, weight: 60, type: .working),
-                SessionSet(exerciseID: exerciseID, order: 2, reps: 10, weight: 60, type: .working),
-                SessionSet(exerciseID: exerciseID, order: 3, reps: 8,  weight: 60, type: .working)]
+        // Realistic *global* step orders, as production `logSet` writes them —
+        // never 0-based per-exercise values (BAK-207).
+        return [SessionSet(exerciseID: exerciseID, order: 4, reps: 15, weight: 40, type: .warmup),
+                SessionSet(exerciseID: exerciseID, order: 5, reps: 12, weight: 60, type: .working),
+                SessionSet(exerciseID: exerciseID, order: 6, reps: 10, weight: 60, type: .working),
+                SessionSet(exerciseID: exerciseID, order: 7, reps: 8,  weight: 60, type: .working)]
     }
 }

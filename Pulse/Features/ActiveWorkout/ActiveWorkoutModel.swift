@@ -329,15 +329,19 @@ final class ActiveWorkoutModel {
     // MARK: - progression
 
     /// Pick the prior `SessionSet` that best represents "last time" for a given
-    /// planned set index: prefer the working set logged at the same `order`,
-    /// else fall back to the heaviest working set in the slice. Returns the
-    /// chosen set in a single-element array shaped for `ProgressionInput`.
+    /// working-set slot: sort the working sets by their logged `order` and match
+    /// positionally, else fall back to the heaviest working set in the slice.
+    /// `logSet` stamps `order` with the *global* step index across the whole
+    /// workout, so the stored value only means anything as a sort key — never
+    /// compare it against a per-exercise index (BAK-207). Returns the chosen
+    /// set in a single-element array shaped for `ProgressionInput`.
     /// Pure + internal so it can be unit-tested without async/history.
     func matchingLastSets(_ history: [SessionSet], setIndex: Int) -> [SessionSet] {
         let working = history.filter { $0.type == .working }
+            .sorted { $0.order < $1.order }
         guard !working.isEmpty else { return [] }
-        if let atIndex = working.first(where: { $0.order == setIndex }) {
-            return [atIndex]
+        if working.indices.contains(setIndex) {
+            return [working[setIndex]]
         }
         if let top = working.max(by: { $0.weight < $1.weight }) {
             return [top]
@@ -353,7 +357,11 @@ final class ActiveWorkoutModel {
         guard step.setIdx < ex.sets.count else { return nil }
         let spec = ex.sets[step.setIdx]
         guard spec.type == .working else { return nil }  // suggestions are working-set only
-        let last = matchingLastSets(history, setIndex: step.setIdx)
+        // Slot key = this set's position among the exercise's planned *working*
+        // sets, to line up with `matchingLastSets`' positional read (a warmup
+        // ahead of the working sets must not shift the slot — BAK-207).
+        let workingSlot = ex.sets[..<step.setIdx].filter { $0.type == .working }.count
+        let last = matchingLastSets(history, setIndex: workingSlot)
         return suggestProgression(ProgressionInput(target: spec,
                                                    lastSets: last,
                                                    increment: progressionIncrement,

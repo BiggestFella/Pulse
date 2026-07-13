@@ -61,9 +61,13 @@ struct MockSwapAlternativesRepository: SwapCatalogProviding {
 
 struct MockHistoryRepository: HistoryRepository {
     func recentSets(exerciseID: Exercise.ID) async throws -> [SessionSet] {
-        [SessionSet(exerciseID: exerciseID, order: 0, reps: 10, weight: 55, type: .working),
-         SessionSet(exerciseID: exerciseID, order: 1, reps: 8,  weight: 60, type: .working),
-         SessionSet(exerciseID: exerciseID, order: 2, reps: 6,  weight: 62.5, type: .working)]
+        // `order` values are realistic *global* step indices (production `logSet`
+        // stamps the workout-wide step index, not a per-exercise 0-based one), as
+        // if this exercise came mid-workout — nothing may compare them against a
+        // per-exercise set index (BAK-207).
+        [SessionSet(exerciseID: exerciseID, order: 4, reps: 10, weight: 55, type: .working),
+         SessionSet(exerciseID: exerciseID, order: 5, reps: 8,  weight: 60, type: .working),
+         SessionSet(exerciseID: exerciseID, order: 6, reps: 6,  weight: 62.5, type: .working)]
     }
 }
 
@@ -71,11 +75,13 @@ struct MockHistoryRepository: HistoryRepository {
 /// weight — used to assert `progressionSuggestion` bumps by the increment.
 struct MetTargetHistoryRepository: HistoryRepository {
     func recentSets(exerciseID: Exercise.ID) async throws -> [SessionSet] {
-        // bench set index 1 is a working set planned at 12 reps; "met" → 12 @ 60.
-        [SessionSet(exerciseID: exerciseID, order: 0, reps: 15, weight: 40, type: .warmup),
-         SessionSet(exerciseID: exerciseID, order: 1, reps: 12, weight: 60, type: .working),
-         SessionSet(exerciseID: exerciseID, order: 2, reps: 10, weight: 60, type: .working),
-         SessionSet(exerciseID: exerciseID, order: 3, reps: 8,  weight: 60, type: .working)]
+        // The first working slot is planned at 12 reps; "met" → 12 @ 60. `order`
+        // carries realistic global step indices (see MockHistoryRepository) so
+        // slot matching can only work positionally (BAK-207).
+        [SessionSet(exerciseID: exerciseID, order: 4, reps: 15, weight: 40, type: .warmup),
+         SessionSet(exerciseID: exerciseID, order: 5, reps: 12, weight: 60, type: .working),
+         SessionSet(exerciseID: exerciseID, order: 6, reps: 10, weight: 60, type: .working),
+         SessionSet(exerciseID: exerciseID, order: 7, reps: 8,  weight: 60, type: .working)]
     }
 }
 
