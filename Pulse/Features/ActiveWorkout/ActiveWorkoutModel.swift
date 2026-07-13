@@ -30,6 +30,7 @@ final class ActiveWorkoutModel {
     private let historyRepo: HistoryRepository
     private let sessionWriter: SessionWriter
     private let restCue: RestCuePlaying
+    private let restNotifier: RestEndNotificationScheduling
 
     // session state
     /// Empty placeholder until `startWorkout` provides the real workout —
@@ -103,12 +104,14 @@ final class ActiveWorkoutModel {
          historyRepo: HistoryRepository,
          sessionWriter: SessionWriter,
          restCue: RestCuePlaying = NoopRestCueService(),
+         restNotifier: RestEndNotificationScheduling = NoopRestEndNotificationScheduler(),
          soundOnRestEnd: Bool = true,
          autoProgress: Bool = true) {
         self.exerciseRepo = exerciseRepo
         self.historyRepo = historyRepo
         self.sessionWriter = sessionWriter
         self.restCue = restCue
+        self.restNotifier = restNotifier
         self.soundOnRestEnd = soundOnRestEnd
         self.autoProgress = autoProgress
     }
@@ -153,6 +156,10 @@ final class ActiveWorkoutModel {
         // isn't left ducked (BAK-230). Idle-guarded in the service, so a cue
         // that is still sounding finishes and deactivates itself.
         restCue.teardown()
+        // Same safety net for the pending rest-end notification (BAK-237):
+        // abandoning mid-rest must not leave a "Rest over" banner to fire
+        // after the session is gone.
+        restNotifier.schedule(restEndsAt: nil, now: .now)
     }
 
     /// Persists the finished session (sets stamped with their variation). On
@@ -225,6 +232,11 @@ final class ActiveWorkoutModel {
         let ended = remainingRest(now: now) <= 0
         if ended, soundOnRestEnd { restCue.end() }
         restCue.teardown()
+        // Rest is over in-app (natural finish or Skip): the pending rest-end
+        // notification is stale either way — the chime just played (or Skip
+        // made the cue moot) — so clear it (BAK-237). The scheduler's
+        // `willPresent` suppression covers the fire-vs-cancel race at 0.
+        restNotifier.schedule(restEndsAt: nil, now: now)
         stepIdx = min(stepIdx + 1, steps.count - 1)
         restEndsAt = nil
         phase = .active
@@ -251,6 +263,12 @@ final class ActiveWorkoutModel {
         restEndsAt = now.addingTimeInterval(restTotal)
         didWarn = false
         restCue.prepare()
+        // BAK-237: when the app leaves the foreground, `RestView`'s
+        // TimelineView stops ticking (BAK-209), so `afterRest` never fires and
+        // the chime can't play — a local notification at `restEndsAt` cues a
+        // locked/pocketed phone instead. Gated like the other cues: sound off
+        // means no cues at all (the rest ring still advances).
+        if soundOnRestEnd { restNotifier.schedule(restEndsAt: restEndsAt, now: now) }
     }
 
     /// Driven from `RestView`'s `onChange(of: context.date)` on every timeline
@@ -280,6 +298,9 @@ final class ActiveWorkoutModel {
         // Re-arm the warn if the adjustment pushed us back above the warn window,
         // so a later descent through 10s warns again.
         if newRemaining > 10 { didWarn = false }
+        // Keep the background notification aligned with the adjusted end
+        // (BAK-237) — schedule() replaces the pending request wholesale.
+        if soundOnRestEnd { restNotifier.schedule(restEndsAt: restEndsAt, now: now) }
     }
 
     func remainingRest(now: Date = .now) -> TimeInterval {

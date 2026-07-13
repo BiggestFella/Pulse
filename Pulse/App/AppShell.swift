@@ -34,6 +34,12 @@ struct AppShell: View {
             historyRepo: history,
             sessionWriter: container.sessionWriter,
             restCue: RestCueService(),
+            // Cross-process work stays inert under the mock path: the real
+            // scheduler raises the system notification-permission alert on the
+            // first rest, which would wedge UI tests (BAK-237).
+            restNotifier: useMock
+                ? NoopRestEndNotificationScheduler()
+                : UNRestEndNotificationScheduler(),
             autoProgress: UserSettings.default.autoProgressWeight)
         _session = State(initialValue: session)
 
