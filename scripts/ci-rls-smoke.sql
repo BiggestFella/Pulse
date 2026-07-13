@@ -8,6 +8,13 @@
 
 begin;
 
+-- The CLI's local stack doesn't carry hosted Supabase's table GRANTs to the
+-- authenticated role for migration-created tables, and this script tests RLS
+-- policies, not grants. Grant inside the transaction (rolled back with it) so
+-- SET LOCAL ROLE authenticated can reach the tables and RLS does the isolating.
+grant usage on schema public to authenticated;
+grant all on all tables in schema public to authenticated;
+
 -- ── Fixtures (as postgres: bypasses RLS) ─────────────────────────────────────
 insert into auth.users (id, instance_id, aud, role, email, encrypted_password, created_at, updated_at)
 values
