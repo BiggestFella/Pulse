@@ -54,6 +54,22 @@ final class InMemorySessionScheduleTests: XCTestCase {
         XCTAssertNil(cleared)
     }
 
+    // BAK-213: the batched month fetch matches per-day plan(for:) exactly.
+    func testPlansOnDatesMatchesPerDayLookups() async throws {
+        let store = MockStore()
+        let repo = InMemoryScheduleRepository(store: store)
+        let start = SampleData.calendar.startOfDay(for: Date())
+        let dates = (-15...15).map {
+            SampleData.calendar.date(byAdding: .day, value: $0, to: start)!
+        }
+        let batched = try await repo.plans(on: dates)
+        for date in dates {
+            let single = try await repo.plan(for: date)
+            XCTAssertEqual(batched[date], single, "mismatch for \(date)")
+        }
+        XCTAssertFalse(batched.isEmpty) // SampleData seeds a schedule around today
+    }
+
     func testUpcomingReturnsForwardWindow() async throws {
         let repo = InMemoryScheduleRepository(store: MockStore())
         let from = SampleData.calendar.startOfDay(for: Date())

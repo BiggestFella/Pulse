@@ -70,11 +70,13 @@ final class PlanModel {
 
     private func buildSchedule() async throws {
         let workouts = try await workoutRepo.fetchWorkouts()
+        // One batched fetch for the whole month instead of up to 31 serial
+        // per-day round-trips (BAK-213).
+        let dates = (1...month.daysInMonth).map { dateFor(day: $0) }
+        let entries = try await scheduleRepo.plans(on: dates)
         var map: [Int: ScheduledDay] = [:]
-        for day in 1...month.daysInMonth {
-            let date = dateFor(day: day)
-            let entry = try await scheduleRepo.plan(for: date)
-            let plan = ScheduleResolver.plan(for: date, entry: entry,
+        for (day, date) in zip(1...month.daysInMonth, dates) {
+            let plan = ScheduleResolver.plan(for: date, entry: entries[date],
                                              workouts: workouts, calendar: calendar)
             map[day] = mapDay(day: day, plan: plan)
         }
@@ -100,13 +102,14 @@ final class PlanModel {
         // Refresh workoutNames so agenda name lookups are up-to-date.
         for w in workouts { workoutNames[w.id] = w.name }
         var rows: [AgendaEntry] = []
-        for offset in 0..<7 {
-            let date = calendar.date(byAdding: .day, value: offset, to: startOfDay(now))!
+        // Batched like buildSchedule: one fetch for the 7-day window (BAK-213).
+        let dates = (0..<7).map { calendar.date(byAdding: .day, value: $0, to: startOfDay(now))! }
+        let entries = try await scheduleRepo.plans(on: dates)
+        for (offset, date) in dates.enumerated() {
             let comps = calendar.dateComponents([.year, .month, .day], from: date)
             let day = comps.day!
             let isToday = offset == 0
-            let entry = try await scheduleRepo.plan(for: date)
-            let plan = ScheduleResolver.plan(for: date, entry: entry,
+            let plan = ScheduleResolver.plan(for: date, entry: entries[date],
                                              workouts: workouts, calendar: calendar)
             switch plan {
             case .workout(let id):

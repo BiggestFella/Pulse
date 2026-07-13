@@ -83,6 +83,18 @@ final class PlanModelLoadTests: XCTestCase {
         XCTAssertTrue(model.schedule.isEmpty)
     }
 
+    // BAK-213: load() batches the month + agenda into ranged fetches instead of
+    // issuing one plan(for:) round-trip per calendar day.
+    func testLoadBatchesScheduleFetchesInsteadOfPerDayCalls() async {
+        let w = workout("Chest & Tris")
+        let (model, sched, _) = makeModel(plans: [29: .workout(w.id)], workouts: [w])
+        await model.load()
+        XCTAssertEqual(model.loadState, .loaded)
+        XCTAssertEqual(model.schedule[29]?.state, .plan)
+        XCTAssertEqual(sched.plansOnCallCount, 2)  // one for the month, one for the agenda
+        XCTAssertEqual(sched.planForCallCount, 0)  // never per-day during load
+    }
+
     func testModeTogglesBetweenCalendarAndAgenda() {
         let (model, _, _) = makeModel(plans: [:])
         XCTAssertEqual(model.mode, .calendar)

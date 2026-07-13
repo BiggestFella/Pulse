@@ -65,17 +65,22 @@ final class WorkoutHistoryModel {
     func load() async {
         phase = .loading
         do {
-            let raw = try await sessionRepo.fetchSessions(limit: 200) // most-recent first
-            let workouts = try await workoutRepo.fetchWorkouts()
-            let activeProgram = try await programRepo.activeProgram()
+            // Independent queries fan out together (BAK-213).
+            async let rawFetch = sessionRepo.fetchSessions(limit: 200) // most-recent first
+            async let workoutsFetch = workoutRepo.fetchWorkouts()
+            async let activeProgramFetch = programRepo.activeProgram()
+            let (raw, workouts, activeProgram) = try await (rawFetch, workoutsFetch, activeProgramFetch)
             let activeWorkoutIDs = Set(activeProgram?.workouts.map(\.id) ?? [])
             let workoutsByID = Dictionary(workouts.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            // PR badges in one forward pass instead of rescanning every prior
+            // session per row (BAK-213).
+            let prSessionIDs = SessionPRs.sessionIDsWithPRs(in: raw)
 
             sessions = raw.map { session in
                 Self.item(from: session,
                           workout: workoutsByID[session.workoutID],
                           activeWorkoutIDs: activeWorkoutIDs,
-                          allSessions: raw,
+                          hasPR: prSessionIDs.contains(session.id),
                           calendar: calendar)
             }
             phase = sessions.isEmpty ? .empty : .loaded
@@ -123,13 +128,12 @@ final class WorkoutHistoryModel {
     static func item(from session: WorkoutSession,
                      workout: Workout?,
                      activeWorkoutIDs: Set<Workout.ID>,
-                     allSessions: [WorkoutSession],
+                     hasPR: Bool,
                      calendar: Calendar) -> Item {
         let dow = HistoryFormat.dayOfWeek(session.startedAt, calendar: calendar)
         let dayNumber = HistoryFormat.dayNumber(session.startedAt, calendar: calendar)
         let duration = HistoryFormat.durationLabel(start: session.startedAt, end: session.endedAt)
         let volume = WorkoutAnalytics.sessionVolume(session)
-        let hasPR = SessionPRs.count(in: session, allSessions: allSessions) > 0
         return Item(
             id: session.id,
             dayOfWeek: dow,

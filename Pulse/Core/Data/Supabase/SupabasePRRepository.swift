@@ -65,7 +65,15 @@ struct SupabasePRRepository: PRRepository {
 
     func newPRs(in range: StatRange) async throws -> [PersonalRecord] {
         let (sessions, exercises) = try await loadInputs()
-        return records(newWithin: range, sessions: sessions, exercises: exercises).filter(\.isNew)
+        return newPRs(in: range, sessions: sessions, exercises: exercises)
+    }
+
+    /// Pure derivation over pre-fetched inputs — lets the Stats summary share
+    /// one sessions fetch instead of triggering another full pull (BAK-213).
+    func newPRs(in range: StatRange,
+                sessions: [WorkoutSession],
+                exercises: [Exercise]) -> [PersonalRecord] {
+        records(newWithin: range, sessions: sessions, exercises: exercises).filter(\.isNew)
     }
 
     private func loadInputs() async throws -> ([WorkoutSession], [Exercise]) {

@@ -71,13 +71,27 @@ struct SupabaseSessionRepository: SessionRepository {
         return rows.first?.toModel()
     }
 
+    private struct SessionIDRow: Decodable { let id: UUID }
+
     func lastSessions(forExercise: Exercise.ID, limit: Int) async throws -> [WorkoutSession] {
-        // Fetch recent sessions (RLS-scoped) and keep those that include the
-        // exercise, preserving full set lists — mirrors the in-memory repo.
-        let sessions = try await fetchSessions(limit: nil)
-        return sessions
-            .filter { $0.sets.contains { $0.exerciseID == forExercise } }
-            .prefix(limit)
-            .map { $0 }
+        // Push the exercise filter server-side instead of pulling the user's
+        // entire history to show a handful of rows (BAK-213). Two bounded
+        // round-trips: (1) the ids of the most recent sessions containing the
+        // exercise (light select, `!inner` embed filter), then (2) those full
+        // sessions — full set lists preserved, mirroring the in-memory repo.
+        let idRows: [SessionIDRow] = try await client
+            .from("sessions")
+            .select("id,session_sets!inner(exercise_id)")
+            .eq("session_sets.exercise_id", value: forExercise.uuidString)
+            .order("started_at", ascending: false)
+            .limit(limit)
+            .execute().value
+        guard !idRows.isEmpty else { return [] }
+        let rows: [SessionReadRow] = try await client
+            .from("sessions").select("*,session_sets(*)")
+            .in("id", values: idRows.map(\.id.uuidString))
+            .order("started_at", ascending: false)
+            .execute().value
+        return rows.map { $0.toModel() }
     }
 }

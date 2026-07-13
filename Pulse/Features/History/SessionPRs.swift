@@ -33,6 +33,33 @@ enum SessionPRs {
         prExerciseIDs(in: session, allSessions: allSessions).count
     }
 
+    /// Ids of every session that set at least one PR, in ONE forward pass with a
+    /// running best-per-exercise dictionary — O(total sets), replacing History's
+    /// per-row rescans of all prior sessions (O(n²)) (BAK-213). Sessions sharing
+    /// a `startedAt` fold into the running best only after the whole tie group is
+    /// judged, matching `prExerciseIDs`' strictly-earlier semantics.
+    static func sessionIDsWithPRs(in sessions: [WorkoutSession]) -> Set<WorkoutSession.ID> {
+        var priorBest: [Exercise.ID: Double] = [:]
+        var result: Set<WorkoutSession.ID> = []
+        let byStart = Dictionary(grouping: sessions, by: \.startedAt)
+        for start in byStart.keys.sorted() {
+            var groupBest: [Exercise.ID: Double] = [:]
+            for session in byStart[start] ?? [] {
+                var isPR = false
+                for set in session.sets where WorkoutAnalytics.counts(set.type) {
+                    let oneRM = WorkoutAnalytics.estimatedOneRepMax(set)
+                    if oneRM > (priorBest[set.exerciseID] ?? 0) { isPR = true }
+                    groupBest[set.exerciseID] = max(groupBest[set.exerciseID] ?? 0, oneRM)
+                }
+                if isPR { result.insert(session.id) }
+            }
+            for (exID, best) in groupBest {
+                priorBest[exID] = max(priorBest[exID] ?? 0, best)
+            }
+        }
+        return result
+    }
+
     /// Convenience for a single-session world (no priors): every exercise with a
     /// counting set is a PR. Used where the caller has no session history.
     static func count(in session: WorkoutSession) -> Int {

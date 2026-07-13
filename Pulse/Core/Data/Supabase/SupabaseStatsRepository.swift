@@ -50,13 +50,27 @@ struct SupabaseStatsRepository: StatsRepository {
     }
 
     func summary(range: StatRange) async throws -> StatsSummary {
-        let sessions = sessionsInRange(try await allSessions(), range)
+        // One shared sessions fetch feeds the range counts, the PR derivation
+        // AND the streak — previously three separate full pulls of
+        // sessions + session_sets, all serial (BAK-213). The catalog and plan
+        // fetches fan out alongside it.
+        async let sessionsFetch = allSessions()
+        async let exercisesFetch = allExercises()
+        async let planFetch = SupabaseScheduleRepository(client: client).fullSchedule()
+        let (fetched, exercises, plan) = try await (sessionsFetch, exercisesFetch, planFetch)
+
+        let sessions = sessionsInRange(fetched, range)
         let durations = sessions.compactMap { s -> TimeInterval? in
             s.endedAt.map { $0.timeIntervalSince(s.startedAt) }
         }
         let avg = durations.isEmpty ? 0 : durations.reduce(0, +) / Double(durations.count)
-        let newPRs = try await SupabasePRRepository(client: client).newPRs(in: range).count
-        let streak = try await currentStreak()
+        let newPRs = SupabasePRRepository(client: client)
+            .newPRs(in: range, sessions: fetched, exercises: exercises).count
+        let completedDays = Set(fetched
+            .filter { $0.endedAt != nil }
+            .map { cal.startOfDay(for: $0.startedAt) })
+        let streak = WorkoutAnalytics.streak(plan: plan, completedDays: completedDays,
+                                             asOf: Date(), calendar: cal)
         return StatsSummary(sessions: sessions.count, newPRs: newPRs,
                             averageDuration: avg, streak: streak)
     }

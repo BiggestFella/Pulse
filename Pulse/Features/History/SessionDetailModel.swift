@@ -67,15 +67,19 @@ final class SessionDetailModel {
     func load() async {
         phase = .loading
         do {
+            // Independent fetches fan out together instead of running serially;
+            // only the workout lookup depends on the session (BAK-213).
+            async let activeProgramFetch = programRepo.activeProgram()
+            async let catalogFetch = exerciseRepo.fetchCatalog()
+            async let allSessionsFetch = sessionRepo.fetchSessions(limit: nil)
             guard let session = try await sessionRepo.fetchSession(id: sessionID) else {
                 self.session = nil
                 phase = .error
                 return
             }
             let workout = try await workoutRepo.fetchWorkout(id: session.workoutID)
-            let activeProgram = try await programRepo.activeProgram()
-            let catalog = try await exerciseRepo.fetchCatalog()
-            let allSessions = try await sessionRepo.fetchSessions(limit: nil)
+            let (activeProgram, catalog, allSessions) =
+                try await (activeProgramFetch, catalogFetch, allSessionsFetch)
 
             self.session = Self.detail(from: session, workout: workout,
                                        activeProgram: activeProgram, catalog: catalog,

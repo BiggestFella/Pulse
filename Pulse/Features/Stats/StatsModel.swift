@@ -28,9 +28,11 @@ final class StatsModel {
     func load() async {
         phase = .loading
         do {
-            let summary = try await repository.summary(range: selectedRange)
-            let series = try await repository.volumeSeries(range: selectedRange)
-            let muscles = try await repository.volumeByMuscle(range: selectedRange)
+            // The three range queries are independent — fan out (BAK-213).
+            async let summaryFetch = repository.summary(range: selectedRange)
+            async let seriesFetch = repository.volumeSeries(range: selectedRange)
+            async let musclesFetch = repository.volumeByMuscle(range: selectedRange)
+            let (summary, series, muscles) = try await (summaryFetch, seriesFetch, musclesFetch)
             self.base = summary
             self.series = series
             self.muscles = muscles

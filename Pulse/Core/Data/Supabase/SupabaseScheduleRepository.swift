@@ -59,6 +59,27 @@ struct SupabaseScheduleRepository: ScheduleRepository {
         return rows.first?.toDayPlan()
     }
 
+    func plans(on dates: [Date]) async throws -> [Date: DayPlan] {
+        guard !dates.isEmpty else { return [:] }
+        // One ranged round-trip instead of a query per calendar day (BAK-213).
+        // Rows map back to the caller's dates via the same local "yyyy-MM-dd"
+        // string `plan(for:)` filters on, so per-date semantics are identical.
+        let strings = dates.map { Self.dateFmt.string(from: $0) }
+        let rows: [PlanEntryRow] = try await client
+            .from("plan_entries").select("*")
+            .gte("date", value: strings.min()!)
+            .lte("date", value: strings.max()!)
+            .execute().value
+        let planByString = Dictionary(
+            rows.compactMap { row in row.toDayPlan().map { (row.date, $0) } },
+            uniquingKeysWith: { a, _ in a })
+        var result: [Date: DayPlan] = [:]
+        for (date, string) in zip(dates, strings) {
+            if let plan = planByString[string] { result[date] = plan }
+        }
+        return result
+    }
+
     func upcoming(from date: Date, days: Int) async throws -> [(date: Date, plan: DayPlan)] {
         guard days > 0,
               let end = SampleData.calendar.date(byAdding: .day, value: days - 1, to: date)
