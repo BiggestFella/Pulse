@@ -86,6 +86,38 @@ enum WorkoutAnalytics {
         return streak
     }
 
+    /// Per-session best estimated 1RM for one exercise, oldest → newest — the
+    /// e1RM trend series (BAK-240). One point per session that has at least one
+    /// counting set of the exercise; zero-weight (bodyweight) bests yield a 0
+    /// e1RM and are skipped so an all-bodyweight history reads as "no trend"
+    /// (mirrors the Personal Best card, which also hides for bodyweight).
+    static func e1rmPoints(for exerciseID: Exercise.ID,
+                           sessions: [WorkoutSession],
+                           calendar: Calendar = .current) -> [E1RMPoint] {
+        sessions.compactMap { session -> E1RMPoint? in
+            let sets = session.sets.filter { $0.exerciseID == exerciseID }
+            guard let best = bestSet(in: sets) else { return nil }
+            let e1rm = estimatedOneRepMax(best)
+            guard e1rm > 0 else { return nil }
+            return E1RMPoint(sessionID: session.id,
+                             date: session.startedAt,
+                             label: dayMonthLabel(for: session.startedAt, calendar: calendar),
+                             e1rm: e1rm)
+        }
+        .sorted { $0.date < $1.date }
+    }
+
+    /// "d/M" caption for per-session charts. Fixed locale (`en_US_POSIX`) so it
+    /// reads identically regardless of device language — the Stats repos'
+    /// exercise-history labels use this too (single source of truth).
+    static func dayMonthLabel(for date: Date, calendar: Calendar = .current) -> String {
+        let f = DateFormatter()
+        f.calendar = calendar
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "d/M"
+        return f.string(from: date)
+    }
+
     /// Bucket a date into a label string for chart axes. Labels are fixed-locale
     /// (`en_US_POSIX`) so they read identically regardless of device language.
     /// - 7D/30D: "Mon", "Tue" … (day abbreviation)

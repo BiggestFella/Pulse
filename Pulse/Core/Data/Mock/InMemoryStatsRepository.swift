@@ -94,17 +94,14 @@ struct InMemoryStatsRepository: StatsRepository {
             let vol = session.sets.filter { $0.exerciseID == exerciseID }
                                   .reduce(0) { $0 + WorkoutAnalytics.setVolume($1) }
             return VolumePoint(date: session.startedAt,
-                               label: dayMonthLabel(session.startedAt), volume: vol)
+                               label: WorkoutAnalytics.dayMonthLabel(for: session.startedAt, calendar: cal),
+                               volume: vol)
         }
     }
 
-    /// "d/M" caption for the per-session exercise-history chart. Fixed locale so
-    /// it reads identically regardless of device language.
-    private func dayMonthLabel(_ date: Date) -> String {
-        let f = DateFormatter()
-        f.calendar = cal
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "d/M"
-        return f.string(from: date)
+    func e1rmSeries(exercise exerciseID: Exercise.ID, range: StatRange) async throws -> [E1RMPoint] {
+        try await store.gate()
+        return WorkoutAnalytics.e1rmPoints(for: exerciseID,
+                                           sessions: sessionsInRange(range), calendar: cal)
     }
 }

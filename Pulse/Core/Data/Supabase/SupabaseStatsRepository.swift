@@ -101,16 +101,36 @@ struct SupabaseStatsRepository: StatsRepository {
             let vol = session.sets.filter { $0.exerciseID == exerciseID }
                                   .reduce(0) { $0 + WorkoutAnalytics.setVolume($1) }
             return VolumePoint(date: session.startedAt,
-                               label: dayMonthLabel(session.startedAt), volume: vol)
+                               label: WorkoutAnalytics.dayMonthLabel(for: session.startedAt, calendar: cal),
+                               volume: vol)
         }
     }
 
-    private func dayMonthLabel(_ date: Date) -> String {
-        let f = DateFormatter()
-        f.calendar = cal
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "d/M"
-        return f.string(from: date)
+    private struct SessionIDRow: Decodable { let id: UUID }
+
+    /// Fixed-format timestamp for PostgREST `timestamptz` filters.
+    private static let timestampFmt = ISO8601DateFormatter()
+
+    func e1rmSeries(exercise exerciseID: Exercise.ID, range: StatRange) async throws -> [E1RMPoint] {
+        // Both filters pushed server-side (the BAK-213 pattern shared with
+        // `SupabaseSessionRepository.lastSessions`): the `!inner` embed narrows
+        // to sessions containing this exercise, `gte(started_at)` applies the
+        // range window — no full-history pull as logging accumulates. Then
+        // hydrate just those sessions and reduce per-session best e1RM locally.
+        var idQuery = client.from("sessions")
+            .select("id,session_sets!inner(exercise_id)")
+            .eq("session_sets.exercise_id", value: exerciseID.uuidString)
+        if let start = WorkoutAnalytics.windowStart(range, calendar: cal) {
+            idQuery = idQuery.gte("started_at", value: Self.timestampFmt.string(from: start))
+        }
+        let idRows: [SessionIDRow] = try await idQuery.execute().value
+        guard !idRows.isEmpty else { return [] }
+        let rows: [SessionReadRow] = try await client
+            .from("sessions").select("*,session_sets(*)")
+            .in("id", values: idRows.map(\.id.uuidString))
+            .execute().value
+        return WorkoutAnalytics.e1rmPoints(for: exerciseID,
+                                           sessions: rows.map { $0.toModel() }, calendar: cal)
     }
 
     private func allSessions() async throws -> [WorkoutSession] {

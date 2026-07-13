@@ -45,6 +45,7 @@ private final class GatedStatsRepository: StatsRepository {
 
     func currentStreak(asOf now: Date) async throws -> Int { 0 }
     func exerciseVolumeHistory(_ exerciseID: Exercise.ID, lastN: Int) async throws -> [VolumePoint] { [] }
+    func e1rmSeries(exercise: Exercise.ID, range: StatRange) async throws -> [E1RMPoint] { [] }
 }
 
 @MainActor

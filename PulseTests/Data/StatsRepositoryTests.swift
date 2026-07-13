@@ -59,4 +59,63 @@ final class StatsRepositoryTests: XCTestCase {
         XCTAssertLessThanOrEqual(hist.count, 4)
         XCTAssertTrue(hist.allSatisfy { $0.volume >= 0 })
     }
+
+    // MARK: - e1RM series (BAK-240)
+
+    private var bench: Exercise { SampleData.exercises.first { $0.name == "Bench Press" }! }
+
+    /// Sample data logs Bench in 4 push sessions (~22/15/8/1 days ago) at
+    /// 60/62.5/65/70 kg; the best counting set each session is the 8-rep one,
+    /// so each point must equal Epley(weight, 8) — per-session best, not sum.
+    func testE1RMSeriesIsPerSessionBestOldestFirst() async throws {
+        let points = try await repo().e1rmSeries(exercise: bench.id, range: .all)
+        XCTAssertEqual(points.count, 4)
+        XCTAssertEqual(points.map(\.date), points.map(\.date).sorted(), "oldest → newest")
+        XCTAssertEqual(points.map(\.e1rm),
+                       [60, 62.5, 65, 70].map { epley1RM(weight: $0, reps: 8) })
+        // Point identity is the source session id (stable across reloads).
+        XCTAssertEqual(Set(points.map(\.id)).count, points.count)
+    }
+
+    func testE1RMSeriesAppliesRangeWindow() async throws {
+        let r = repo()
+        let all = try await r.e1rmSeries(exercise: bench.id, range: .all)
+        let week = try await r.e1rmSeries(exercise: bench.id, range: .d7)
+        XCTAssertEqual(all.count, 4)
+        XCTAssertEqual(week.count, 1, "only the ~1-day-ago push session is within 7 days")
+        XCTAssertEqual(week.last?.e1rm, epley1RM(weight: 70, reps: 8))
+    }
+
+    func testE1RMSeriesEmptyForUnloggedExercise() async throws {
+        let store = MockStore()
+        let unlogged = Exercise(name: "Incline DB Press", muscleGroup: "Chest",
+                                variations: [], defaultVariationID: nil)
+        store.exercises.append(unlogged)
+        let points = try await InMemoryStatsRepository(store: store)
+            .e1rmSeries(exercise: unlogged.id, range: .all)
+        XCTAssertTrue(points.isEmpty)
+    }
+
+    /// Warmups don't qualify (even when heavier) and bodyweight (0 kg) sessions
+    /// produce no point — an all-bodyweight history reads as "no trend".
+    func testE1RMSeriesIgnoresWarmupsAndBodyweightSessions() async throws {
+        let store = MockStore(seeded: false)
+        let ex = Exercise(name: "Row", muscleGroup: "Back",
+                          variations: [], defaultVariationID: nil)
+        store.exercises.append(ex)
+        let day = { (n: Int) in Calendar.current.date(byAdding: .day, value: -n, to: Date())! }
+        store.sessions = [
+            WorkoutSession(workoutID: UUID(), startedAt: day(3), endedAt: day(3), sets: [
+                SessionSet(exerciseID: ex.id, order: 0, reps: 10, weight: 200, type: .warmup),
+                SessionSet(exerciseID: ex.id, order: 1, reps: 8, weight: 80, type: .working),
+            ]),
+            WorkoutSession(workoutID: UUID(), startedAt: day(1), endedAt: day(1), sets: [
+                SessionSet(exerciseID: ex.id, order: 0, reps: 15, weight: 0, type: .working),
+            ]),
+        ]
+        let points = try await InMemoryStatsRepository(store: store)
+            .e1rmSeries(exercise: ex.id, range: .all)
+        XCTAssertEqual(points.map(\.e1rm), [epley1RM(weight: 80, reps: 8)],
+                       "heavier warmup ignored; bodyweight session yields no point")
+    }
 }

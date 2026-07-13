@@ -233,7 +233,8 @@ struct LibraryView: View {
         case .exerciseDetail(let id):
             if let uuid = UUID(uuidString: id) {
                 ExerciseDetailView(exerciseID: uuid, exerciseRepo: repos.exercises,
-                                   sessionRepo: repos.sessions, prRepo: repos.prs)
+                                   sessionRepo: repos.sessions, prRepo: repos.prs,
+                                   statsRepo: repos.stats)
             } else { routeStub(route) }
         case .workoutDetail(let id, let name):
             WorkoutDetailView(

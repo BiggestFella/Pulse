@@ -17,4 +17,7 @@ enum SessionDateLabel {
 
     /// "FRI"
     static func weekday(_ date: Date) -> String { formatted(date, "EEE") }
+
+    /// "APR" — the e1RM-trend delta eyebrow's "SINCE APR" token (BAK-240).
+    static func month(_ date: Date) -> String { formatted(date, "MMM") }
 }

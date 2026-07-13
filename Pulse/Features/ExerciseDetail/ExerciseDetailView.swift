@@ -1,8 +1,9 @@
 import SwiftUI
 
 /// Read-only Exercise Detail screen (`exdetail:<id>`). Header + variation pills,
-/// a Personal Best accent card, a 4-bar volume mini-chart, and the last-4
-/// session rows. All color/spacing/radii/type from `Theme`/`PulseFont`.
+/// a Personal Best accent card, a ranged e1RM trend chart (BAK-240), a 4-bar
+/// volume mini-chart, and the last-4 session rows. All color/spacing/radii/type
+/// from `Theme`/`PulseFont`.
 struct ExerciseDetailView: View {
     @Environment(Theme.self) private var theme
     @Environment(\.dismiss) private var dismiss
@@ -13,12 +14,14 @@ struct ExerciseDetailView: View {
     init(exerciseID: Exercise.ID,
          exerciseRepo: any ExerciseRepository,
          sessionRepo: any SessionRepository,
-         prRepo: any PRRepository) {
+         prRepo: any PRRepository,
+         statsRepo: any StatsRepository) {
         _model = State(initialValue: ExerciseDetailModel(
             exerciseID: exerciseID,
             exerciseRepo: exerciseRepo,
             sessionRepo: sessionRepo,
-            prRepo: prRepo))
+            prRepo: prRepo,
+            statsRepo: statsRepo))
     }
 
     var body: some View {
@@ -127,6 +130,7 @@ struct ExerciseDetailView: View {
             emptyState
         case .loaded:
             if model.showsPersonalBest { personalBestCard }
+            e1rmTrendSection
             volumeChart
             sessionsList
         }
@@ -168,6 +172,61 @@ struct ExerciseDetailView: View {
                     .padding(theme.spacing[4])
             }
             .accessibilityIdentifier("exdetail.pbCard")
+        }
+    }
+
+    // MARK: - e1RM trend (BAK-240)
+
+    private var e1rmTrendSection: some View {
+        VStack(alignment: .leading, spacing: theme.spacing[1]) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("EST. 1RM TREND")
+                    .pulseStyle(.eyebrow)
+                    .foregroundStyle(theme.inkSoft)
+                Spacer()
+                if let delta = model.e1rmDeltaText {
+                    Text(delta)
+                        .pulseStyle(.eyebrow)
+                        .foregroundStyle(theme.accent2)
+                        .accessibilityIdentifier("exdetail.e1rm.delta")
+                }
+            }
+            if model.showsE1RMChart {
+                // PR sessions (new best e1RM within the range) get the accent2 bar.
+                MiniBarChart(fractions: model.e1rmChartFractions,
+                             height: 56,
+                             emphasizedIndices: model.e1rmPRIndices)
+                    .accessibilityIdentifier("exdetail.e1rmChart")
+                if let latest = model.latestE1RM {
+                    Text("LATEST · \(WeightFormat.weight(latest, unit: weightUnit).uppercased())")
+                        .pulseStyle(.eyebrow)
+                        .foregroundStyle(theme.inkSoft)
+                        .accessibilityIdentifier("exdetail.e1rm.latest")
+                }
+            } else {
+                Text("Not enough sessions in this range")
+                    .pulseStyle(.sub)
+                    .foregroundStyle(theme.inkSoft)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.vertical, theme.spacing[3])
+                    .accessibilityIdentifier("exdetail.e1rm.empty")
+            }
+            e1rmRangeChips
+        }
+        .accessibilityIdentifier("exdetail.e1rmTrend")
+    }
+
+    /// Same chip row pattern as Stats (`FilterChip` + `StatRange.displayOrder`).
+    private var e1rmRangeChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: theme.spacing[1]) {
+                ForEach(StatRange.displayOrder, id: \.self) { range in
+                    FilterChip(label: range.chipLabel, isOn: range == model.e1rmRange) {
+                        Task { await model.selectE1RMRange(range) }
+                    }
+                    .accessibilityIdentifier("exdetail.range.\(range.chipLabel)")
+                }
+            }
         }
     }
 
@@ -238,7 +297,8 @@ struct ExerciseDetailView: View {
         ExerciseDetailView(exerciseID: bench.id,
                            exerciseRepo: InMemoryExerciseRepository(store: store),
                            sessionRepo: InMemorySessionRepository(store: store),
-                           prRepo: InMemoryPRRepository(store: store))
+                           prRepo: InMemoryPRRepository(store: store),
+                           statsRepo: InMemoryStatsRepository(store: store))
     }
     .environment(Theme())
 }
@@ -252,7 +312,8 @@ struct ExerciseDetailView: View {
         ExerciseDetailView(exerciseID: lonely.id,
                            exerciseRepo: InMemoryExerciseRepository(store: store),
                            sessionRepo: InMemorySessionRepository(store: store),
-                           prRepo: InMemoryPRRepository(store: store))
+                           prRepo: InMemoryPRRepository(store: store),
+                           statsRepo: InMemoryStatsRepository(store: store))
     }
     .environment(Theme())
 }

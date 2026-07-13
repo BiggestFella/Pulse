@@ -45,7 +45,8 @@ final class ExerciseDetailModelTests: XCTestCase {
             exerciseID: target.id,
             exerciseRepo: InMemoryExerciseRepository(store: store),
             sessionRepo: InMemorySessionRepository(store: store),
-            prRepo: InMemoryPRRepository(store: store))
+            prRepo: InMemoryPRRepository(store: store),
+            statsRepo: InMemoryStatsRepository(store: store))
         return (model, target)
     }
 

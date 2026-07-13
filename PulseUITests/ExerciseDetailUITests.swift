@@ -74,6 +74,23 @@ final class ExerciseDetailUITests: XCTestCase {
         XCTAssertFalse(app.otherElements["exdetail.pbCard"].exists)
     }
 
+    // BAK-240: the e1RM trend renders with its delta eyebrow and range chips;
+    // narrowing to 7D (one seeded bench session) swaps the chart for the
+    // "not enough sessions" placeholder without leaving the section.
+    func testE1RMTrendRendersAndRangeChipsSwitch() {
+        let app = launch()
+        openExercise(app, "Bench Press")
+        XCTAssertTrue(app.descendants(matching: .any)["exdetail.e1rmChart"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["exdetail.e1rm.delta"].exists)
+
+        let weekChip = app.buttons["exdetail.range.7D"]
+        XCTAssertTrue(weekChip.exists)
+        if !weekChip.isHittable { app.swipeUp() }   // small screens: chips below the fold
+        weekChip.tap()
+        XCTAssertTrue(app.staticTexts["exdetail.e1rm.empty"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.descendants(matching: .any)["exdetail.e1rmChart"].exists)
+    }
+
     // AC6 + AC7: chart and sessions list render for a logged exercise.
     func testChartAndSessionsRender() {
         let app = launch()
