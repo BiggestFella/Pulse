@@ -151,6 +151,9 @@ targets:
       # Live HR/calorie display projection (BAK-238) — pure value type shared
       # so its merge/label logic is unit-tested from PulseTests (no watch tests).
       - path: Pulse/Core/Workout/WorkoutHealthMetrics.swift
+      # Offline command buffer (BAK-238) — the watch channel queues commands
+      # while the phone is unreachable and replays them on reconnect.
+      - path: Pulse/Core/Workout/WorkoutCommandQueue.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: au.com.codeheroes.pulse.watchkitapp
