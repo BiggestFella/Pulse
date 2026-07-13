@@ -213,6 +213,11 @@ struct ExerciseDetailView: View {
             }
             e1rmRangeChips
         }
+        // `.contain` keeps the section queryable by its own id while leaving the
+        // chart / delta / empty placeholder / range chips individually
+        // addressable — without it SwiftUI propagates the container id onto the
+        // children, clobbering their identifiers (BAK-25).
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("exdetail.e1rmTrend")
     }
 
