@@ -102,27 +102,17 @@ struct SetSpecWriteRow: Encodable {
     let order: Int
 }
 
-/// Inserts a list of workouts and their nested exercises/sets under a program, in
-/// FK dependency order (workouts → workout_exercises → set_specs). Shared by the
-/// program and workout repositories so the graph write lives in one place.
+/// Inserts the exercise/set children of a workout in FK dependency order
+/// (workout_exercises → set_specs). Shared by the program and workout
+/// repositories so the graph write lives in one place. (The old bulk
+/// `insert(_:programID:)` fed saveProgram's delete-and-reinsert and was
+/// removed with it — BAK-182.)
 struct WorkoutGraphWriter {
     let client: SupabaseClient
 
-    func insert(_ workouts: [Workout], programID: Program.ID) async throws {
-        guard !workouts.isEmpty else { return }
-        let workoutRows = workouts.map {
-            WorkoutWriteRow(id: $0.id, programId: programID, name: $0.name,
-                            weekdays: $0.weekdays, order: $0.order,
-                            targets: $0.targets.map(\.rawValue),
-                            restSeconds: $0.restSeconds, notes: $0.notes)
-        }
-        try await client.from("workouts").insert(workoutRows).execute()
-        for workout in workouts { try await insertChildren(of: workout) }
-    }
-
     /// Inserts just the exercise/set children for one already-persisted workout row
-    /// (FK order: workout_exercises → set_specs). Used by `saveWorkout`, which
-    /// upserts the parent row itself and replaces only the children.
+    /// (FK order: workout_exercises → set_specs). Used by `saveWorkout` and
+    /// `saveProgram`, which upsert the parent row itself and replace only the children.
     func insertChildren(of workout: Workout) async throws {
         var exerciseRows: [WorkoutExerciseWriteRow] = []
         var setRows: [SetSpecWriteRow] = []
