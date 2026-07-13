@@ -48,3 +48,25 @@ struct PendingSyncBanner: View {
         return count > 0 ? "\(failedText) · \(count) pending" : failedText
     }
 }
+
+/// One calm line shown while content is served from the offline read cache
+/// (BAK-236) — a read hit the last synced snapshot instead of the network.
+/// Purely informational (the decorators refresh automatically on the next
+/// successful read), so unlike `PendingSyncBanner` it isn't tappable.
+struct OfflineCopyBanner: View {
+    @Environment(Theme.self) private var theme
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "wifi.slash").foregroundStyle(theme.inkSoft)
+            Text("Offline — showing your last synced copy")
+                .pulseStyle(.monoBody)
+                .foregroundStyle(theme.inkSoft)
+            Spacer()
+        }
+        .padding(theme.spacing[2])
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(theme.surface, in: RoundedRectangle(cornerRadius: theme.radiusCard))
+        .accessibilityIdentifier("today.offlineCopy")
+    }
+}

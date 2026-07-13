@@ -55,8 +55,9 @@ enum StatRange: String, CaseIterable {
     case d7, d30, m3, year, all
 }
 
-/// What a calendar day holds on the Plan tab.
-enum DayPlan: Equatable {
+/// What a calendar day holds on the Plan tab. Codable so schedule snapshots
+/// can persist in the offline read cache (BAK-236).
+enum DayPlan: Equatable, Codable {
     case workout(Workout.ID)        // a scheduled training day
     case rest                       // an intentional rest day
     case done(WorkoutSession.ID)    // a day a session was completed

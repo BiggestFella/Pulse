@@ -10,11 +10,18 @@ final class RepositoryContainerTests: XCTestCase {
         XCTAssertTrue(c.sessions is InMemorySessionRepository)
         XCTAssertTrue(c.stats is InMemoryStatsRepository)
         XCTAssertTrue(c.prs is InMemoryPRRepository)
+        // BAK-236: the mock world must stay undecorated + deterministic.
+        XCTAssertTrue(c.workouts is InMemoryWorkoutRepository)
+        XCTAssertTrue(c.schedule is InMemoryScheduleRepository)
     }
 
     func testLiveFlagSelectsSupabaseRepositories() {
         let c = RepositoryContainer(useMock: false)
-        XCTAssertTrue(c.programs is SupabaseProgramRepository)
+        // BAK-236: content reads are wrapped in offline caching decorators…
+        XCTAssertTrue(c.programs is CachedProgramRepository)
+        XCTAssertTrue(c.workouts is CachedWorkoutRepository)
+        XCTAssertTrue(c.schedule is CachedScheduleRepository)
+        // …the rest hit Supabase directly.
         XCTAssertTrue(c.sessions is SupabaseSessionRepository)
     }
 

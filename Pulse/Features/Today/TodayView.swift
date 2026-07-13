@@ -64,6 +64,10 @@ struct TodayView: View {
                         await onFlushPending?()
                     }
                 }
+                // BAK-236: reads fell back to the offline cache — say so, quietly.
+                if repos.offlineReads.isShowingOfflineCopy {
+                    OfflineCopyBanner()
+                }
                 TodayHeroCard(card: model.today) { model.startTodaysWorkout() }
                 if !skeleton {
                     StepsTile(health: repos.health)

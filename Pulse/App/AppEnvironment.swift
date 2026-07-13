@@ -31,6 +31,13 @@ final class RepositoryContainer {
     /// "pending sync" indicator (BAK-32).
     let pendingStore: PendingSessionStore
     private let bufferedWriter: BufferedSessionWriter
+    /// Set while the most recent content read was served from the offline read
+    /// cache; drives the Today tab's one-line "offline copy" notice (BAK-236).
+    let offlineReads: OfflineReadStatus
+    /// The on-disk snapshots behind the caching decorators (nil on the mock
+    /// path). Held so a future sign-out path (BAK-8) can `removeAll()` — cached
+    /// reads are per-account data and must not survive an account switch.
+    private let readCache: OfflineReadCache?
 
     /// Non-nil only on the Supabase path; `bootstrap()` restores the session
     /// (and, in DEBUG, signs in the dev user from the launch environment).
@@ -42,6 +49,8 @@ final class RepositoryContainer {
         // flushed when connectivity returns. Under `-uiMock` the buffer points at a
         // throwaway temp dir so UI tests start with an empty pending list.
         let monitor = ConnectivityMonitor()
+        let readStatus = OfflineReadStatus()
+        offlineReads = readStatus
         let store: PendingSessionStore
         if useMock {
             let dir = FileManager.default.temporaryDirectory
@@ -82,6 +91,7 @@ final class RepositoryContainer {
             }
             baseWriter = writer
             authGateway = nil
+            readCache = nil   // mock world stays undecorated + deterministic (BAK-236)
             // No-op on the mock path: Health reads as unavailable so the Today steps
             // tile stays hidden and UI-test layout is unaffected.
             health = NoopHealthService()
@@ -95,11 +105,23 @@ final class RepositoryContainer {
             }
             let client = SupabaseClientProvider.make(config)
             authGateway = AuthGateway(client: client)
-            programs = SupabaseProgramRepository(client: client)
-            workouts = SupabaseWorkoutRepository(client: client)
+            // BAK-236: content reads go through offline caching decorators —
+            // remote-first, falling back to the last synced snapshot only on
+            // offline-class failures. Writes through the same decorators drop
+            // the snapshots they made stale.
+            let cache = OfflineReadCache()
+            readCache = cache
+            programs = CachedProgramRepository(
+                wrapping: SupabaseProgramRepository(client: client),
+                cache: cache, status: readStatus)
+            workouts = CachedWorkoutRepository(
+                wrapping: SupabaseWorkoutRepository(client: client),
+                cache: cache, status: readStatus)
             exercises = SupabaseExerciseRepository(client: client)
             sessions = SupabaseSessionRepository(client: client)
-            schedule = SupabaseScheduleRepository(client: client)
+            schedule = CachedScheduleRepository(
+                wrapping: SupabaseScheduleRepository(client: client),
+                cache: cache, status: readStatus)
             stats = SupabaseStatsRepository(client: client)
             prs = SupabasePRRepository(client: client)
             folders = SupabaseFolderRepository(client: client)
