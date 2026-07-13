@@ -127,7 +127,8 @@ struct RoutineBuilderView: View {
     return NavigationStack {
         RoutineBuilderView(model: RoutineBuilderModel(
             routines: InMemoryProgramRepository(store: MockStore()),
-            workouts: InMemoryWorkoutRepository(store: MockStore())))
+            workouts: InMemoryWorkoutRepository(store: MockStore()),
+            days: BuilderSampleData.defaultRoutineDays))
     }
     .environment(theme)
 }
