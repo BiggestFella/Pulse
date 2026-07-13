@@ -148,6 +148,11 @@ final class ActiveWorkoutModel {
         phase = .pre
         activeSheet = nil
         suggestionTask?.cancel()
+        // Safety net: abandoning mid-rest (back button, save success during
+        // rest) must still hand the audio session back so other apps' audio
+        // isn't left ducked (BAK-230). Idle-guarded in the service, so a cue
+        // that is still sounding finishes and deactivates itself.
+        restCue.teardown()
     }
 
     /// Persists the finished session (sets stamped with their variation). On

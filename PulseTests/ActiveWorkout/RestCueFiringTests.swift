@@ -86,6 +86,17 @@ final class RestCueFiringTests: XCTestCase {
         XCTAssertEqual(cue.teardownCount, 1)           // teardown not repeated
     }
 
+    // BAK-230 — abandoning the session mid-rest (back button / save success)
+    // still hands the audio session back via the endWorkout safety net, so
+    // other apps' audio is never left ducked.
+    func testEndWorkoutTearsDownCue() {
+        let (m, cue) = make()
+        enterRest(m)
+        XCTAssertEqual(cue.teardownCount, 0)
+        m.endWorkout()
+        XCTAssertEqual(cue.teardownCount, 1)
+    }
+
     // Sound off: no warn() / end(), but rest still progresses and advances the step.
     func testSoundOffSilencesCuesButRestStillAdvances() {
         let (m, cue) = make(sound: false)

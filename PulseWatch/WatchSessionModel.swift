@@ -3,59 +3,32 @@ import Observation
 
 /// Watch-side `@Observable` model. Holds the latest phone snapshot, exposes
 /// derived display state, and sends commands. It NEVER mutates session truth —
-/// it asks the phone, and reflects whatever snapshot comes back. Haptic
-/// scheduling from `restEndsAt` is wired in Task 6.
+/// it asks the phone, and reflects whatever snapshot comes back. Rest cues are
+/// (re)scheduled as local notifications on every snapshot so they fire even
+/// when watchOS suspends the app on wrist-down (BAK-230).
 @MainActor
 @Observable
 final class WatchSessionModel {
     private(set) var snapshot: WorkoutSyncSnapshot = .idle
     private let channel: WorkoutSyncChannel
-    private let haptics: WatchHapticsPlaying
+    private let restCues: RestCueScheduling
 
-    private var warningTask: Task<Void, Never>?
-    private var endTask: Task<Void, Never>?
-
-    init(channel: WorkoutSyncChannel, haptics: WatchHapticsPlaying = WatchHaptics()) {
+    init(channel: WorkoutSyncChannel, restCues: RestCueScheduling = UNRestCueScheduler()) {
         self.channel = channel
-        self.haptics = haptics
+        self.restCues = restCues
         channel.onState { [weak self] state in
             Task { @MainActor in self?.receive(state) }
         }
     }
 
-    /// Apply an inbound snapshot (last-write-wins) and (re)schedule rest haptics
-    /// from the absolute `restEndsAt`. Reconciles to the phone on every push, so
-    /// an out-of-range reconnect just re-schedules from fresh truth.
-    func receive(_ state: WorkoutSyncSnapshot) {
+    /// Apply an inbound snapshot (last-write-wins) and reschedule the rest cues
+    /// from the absolute `restEndsAt`. Reconciles to the phone on every push:
+    /// an adjusted rest re-times the cues, a skip/advance clears them, and an
+    /// out-of-range reconnect re-schedules from fresh truth.
+    func receive(_ state: WorkoutSyncSnapshot, now: Date = Date()) {
         snapshot = state
-        scheduleRestHaptics(for: state)
-    }
-
-    private func scheduleRestHaptics(for state: WorkoutSyncSnapshot) {
-        warningTask?.cancel(); endTask?.cancel()
-        warningTask = nil; endTask = nil
-
-        guard state.phase == .rest, state.soundOnRestEnd,
-              let end = state.restEndsAt else { return }
-
-        let now = Date()
-        let toEnd = end.timeIntervalSince(now)
-        let toWarning = toEnd - 10
-
-        if toWarning > 0 {
-            warningTask = Task { [weak self] in
-                try? await Task.sleep(nanoseconds: UInt64(toWarning * 1_000_000_000))
-                guard !Task.isCancelled else { return }
-                await MainActor.run { self?.haptics.playWarning() }
-            }
-        }
-        if toEnd > 0 {
-            endTask = Task { [weak self] in
-                try? await Task.sleep(nanoseconds: UInt64(toEnd * 1_000_000_000))
-                guard !Task.isCancelled else { return }
-                await MainActor.run { self?.haptics.playRestEnd() }
-            }
-        }
+        let resting = state.phase == .rest && state.soundOnRestEnd
+        restCues.schedule(restEndsAt: resting ? state.restEndsAt : nil, now: now)
     }
 
     // MARK: - commands (fire-and-forget; phone re-broadcasts the result)
