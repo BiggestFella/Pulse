@@ -32,18 +32,21 @@ fi
 command -v xcodebuild >/dev/null 2>&1 || echo "warning: xcodebuild not found — install Xcode or the job will fail." >&2
 command -v brew       >/dev/null 2>&1 || echo "warning: brew not found — the workflow installs xcodegen via Homebrew." >&2
 
+# Pinned runner release + published SHA-256 checksums (BAK-233: no more
+# unverified "latest"). To bump: pick the new version at
+# https://github.com/actions/runner/releases, copy the osx-x64/osx-arm64
+# SHA-256 values from its release notes, and update the three lines below.
+VERSION="2.335.1"
+SHA256_ARM64="e1a9bc7a3661e06fa0b129d15c2064fe65dc81a431001d8958a9db1409b73769"
+SHA256_X64="b2fe57b2ae5b0bc1605f9fc0723c07eedf06167321d3478ce0440f15e5b0a010"
+
 # Apple Silicon vs Intel.
 case "$(uname -m)" in
-  arm64)  ARCH=arm64 ;;
-  x86_64) ARCH=x64 ;;
+  arm64)  ARCH=arm64; SHA256="$SHA256_ARM64" ;;
+  x86_64) ARCH=x64;   SHA256="$SHA256_X64" ;;
   *) echo "error: unsupported architecture $(uname -m)" >&2; exit 1 ;;
 esac
 
-# Resolve the latest actions/runner release (e.g. 2.330.0), stripped of the 'v'.
-echo "Resolving latest actions/runner release..."
-VERSION="$(curl -fsSL https://api.github.com/repos/actions/runner/releases/latest \
-  | grep -oE '"tag_name": *"v[0-9.]+"' | grep -oE '[0-9]+(\.[0-9]+)+')"
-[ -n "$VERSION" ] || { echo "error: could not resolve the latest runner version." >&2; exit 1; }
 PKG="actions-runner-osx-${ARCH}-${VERSION}.tar.gz"
 
 mkdir -p "$RUNNER_DIR"
@@ -52,6 +55,8 @@ cd "$RUNNER_DIR"
 if [ ! -f "./config.sh" ]; then
   echo "Downloading runner ${VERSION} (${ARCH})..."
   curl -fsSL -o "$PKG" "https://github.com/actions/runner/releases/download/v${VERSION}/${PKG}"
+  echo "${SHA256}  ${PKG}" | shasum -a 256 -c - \
+    || { echo "error: SHA-256 mismatch for ${PKG} — refusing to install." >&2; rm -f "$PKG"; exit 1; }
   tar xzf "$PKG"
   rm -f "$PKG"
 fi

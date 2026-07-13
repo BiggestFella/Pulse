@@ -3,7 +3,8 @@
 -- "Upper" workout, with fixed UUIDs that match TodaysWorkout in the app so the
 -- active flow logs against real rows (FKs resolve). Run-once-friendly: workout
 -- children are cleared first; catalog/program/workout use ON CONFLICT DO NOTHING.
--- Run as DB owner (bypasses RLS). Dev user: 7816633c-c06f-476a-a8c5-08323c043d38
+-- Run as DB owner (bypasses RLS). User-scoped rows below hardcode the local
+-- dev user's id; swap it if your dev auth user differs (BAK-233).
 
 -- clean the workout's children so re-running re-seeds cleanly
 delete from set_specs where workout_exercise_id in
