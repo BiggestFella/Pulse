@@ -34,8 +34,9 @@ struct MonthSummary: Equatable {
 
 /// One agenda row.
 struct AgendaEntry: Equatable, Identifiable {
-    var id: Int { day }       // day-of-month is unique within the window
-    var day: Int              // day-of-month
+    var id: Date { date }     // actual calendar day — unambiguous across the month boundary (BAK-210)
+    var date: Date            // start-of-day of the row's actual calendar day
+    var day: Int              // day-of-month, display only
     var dow: String           // "WED"
     var name: String?         // workout name, nil for empty
     var sub: String?          // "6 EXERCISES · ~52M"

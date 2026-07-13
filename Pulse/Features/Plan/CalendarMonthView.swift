@@ -137,9 +137,9 @@ struct CalendarMonthView: View {
                 .padding(theme.spacing[3])
                 .overlay(RoundedRectangle(cornerRadius: 14).stroke(theme.accent, lineWidth: 2))
                 .contentShape(Rectangle())
-                // Route through selectDay so a completed today opens the
+                // Route through select(date:) so a completed today opens the
                 // read-only sheet instead of launching a workout (AC-? / review).
-                .onTapGesture { model.selectDay(entry.day) }
+                .onTapGesture { model.select(date: entry.date) }
                 .accessibilityIdentifier("plan.todayRow")
             }
         }

@@ -31,7 +31,7 @@ final class PlanModelInteractionTests: XCTestCase {
         model.onStartWorkout = { launched = true }
         model.selectDay(28)
         XCTAssertTrue(launched)
-        XCTAssertNil(model.scheduleSheetDay)
+        XCTAssertNil(model.scheduleSheetDate)
     }
 
     func testSelectPlannedDayOpensSheet() async {
@@ -39,14 +39,14 @@ final class PlanModelInteractionTests: XCTestCase {
         let (model, _) = makeModel(plans: [29: .workout(w.id)], workouts: [w])
         await model.load()
         model.selectDay(29)
-        XCTAssertEqual(model.scheduleSheetDay, 29)
+        XCTAssertEqual(model.scheduleSheetDate, date(2026, 5, 29))
     }
 
     func testSelectEmptyDayOpensSheet() async {
         let (model, _) = makeModel(plans: [:], workouts: [])
         await model.load()
         model.selectDay(15)
-        XCTAssertEqual(model.scheduleSheetDay, 15)
+        XCTAssertEqual(model.scheduleSheetDate, date(2026, 5, 15))
     }
 
     func testSelectDoneDayOpensSheetNeverLaunches() async {
@@ -56,7 +56,7 @@ final class PlanModelInteractionTests: XCTestCase {
         model.onStartWorkout = { launched = true }
         model.selectDay(20)
         XCTAssertFalse(launched)
-        XCTAssertEqual(model.scheduleSheetDay, 20)
+        XCTAssertEqual(model.scheduleSheetDate, date(2026, 5, 20))
     }
 
     /// Regression (PR #13 HIGH): a *completed today* must not launch a workout.
@@ -82,8 +82,8 @@ final class PlanModelInteractionTests: XCTestCase {
         model.onStartWorkout = { launched = true }
         model.selectDay(28)
         XCTAssertFalse(launched, "Completed today must never launch a workout")
-        XCTAssertEqual(model.scheduleSheetDay, 28, "Completed today opens read-only sheet")
-        XCTAssertEqual(model.sheetTitle(for: 28), "Completed.")
+        XCTAssertEqual(model.scheduleSheetDate, date(2026, 5, 28), "Completed today opens read-only sheet")
+        XCTAssertEqual(model.sheetTitle(for: date(2026, 5, 28)), "Completed.")
     }
 
     /// Sanity: a not-yet-done today still launches (the CTA path is preserved).
@@ -99,48 +99,88 @@ final class PlanModelInteractionTests: XCTestCase {
         model.onStartWorkout = { launched = true }
         model.selectDay(28)
         XCTAssertTrue(launched)
-        XCTAssertNil(model.scheduleSheetDay)
+        XCTAssertNil(model.scheduleSheetDate)
     }
 
     func testAssignUpdatesDayToPlanAndClosesSheet() async {
         let w = workout("Arms")
         let (model, _) = makeModel(plans: [:], workouts: [w])
         await model.load()
-        model.scheduleSheetDay = 15
-        await model.assign(day: 15, workout: model.savedWorkouts[0])
+        model.scheduleSheetDate = date(2026, 5, 15)
+        await model.assign(date: date(2026, 5, 15), workout: model.savedWorkouts[0])
         XCTAssertEqual(model.schedule[15]?.state, .plan)
         XCTAssertEqual(model.schedule[15]?.workoutName, "Arms")
-        XCTAssertNil(model.scheduleSheetDay)
+        XCTAssertNil(model.scheduleSheetDate)
         XCTAssertEqual(model.summary.planned, 1)
     }
 
     func testAssignRestDayRecordsRestAndClosesSheet() async {
         let (model, _) = makeModel(plans: [:], workouts: [])
         await model.load()
-        model.scheduleSheetDay = 16
-        await model.assignRestDay(16)
+        model.scheduleSheetDate = date(2026, 5, 16)
+        await model.assignRestDay(date(2026, 5, 16))
         XCTAssertEqual(model.schedule[16]?.isRest, true)
         XCTAssertEqual(model.schedule[16]?.state, .empty)
-        XCTAssertNil(model.scheduleSheetDay)
+        XCTAssertNil(model.scheduleSheetDate)
     }
 
     func testClearPlannedDayReturnsToEmptyAndClosesSheet() async {
         let w = workout("Legs")
         let (model, _) = makeModel(plans: [17: .workout(w.id)], workouts: [w])
         await model.load()
-        model.scheduleSheetDay = 17
-        await model.clear(day: 17)
+        model.scheduleSheetDate = date(2026, 5, 17)
+        await model.clear(date: date(2026, 5, 17))
         XCTAssertEqual(model.schedule[17]?.state, .empty)
-        XCTAssertNil(model.scheduleSheetDay)
+        XCTAssertNil(model.scheduleSheetDate)
     }
 
     func testClearDoneDayIsNoOp() async {
         let (model, sched) = makeModel(plans: [20: .done(UUID())], workouts: [])
         await model.load()
-        model.scheduleSheetDay = 20
-        await model.clear(day: 20)
+        model.scheduleSheetDate = date(2026, 5, 20)
+        await model.clear(date: date(2026, 5, 20))
         XCTAssertEqual(model.schedule[20]?.state, .done)
         XCTAssertNotNil(sched.plansByDay[20]) // entry untouched
-        XCTAssertNil(model.scheduleSheetDay)
+        XCTAssertNil(model.scheduleSheetDate)
+    }
+
+    // MARK: - Month boundary (BAK-210)
+    // now = 2026-05-28, so the 7-day agenda window is May 28-31 + Jun 1-3.
+
+    func testAgendaEntriesCarryActualDatesAcrossMonthBoundary() async {
+        let (model, _) = makeModel(plans: [:], workouts: [])
+        await model.load()
+        let expected = (0..<7).map {
+            cal().date(byAdding: .day, value: $0, to: date(2026, 5, 28))!
+        }
+        XCTAssertEqual(model.agenda.map(\.date), expected)
+        XCTAssertEqual(model.agenda.map(\.day), [28, 29, 30, 31, 1, 2, 3])
+    }
+
+    func testSelectNextMonthAgendaDayOpensSheetForThatDate() async {
+        let (model, _) = makeModel(plans: [:], workouts: [])
+        await model.load()
+        model.select(date: date(2026, 6, 2))
+        XCTAssertEqual(model.scheduleSheetDate, date(2026, 6, 2),
+                       "Sheet must open for the actual June date, not June's day number in May")
+        XCTAssertEqual(model.sheetEyebrow(for: date(2026, 6, 2)), "JUN 2 · 2026")
+    }
+
+    func testAssignOnNextMonthAgendaDayWritesToActualDate() async {
+        let w = workout("Arms")
+        let (model, sched) = makeModel(plans: [:], workouts: [w])
+        await model.load()
+        model.scheduleSheetDate = date(2026, 6, 2)
+        await model.assign(date: date(2026, 6, 2), workout: model.savedWorkouts[0])
+        XCTAssertEqual(sched.lastSetPlanDate, date(2026, 6, 2),
+                       "The write must target June 2, not May 2")
+        XCTAssertEqual(model.scheduleByDate[date(2026, 6, 2)]?.state, .plan)
+        XCTAssertEqual(model.scheduleByDate[date(2026, 6, 2)]?.workoutName, "Arms")
+        // The May grid and THIS MONTH summary must be untouched.
+        XCTAssertEqual(model.schedule[2]?.state, .empty)
+        XCTAssertEqual(model.summary.planned, 0)
+        XCTAssertNil(model.scheduleSheetDate)
+        // The agenda row for Jun 2 reflects the assignment.
+        XCTAssertEqual(model.agenda.first { $0.date == date(2026, 6, 2) }?.name, "Arms")
     }
 }

@@ -14,6 +14,9 @@ final class FakeScheduleRepository: ScheduleRepository {
     /// instead of issuing one `plan(for:)` per day (BAK-213).
     private(set) var planForCallCount = 0
     private(set) var plansOnCallCount = 0
+    /// Last date passed to `setPlan` so tests can assert writes target the
+    /// actual calendar day, not a same-numbered day of another month (BAK-210).
+    private(set) var lastSetPlanDate: Date?
 
     init(plansByDay: [Int: DayPlan], calendar: Calendar) {
         self.plansByDay = plansByDay
@@ -50,6 +53,7 @@ final class FakeScheduleRepository: ScheduleRepository {
 
     func setPlan(_ plan: DayPlan?, on date: Date) async throws {
         if shouldThrow { throw FakePlanError.boom }
+        lastSetPlanDate = date
         if let plan { plansByDay[day(of: date)] = plan }
         else { plansByDay[day(of: date)] = nil }
     }

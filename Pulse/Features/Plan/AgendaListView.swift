@@ -40,7 +40,7 @@ struct AgendaListView: View {
             if launches {
                 model.onStartWorkout()
             } else {
-                model.selectDay(entry.day)
+                model.select(date: entry.date)
             }
         }
     }

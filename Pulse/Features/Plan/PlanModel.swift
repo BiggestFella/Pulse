@@ -12,14 +12,27 @@ final class PlanModel {
 
     // Calendar
     private(set) var month: MonthContext
-    private(set) var schedule: [Int: ScheduledDay] = [:]
+    /// Canonical schedule keyed by start-of-day `Date`. Covers the displayed
+    /// month plus the 7-day agenda window, which can spill into the next month
+    /// (BAK-210) — day-of-month alone is ambiguous across that boundary.
+    private(set) var scheduleByDate: [Date: ScheduledDay] = [:]
     private(set) var summary = MonthSummary(done: 0, planned: 0)
+
+    /// Month-grid projection keyed by day-of-month within the displayed month.
+    var schedule: [Int: ScheduledDay] {
+        var map: [Int: ScheduledDay] = [:]
+        for (date, entry) in scheduleByDate
+        where calendar.isDate(date, equalTo: now, toGranularity: .month) {
+            map[calendar.component(.day, from: date)] = entry
+        }
+        return map
+    }
 
     // Agenda
     private(set) var agenda: [AgendaEntry] = []
 
     // Sheet
-    var scheduleSheetDay: Int?   // non-nil == sheet presented
+    var scheduleSheetDate: Date?   // non-nil == sheet presented (start-of-day)
     private(set) var savedWorkouts: [SavedWorkoutRef] = []
 
     /// Wired by the app shell to launch the active workout flow (BAK-14).
@@ -29,7 +42,6 @@ final class PlanModel {
     private let workoutRepo: any WorkoutRepository
     private let calendar: Calendar
     private let now: Date
-    private let todayDay: Int
     private var workoutNames: [Workout.ID: String] = [:]
 
     init(schedule: any ScheduleRepository,
@@ -42,7 +54,6 @@ final class PlanModel {
         cal.firstWeekday = 2 // Monday
         self.calendar = cal
         self.now = now
-        self.todayDay = cal.component(.day, from: now)
         self.month = MonthMath.context(for: now, calendar: cal)
     }
 
@@ -61,7 +72,7 @@ final class PlanModel {
             recomputeSummary()
             loadState = .loaded
         } catch {
-            schedule = [:]
+            scheduleByDate = [:]
             agenda = []
             summary = MonthSummary(done: 0, planned: 0)
             loadState = .failed
@@ -74,16 +85,16 @@ final class PlanModel {
         // per-day round-trips (BAK-213).
         let dates = (1...month.daysInMonth).map { dateFor(day: $0) }
         let entries = try await scheduleRepo.plans(on: dates)
-        var map: [Int: ScheduledDay] = [:]
-        for (day, date) in zip(1...month.daysInMonth, dates) {
+        var map: [Date: ScheduledDay] = [:]
+        for date in dates {
             let plan = ScheduleResolver.plan(for: date, entry: entries[date],
                                              workouts: workouts, calendar: calendar)
-            map[day] = mapDay(day: day, plan: plan)
+            map[date] = mapDay(date: date, plan: plan)
         }
-        schedule = map
+        scheduleByDate = map
     }
 
-    private func mapDay(day: Int, plan: DayPlan?) -> ScheduledDay {
+    private func mapDay(date: Date, plan: DayPlan?) -> ScheduledDay {
         guard let plan else { return ScheduledDay(state: .empty, workoutName: nil) }
         switch plan {
         case .done:
@@ -92,7 +103,7 @@ final class PlanModel {
             return ScheduledDay(state: .empty, workoutName: "Rest", isRest: true)
         case .workout(let id):
             let name = workoutNames[id]
-            let state: DayState = (day == todayDay) ? .today : .plan
+            let state: DayState = calendar.isDate(date, inSameDayAs: now) ? .today : .plan
             return ScheduledDay(state: state, workoutName: name)
         }
     }
@@ -106,29 +117,31 @@ final class PlanModel {
         let dates = (0..<7).map { calendar.date(byAdding: .day, value: $0, to: startOfDay(now))! }
         let entries = try await scheduleRepo.plans(on: dates)
         for (offset, date) in dates.enumerated() {
-            let comps = calendar.dateComponents([.year, .month, .day], from: date)
-            let day = comps.day!
+            let day = calendar.component(.day, from: date)
             let isToday = offset == 0
             let plan = ScheduleResolver.plan(for: date, entry: entries[date],
                                              workouts: workouts, calendar: calendar)
+            // Keep the canonical schedule covering the agenda window too, so
+            // sheet lookups on next-month days resolve correctly (BAK-210).
+            scheduleByDate[date] = mapDay(date: date, plan: plan)
             switch plan {
             case .workout(let id):
                 let name = workoutNames[id]
-                rows.append(AgendaEntry(day: day,
+                rows.append(AgendaEntry(date: date, day: day,
                                         dow: dow(date),
                                         name: name,
                                         sub: subFor(workoutID: id),
                                         isToday: isToday, isRest: false))
             case .done:
-                rows.append(AgendaEntry(day: day, dow: dow(date),
+                rows.append(AgendaEntry(date: date, day: day, dow: dow(date),
                                         name: "Completed", sub: nil,
                                         isToday: isToday, isRest: false, isDone: true))
             case .rest:
-                rows.append(AgendaEntry(day: day, dow: dow(date),
+                rows.append(AgendaEntry(date: date, day: day, dow: dow(date),
                                         name: "Rest", sub: "RECOVERY",
                                         isToday: isToday, isRest: true))
             case nil:
-                rows.append(AgendaEntry(day: day, dow: dow(date),
+                rows.append(AgendaEntry(date: date, day: day, dow: dow(date),
                                         name: nil, sub: nil,
                                         isToday: isToday, isRest: false))
             }
@@ -137,70 +150,94 @@ final class PlanModel {
     }
 
     private func recomputeSummary() {
-        let done = schedule.values.filter { $0.state == .done }.count
-        let plan = schedule.values.filter { $0.state == .plan || $0.state == .today }.count
+        // Only the displayed month counts toward THIS MONTH — the agenda window
+        // can contain next-month days (BAK-210).
+        let monthDays = scheduleByDate
+            .filter { calendar.isDate($0.key, equalTo: now, toGranularity: .month) }
+            .values
+        let done = monthDays.filter { $0.state == .done }.count
+        let plan = monthDays.filter { $0.state == .plan || $0.state == .today }.count
         summary = MonthSummary(done: done, planned: done + plan)
     }
 
     // MARK: - Sheet display strings
 
     /// Eyebrow for the Schedule sheet header, e.g. "MAY 15 · 2026".
-    func sheetEyebrow(for day: Int) -> String {
-        "\(month.monthAbbrevUpper) \(day) · \(String(month.year))"
+    /// Derived from the sheet's actual date so agenda days that spill into the
+    /// next month label correctly (BAK-210).
+    func sheetEyebrow(for date: Date) -> String {
+        let ctx = MonthMath.context(for: date, calendar: calendar)
+        let day = calendar.component(.day, from: date)
+        return "\(ctx.monthAbbrevUpper) \(day) · \(String(ctx.year))"
     }
 
     /// Title reflects the day's state (AC-7).
-    func sheetTitle(for day: Int) -> String {
-        switch schedule[day]?.state {
+    func sheetTitle(for date: Date) -> String {
+        switch scheduleByDate[startOfDay(date)]?.state {
         case .done:  return "Completed."
         case .plan, .today: return "Scheduled."
         default:     return "Schedule a day."
         }
     }
 
+    /// Nil-safe header strings for the currently presented sheet.
+    var sheetEyebrowText: String { sheetEyebrow(for: scheduleSheetDate ?? now) }
+    var sheetTitleText: String { sheetTitle(for: scheduleSheetDate ?? now) }
+
     // MARK: - Interactions
 
+    /// Calendar-grid entry point: day-of-month within the displayed month.
     func selectDay(_ day: Int) {
-        guard let entry = schedule[day] else { return }
+        select(date: dateFor(day: day))
+    }
+
+    /// Canonical entry point — agenda rows may reference days outside the
+    /// displayed month (BAK-210).
+    func select(date: Date) {
+        let key = startOfDay(date)
+        guard let entry = scheduleByDate[key] else { return }
         if entry.state == .today {
             onStartWorkout()
         } else {
-            scheduleSheetDay = day
+            scheduleSheetDate = key
         }
     }
 
-    func assign(day: Int, workout: SavedWorkoutRef) async {
-        await mutate(day: day, plan: .workout(workout.id))
+    func assign(date: Date, workout: SavedWorkoutRef) async {
+        await mutate(date: date, plan: .workout(workout.id))
     }
 
-    func assignRestDay(_ day: Int) async {
-        await mutate(day: day, plan: .rest)
+    func assignRestDay(_ date: Date) async {
+        await mutate(date: date, plan: .rest)
     }
 
-    func clear(day: Int) async {
+    func clear(date: Date) async {
         // A done day can never be cleared.
-        guard schedule[day]?.state != .done else { scheduleSheetDay = nil; return }
-        await mutate(day: day, plan: nil)
+        guard scheduleByDate[startOfDay(date)]?.state != .done else {
+            scheduleSheetDate = nil
+            return
+        }
+        await mutate(date: date, plan: nil)
     }
 
-    private func mutate(day: Int, plan: DayPlan?) async {
+    private func mutate(date: Date, plan: DayPlan?) async {
+        let key = startOfDay(date)
         do {
-            try await scheduleRepo.setPlan(plan, on: dateFor(day: day))
+            try await scheduleRepo.setPlan(plan, on: key)
             // Resolve the refreshed cell the same way buildSchedule does (specific
             // entry → recurring weekday → empty), so clearing a recurring day shows
             // its recurrence rather than a stale empty cell.
-            let date = dateFor(day: day)
-            let entry = try await scheduleRepo.plan(for: date)
+            let entry = try await scheduleRepo.plan(for: key)
             let workouts = try await workoutRepo.fetchWorkouts()
-            let resolved = ScheduleResolver.plan(for: date, entry: entry,
+            let resolved = ScheduleResolver.plan(for: key, entry: entry,
                                                  workouts: workouts, calendar: calendar)
-            schedule[day] = mapDay(day: day, plan: resolved)
+            scheduleByDate[key] = mapDay(date: key, plan: resolved)
             recomputeSummary()
             try await buildAgenda()
         } catch {
             // keep existing state; surface no crash
         }
-        scheduleSheetDay = nil
+        scheduleSheetDate = nil
     }
 
     // MARK: - Helpers

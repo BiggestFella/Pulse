@@ -6,10 +6,13 @@ import SwiftUI
 struct ScheduleSheet: View {
     @Environment(Theme.self) private var theme
     let model: PlanModel
-    let day: Int
+    let date: Date
 
     private var entry: ScheduledDay {
-        model.schedule[day] ?? ScheduledDay(state: .empty, workoutName: nil)
+        // Date-keyed lookup so agenda days outside the displayed month resolve
+        // to their own schedule entry, not a same-numbered day of this month
+        // (BAK-210).
+        model.scheduleByDate[date] ?? ScheduledDay(state: .empty, workoutName: nil)
     }
 
     var body: some View {
@@ -34,7 +37,7 @@ struct ScheduleSheet: View {
     private var scheduledContent: some View {
         VStack(alignment: .leading, spacing: theme.spacing[3]) {
             assignedRow(name: entry.workoutName ?? "Workout", tag: "PLANNED", border: theme.accent2)
-            Button("CLEAR") { Task { await model.clear(day: day) } }
+            Button("CLEAR") { Task { await model.clear(date: date) } }
                 .buttonStyle(PressableButtonStyle(variant: .secondary, size: .sm))
                 .accessibilityIdentifier("plan.sheet.clear")
             Text("REPLACE WITH").pulseStyle(.eyebrow).foregroundStyle(theme.inkSoft)
@@ -54,12 +57,12 @@ struct ScheduleSheet: View {
         VStack(spacing: theme.spacing[2]) {
             ForEach(model.savedWorkouts) { w in
                 pickRow(name: w.name, sub: w.sub, dashed: false) {
-                    Task { await model.assign(day: day, workout: w) }
+                    Task { await model.assign(date: date, workout: w) }
                 }
                 .accessibilityIdentifier("plan.sheet.pick.\(w.id.uuidString)")
             }
             pickRow(name: "Rest day", sub: "RECOVERY", dashed: true) {
-                Task { await model.assignRestDay(day) }
+                Task { await model.assignRestDay(date) }
             }
             .accessibilityIdentifier("plan.sheet.rest")
         }
@@ -106,7 +109,7 @@ struct ScheduleSheet: View {
     let theme = Theme()
     let model = PlanModel(schedule: InMemoryScheduleRepository(store: MockStore()),
                           workouts: InMemoryWorkoutRepository(store: MockStore()))
-    return ScheduleSheet(model: model, day: 15)
+    return ScheduleSheet(model: model, date: Calendar.current.startOfDay(for: .now))
         .padding(theme.spacing[5])
         .background(theme.bg)
         .environment(theme)
