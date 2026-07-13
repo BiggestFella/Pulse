@@ -57,6 +57,29 @@ final class ActiveWorkoutModelTests: XCTestCase {
         XCTAssertEqual(m.steps, buildSteps(ActiveWorkoutSample.workout))
     }
 
+    // BAK-220 — starting a workout with no exercises is a no-op: the takeover
+    // never engages, so `currentStep` (which force-indexes `steps`) is never
+    // reachable from the Today hero / Plan tab / widget deep-link entry points.
+    func testStartWorkoutWithNoExercisesIsNoOp() {
+        let m = makeModel()
+        m.startWorkout(Workout(name: "Empty", order: 0, exercises: []))
+        XCTAssertFalse(m.isActive)
+        XCTAssertEqual(m.phase, .pre)
+        XCTAssertTrue(m.steps.isEmpty)
+    }
+
+    // BAK-220 — exercises whose set lists are all empty build no steps; same no-op.
+    func testStartWorkoutWithSetlessExercisesIsNoOp() {
+        let m = makeModel()
+        let w = Workout(name: "Setless", order: 0, exercises: [
+            WorkoutExercise(exercise: ActiveWorkoutSample.bench, variationID: nil,
+                            supersetGroup: nil, sets: []),
+        ])
+        m.startWorkout(w)
+        XCTAssertFalse(m.isActive)
+        XCTAssertTrue(m.steps.isEmpty)
+    }
+
     // AC2
     func testBeginSetsMovesPreToActiveKeepingStepIdx() {
         let m = started()

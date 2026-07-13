@@ -110,8 +110,14 @@ final class ActiveWorkoutModel {
     // MARK: - lifecycle
 
     func startWorkout(_ w: Workout) {
+        // An exercise-less (or all-sets-empty) workout has no steps to run, and
+        // `currentStep` force-indexes `steps` — starting would crash from any of
+        // the unguarded entry points (Today hero, Plan tab, widget deep link).
+        // Guard once here so every caller is covered (BAK-220).
+        let builtSteps = buildSteps(w)
+        guard !w.exercises.isEmpty, !builtSteps.isEmpty else { return }
         workout = w
-        steps = buildSteps(w)
+        steps = builtSteps
         phase = .pre
         stepIdx = 0
         doneSteps = []
