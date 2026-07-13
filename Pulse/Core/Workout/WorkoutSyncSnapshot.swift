@@ -31,15 +31,14 @@ struct WorkoutSyncSnapshot: Codable, Hashable {
         restEndsAt: nil, totalRest: 0, soundOnRestEnd: true)
 
     /// remaining / totalRest, clamped to 0...1. Drives the watch rest ring.
+    /// Delegates to the shared `RestClock` (BAK-234).
     func restFraction(now: Date = Date()) -> Double {
-        guard let end = restEndsAt, totalRest > 0 else { return 0 }
-        return min(max(end.timeIntervalSince(now) / totalRest, 0), 1)
+        RestClock.fraction(endsAt: restEndsAt, total: totalRest, now: now)
     }
 
     /// Seconds remaining on rest from `now`, clamped at 0.
     func remainingRest(now: Date = Date()) -> TimeInterval {
-        guard let end = restEndsAt else { return 0 }
-        return max(0, end.timeIntervalSince(now))
+        RestClock.remaining(endsAt: restEndsAt, now: now)
     }
 }
 

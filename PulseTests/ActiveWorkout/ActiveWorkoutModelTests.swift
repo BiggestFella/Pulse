@@ -428,6 +428,33 @@ final class ActiveWorkoutModelTests: XCTestCase {
         XCTAssertEqual(m.summary.prCount, 0)
     }
 
+    // BAK-234 — a first-time exercise (no history at all) must NOT count as a
+    // PR: "no baseline" is not "baseline 0", so the summary stat and the log
+    // row badge both skip it instead of treating any logged set as a record.
+    func testFirstTimeExerciseDoesNotCountAsPR() async {
+        let m = ActiveWorkoutModel(exerciseRepo: MockSwapAlternativesRepository(),
+                                   historyRepo: EmptyHistoryRepository(),
+                                   sessionWriter: MockSessionWriter())
+        m.startWorkout(ActiveWorkoutSample.workout)
+        await m.loadPRBaselines()        // nothing logged before → no baselines
+        m.beginSets()
+        m.skipSet()                      // warmup → step 1 (bench working)
+        m.logSet(reps: 12, weight: 100)  // real work, but no history to beat
+        XCTAssertEqual(m.summary.prCount, 0)
+        XCTAssertEqual(m.logRows.first { $0.id == 0 }?.isPR, false)
+    }
+
+    // BAK-234 (control) — with real history, beating the baseline still counts.
+    func testBeatingHistoryBaselineStillCountsAsPR() async {
+        let m = started()                // MockHistoryRepository baseline ≈ 76 kg e1RM
+        await m.loadPRBaselines()
+        m.beginSets()
+        m.skipSet()                      // warmup → step 1 (bench working)
+        m.logSet(reps: 10, weight: 100)  // e1RM ≈ 133 > 76 → PR
+        XCTAssertEqual(m.summary.prCount, 1)
+        XCTAssertEqual(m.logRows.first { $0.id == 0 }?.isPR, true)
+    }
+
     // Spec AC6 — progressionSuggestion(forStep:) bumps by increment after a session
     // that met targets (via a history mock).
     func testProgressionSuggestionBumpsAfterMetTarget() async throws {

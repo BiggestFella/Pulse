@@ -113,6 +113,9 @@ targets:
     sources:
       - path: PulseWidgets
       - path: Pulse/Core/Workout/WorkoutActivityAttributes.swift
+      # Shared rest-ring math (BAK-234) — WorkoutActivityAttributes.restFraction
+      # delegates to it, so the widget process must compile it too.
+      - path: Pulse/Core/Workout/RestClock.swift
       - path: Pulse/Core/DesignSystem/Palette.swift
       - path: Pulse/Core/DesignSystem/Theme.swift
       - path: Pulse/Features/ActiveWorkout/SkipRestIntent.swift
@@ -136,6 +139,9 @@ targets:
       # Shared, platform-agnostic session types compiled into the watch app
       # (no WatchConnectivity/WatchKit in these files).
       - path: Pulse/Core/Workout/WorkoutSyncSnapshot.swift
+      # Shared rest-ring math + mm:ss label (BAK-234) — WorkoutSyncSnapshot and
+      # WatchRestView delegate to it.
+      - path: Pulse/Core/Workout/RestClock.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: au.com.codeheroes.pulse.watchkitapp

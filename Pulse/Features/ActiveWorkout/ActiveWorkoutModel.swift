@@ -283,8 +283,7 @@ final class ActiveWorkoutModel {
     }
 
     func remainingRest(now: Date = .now) -> TimeInterval {
-        guard let end = restEndsAt else { return 0 }
-        return max(0, end.timeIntervalSince(now))
+        RestClock.remaining(endsAt: restEndsAt, now: now)
     }
 
     // MARK: - jump / swap
@@ -555,8 +554,13 @@ final class ActiveWorkoutModel {
             byExercise[exID, default: []].append(set)
         }
         let prs = byExercise.reduce(into: 0) { count, pair in
-            guard let best = bestEpley(in: pair.value) else { return }
-            let baseline = prBaseline[pair.key] ?? 0
+            // No baseline means no prior history for this exercise — a
+            // first-time movement can't set a "record", so skip it rather than
+            // defaulting the baseline to 0 and counting every logged set as a
+            // PR (BAK-234). A real baseline of 0 (prior bodyweight-only work)
+            // still counts weighted progress.
+            guard let best = bestEpley(in: pair.value),
+                  let baseline = prBaseline[pair.key] else { return }
             if best > baseline { count += 1 }
         }
         return SessionSummary(totalVolume: volume,
@@ -591,8 +595,10 @@ final class ActiveWorkoutModel {
                 let weightPart = topWeight > 0 ? " @ \(WeightFormat.kg(topWeight))" : ""
                 line = (hasFailure ? "To failure · " : "") + "\(reps)\(weightPart)"
             }
-            let baseline = prBaseline[displayedExercise(forExercise: exIdx).id] ?? 0
-            let isPR = (bestEpley(in: sets) ?? 0) > baseline
+            // Same first-time rule as `summary.prCount` (BAK-234): no history
+            // baseline → never a PR badge.
+            let isPR = prBaseline[displayedExercise(forExercise: exIdx).id]
+                .map { (bestEpley(in: sets) ?? 0) > $0 } ?? false
             return LogRow(id: exIdx, name: displayName(forExercise: exIdx),
                           summaryLine: line, volume: vol, isPR: isPR)
         }

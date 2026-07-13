@@ -16,7 +16,7 @@ struct SummaryView: View {
                 .font(.subheadline).foregroundStyle(theme.inkSoft)
 
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                statBox("VOLUME", value: volumeK(s.totalVolume), sub: "kg total")
+                statBox("VOLUME", value: WeightFormat.volume(s.totalVolume), sub: "kg total")
                 statBox("TIME", value: "\(s.elapsedMinutes)", sub: "min elapsed")
                 statBox("SETS", value: "\(s.completedSets)/\(s.totalSets)", sub: "complete", dim: true)
                 statBox("PR", value: "+\(s.prCount)", sub: "this session", accent: true)
@@ -38,7 +38,7 @@ struct SummaryView: View {
                             }
                             Spacer()
                             if row.isPR { Text("PR").font(.caption2.bold()).foregroundStyle(theme.accent2) }
-                            Text(volumeK(row.volume)).foregroundStyle(theme.ink)
+                            Text(WeightFormat.volume(row.volume)).foregroundStyle(theme.ink)
                         }
                         .padding(theme.spacing[2])
                         .frame(maxWidth: .infinity)
@@ -125,9 +125,8 @@ struct SummaryView: View {
             .strokeBorder(accent ? theme.accent2 : .clear, lineWidth: 2))
     }
 
-    private func volumeK(_ v: Double) -> String {
-        v >= 1000 ? String(format: "%.1fk", v / 1000) : String(Int(v))
-    }
+    // Volume renders via the canonical `WeightFormat.volume` (BAK-234) — the
+    // local `volumeK` duplicate had divergent zero-handling ("0" vs "—").
     private var dateString: String {
         let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "MMM d"; return f.string(from: .now).uppercased()

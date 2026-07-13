@@ -28,10 +28,9 @@ struct WorkoutActivityAttributes: ActivityAttributes {
         var palette: Palette            // theme token snapshot for the widget
 
         /// remaining / totalRest, clamped to 0...1. Drives the rest ring.
+        /// Delegates to the shared `RestClock` (BAK-234).
         func restFraction(now: Date = Date()) -> Double {
-            guard let end = restEndsAt, totalRest > 0 else { return 0 }
-            let remaining = end.timeIntervalSince(now)
-            return min(max(remaining / totalRest, 0), 1)
+            RestClock.fraction(endsAt: restEndsAt, total: totalRest, now: now)
         }
     }
 

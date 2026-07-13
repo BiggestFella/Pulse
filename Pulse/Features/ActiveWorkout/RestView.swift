@@ -39,11 +39,13 @@ struct RestView: View {
                     .rotationEffect(.degrees(-90))
                     .animation(.linear(duration: 0.2), value: pct)
                 VStack {
-                    Text(timeString(remaining))
+                    Text(RestClock.timeString(remaining))
                         .font(.system(size: 64, weight: .bold))
                         .foregroundStyle(theme.accent2)
                         .accessibilityIdentifier("rest.time")
-                    Text("OF 1:30")
+                    // The effective rest (workout override, else the user's
+                    // default) — never a hardcoded 1:30 (BAK-234).
+                    Text("OF \(RestClock.timeString(model.restTotal))")
                         .font(.system(.caption2, design: .monospaced))
                         .foregroundStyle(theme.inkSoft)
                 }
@@ -97,9 +99,6 @@ struct RestView: View {
         .accessibilityIdentifier("rest.upNext")
     }
 
-    private func timeString(_ t: TimeInterval) -> String {
-        let s = Int(t.rounded()); return String(format: "%d:%02d", s / 60, s % 60)
-    }
 }
 
 #Preview {
