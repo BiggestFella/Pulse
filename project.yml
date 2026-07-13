@@ -56,8 +56,10 @@ targets:
           - GeistMono-SemiBold.ttf
         SUPABASE_URL: $(SUPABASE_URL)
         SUPABASE_ANON_KEY: $(SUPABASE_ANON_KEY)
-        DEV_USER_EMAIL: $(DEV_USER_EMAIL)
-        DEV_USER_PASSWORD: $(DEV_USER_PASSWORD)
+        # Dev credentials are deliberately NOT injected here (BAK-203): anything
+        # in Info.plist ships in plaintext in every build. DEBUG auto-sign-in
+        # reads DEV_USER_EMAIL / DEV_USER_PASSWORD from the scheme's Run
+        # environment variables instead (see AuthGateway.swift).
         # Widget deep links (BAK-19): pulse://start-today, pulse://today.
         CFBundleURLTypes:
           - CFBundleURLName: au.com.codeheroes.pulse

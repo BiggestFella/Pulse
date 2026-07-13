@@ -89,6 +89,11 @@ A fresh Supabase project has been provisioned for this:
 - **`Secrets.xcconfig`** (gitignored): `SUPABASE_URL`, `SUPABASE_ANON_KEY`,
   `DEV_USER_EMAIL`, `DEV_USER_PASSWORD`. Committed **`Secrets.example.xcconfig`**
   template + README note. Wired via `project.yml` → Info.plist → read at runtime.
+  > **Superseded (BAK-203, 2026-07):** `DEV_USER_EMAIL`/`DEV_USER_PASSWORD` no
+  > longer go through `Secrets.xcconfig`/Info.plist (that shipped the password in
+  > plaintext in every build). They are now DEBUG-only scheme environment
+  > variables read via `ProcessInfo` (see `AuthGateway.swift`); Release never
+  > auto-signs-in. Only the Supabase URL + anon key remain in `Secrets.xcconfig`.
 - **Seed** (`supabase/seed_dev.sql`, applied via the CLI): global catalog + variations
   (the mock's 20 exercises), a starter PPL program, and a few sessions tied to the dev
   `user_id`.

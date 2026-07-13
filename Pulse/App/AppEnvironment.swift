@@ -32,7 +32,8 @@ final class RepositoryContainer {
     let pendingStore: PendingSessionStore
     private let bufferedWriter: BufferedSessionWriter
 
-    /// Non-nil only on the Supabase path; `bootstrap()` signs in the dev user.
+    /// Non-nil only on the Supabase path; `bootstrap()` restores the session
+    /// (and, in DEBUG, signs in the dev user from the launch environment).
     private let authGateway: AuthGateway?
 
     init(useMock: Bool) {
@@ -93,7 +94,7 @@ final class RepositoryContainer {
                 config = .placeholder
             }
             let client = SupabaseClientProvider.make(config)
-            authGateway = AuthGateway(client: client, config: config)
+            authGateway = AuthGateway(client: client)
             programs = SupabaseProgramRepository(client: client)
             workouts = SupabaseWorkoutRepository(client: client)
             exercises = SupabaseExerciseRepository(client: client)
@@ -116,11 +117,16 @@ final class RepositoryContainer {
         sessionWriter = buffered
     }
 
-    /// Signs in the dev user on the Supabase path (no-op on mock). Call once at launch.
+    /// Restores/establishes the session on the Supabase path (no-op on mock).
+    /// Call once at launch. A signed-out result is tolerated — repository calls
+    /// fail with auth errors until real onboarding lands (BAK-8).
     func bootstrap() async {
         guard let authGateway else { return }
-        do { _ = try await authGateway.ensureSignedIn() }
-        catch { print("[Supabase] dev sign-in failed: \(error)") }
+        do {
+            if try await authGateway.ensureSignedIn() == nil {
+                print("[Supabase] no session (and no DEBUG dev credentials) — running signed out; data calls will fail until sign-in (BAK-8).")
+            }
+        } catch { print("[Supabase] dev sign-in failed: \(error)") }
     }
 
     /// Drains the offline buffer best-effort (BAK-32). Call on launch and on
