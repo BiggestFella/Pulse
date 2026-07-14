@@ -10,7 +10,7 @@ struct HistorySheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: theme.spacing[2]) {
             Text("RECENT")
-                .font(.system(.caption, design: .monospaced))
+                .pulseStyle(.monoBody)
                 .foregroundStyle(theme.inkSoft)
             Text(model.displayName(forExercise: exIdx))
                 .font(.title3.bold()).foregroundStyle(theme.ink)
@@ -18,8 +18,8 @@ struct HistorySheet: View {
                 HStack {
                     Text("\(s.reps) reps").foregroundStyle(theme.ink)
                     Spacer()
-                    Text(WeightFormat.kg(s.weight))
-                        .font(.system(.caption, design: .monospaced))
+                    Text(WeightFormat.weight(s.weight, unit: model.units))
+                        .pulseStyle(.monoBody)
                         .foregroundStyle(theme.inkSoft)
                 }
                 .padding(theme.spacing[2])

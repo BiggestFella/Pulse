@@ -10,6 +10,13 @@ final class FakeScheduleRepository: ScheduleRepository {
     var plansByDay: [Int: DayPlan]
     var calendar: Calendar
     var shouldThrow = false
+    /// Call counters so tests can assert the model batches month/agenda loads
+    /// instead of issuing one `plan(for:)` per day (BAK-213).
+    private(set) var planForCallCount = 0
+    private(set) var plansOnCallCount = 0
+    /// Last date passed to `setPlan` so tests can assert writes target the
+    /// actual calendar day, not a same-numbered day of another month (BAK-210).
+    private(set) var lastSetPlanDate: Date?
 
     init(plansByDay: [Int: DayPlan], calendar: Calendar) {
         self.plansByDay = plansByDay
@@ -20,7 +27,18 @@ final class FakeScheduleRepository: ScheduleRepository {
 
     func plan(for date: Date) async throws -> DayPlan? {
         if shouldThrow { throw FakePlanError.boom }
+        planForCallCount += 1
         return plansByDay[day(of: date)]
+    }
+
+    func plans(on dates: [Date]) async throws -> [Date: DayPlan] {
+        if shouldThrow { throw FakePlanError.boom }
+        plansOnCallCount += 1
+        var result: [Date: DayPlan] = [:]
+        for date in dates {
+            if let plan = plansByDay[day(of: date)] { result[date] = plan }
+        }
+        return result
     }
 
     func upcoming(from date: Date, days: Int) async throws -> [(date: Date, plan: DayPlan)] {
@@ -35,6 +53,7 @@ final class FakeScheduleRepository: ScheduleRepository {
 
     func setPlan(_ plan: DayPlan?, on date: Date) async throws {
         if shouldThrow { throw FakePlanError.boom }
+        lastSetPlanDate = date
         if let plan { plansByDay[day(of: date)] = plan }
         else { plansByDay[day(of: date)] = nil }
     }

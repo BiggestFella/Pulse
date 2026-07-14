@@ -59,12 +59,14 @@ struct SessionSetReadRow: Codable {
 
 struct SessionReadRow: Codable {
     let id: UUID
-    let workoutId: UUID
+    let workoutId: UUID?      // NULL once the template was deleted (BAK-211)
+    let workoutName: String?  // name snapshot; NULL on pre-0015 rows
     let startedAt: Date
     let endedAt: Date?
     let sessionSets: [SessionSetReadRow]?   // embed: session_sets(*)
     func toModel() -> WorkoutSession {
-        WorkoutSession(id: id, workoutID: workoutId, startedAt: startedAt, endedAt: endedAt,
+        WorkoutSession(id: id, workoutID: workoutId, workoutName: workoutName,
+                       startedAt: startedAt, endedAt: endedAt,
                        sets: (sessionSets ?? []).map { $0.toModel() }.sorted { $0.order < $1.order })
     }
 }
@@ -82,8 +84,12 @@ struct SetSpecRow: Codable {
     let rir: Int
     let type: String
     let order: Int
+    /// Planned weight target in kg; NULL (and a pre-0020 payload omitting the
+    /// key entirely) decodes to nil = no target (BAK-235).
+    let weight: Double?
     func toModel() -> SetSpec {
-        SetSpec(id: id, reps: reps, rir: rir, type: SetType(rawValue: type) ?? .working)
+        SetSpec(id: id, reps: reps, rir: rir, type: SetType(rawValue: type) ?? .working,
+                weight: weight)
     }
 }
 

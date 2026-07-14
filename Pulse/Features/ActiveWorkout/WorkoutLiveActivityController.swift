@@ -87,6 +87,16 @@ final class ActivityKitHandle: LiveActivityHandle {
     private var activity: Activity<WorkoutActivityAttributes>?
     var isRunning: Bool { activity != nil }
 
+    /// Updates go through one serial latest-wins drain instead of a detached
+    /// task per push: one `logSet` fires three `onChange` syncs, and unordered
+    /// tasks could settle the lock screen on a stale (e.g. rest) state after a
+    /// quick log → skip-rest (BAK-229).
+    private lazy var pusher = CoalescingStatePusher<WorkoutActivityAttributes.ContentState> {
+        [weak self] state in
+        guard let activity = self?.activity else { return }
+        await activity.update(ActivityContent(state: state, staleDate: nil))
+    }
+
     func start(_ state: WorkoutActivityAttributes.ContentState, name: String) {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         let attributes = WorkoutActivityAttributes(workoutName: name)
@@ -95,15 +105,17 @@ final class ActivityKitHandle: LiveActivityHandle {
             content: ActivityContent(state: state, staleDate: nil))
     }
 
-    // update/end are fire-and-forget: ActivityKit serialises its own state
-    // (last write wins), and `end()` nils `activity` synchronously so a
-    // subsequent sync() can't double-end. The push-ordering race is benign.
     func update(_ state: WorkoutActivityAttributes.ContentState) {
-        guard let activity else { return }
-        Task { await activity.update(ActivityContent(state: state, staleDate: nil)) }
+        guard activity != nil else { return }
+        pusher.push(state)
     }
 
+    // `end()` nils `activity` synchronously (a subsequent sync() can't
+    // double-end) and drops any buffered update so a stale push can't land
+    // after the Activity is gone; the drain also re-checks `activity` before
+    // every apply.
     func end() {
+        pusher.cancelPending()
         let finishing = activity
         activity = nil
         Task { await finishing?.end(nil, dismissalPolicy: .immediate) }

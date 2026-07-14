@@ -28,7 +28,7 @@ struct NavRow: View {
             }
             Spacer()
             Image(systemName: "chevron.right")
-                .font(.system(size: 13, weight: .semibold))
+                .pulseStyle(.iconSmall)
                 .foregroundStyle(theme.inkSoft)
         }
         .padding(.horizontal, theme.spacing[3])
@@ -45,7 +45,7 @@ struct NavRow: View {
             switch glyph {
             case .symbol(let n):
                 Image(systemName: n)
-                    .font(.system(size: 14, weight: .bold))
+                    .pulseStyle(.iconMedium)
                     .foregroundStyle(glyphColor ?? theme.onAccent)
             case .text(let t):
                 Text(t)

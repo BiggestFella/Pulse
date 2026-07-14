@@ -86,6 +86,64 @@ final class RowMappingTests: XCTestCase {
         XCTAssertEqual(session.sets.map(\.weight), [60, 100])
     }
 
+    /// BAK-211: `workout_id` is NULL once the source template was deleted
+    /// (`on delete set null`), and `workout_name` carries the snapshot taken at
+    /// logging time. Both must decode; a pre-0015 row omitting `workout_name`
+    /// must decode to nil.
+    func testSessionRowToleratesNullWorkoutIdAndMapsWorkoutName() throws {
+        let orphaned = #"""
+        {"id":"00000000-0000-0000-0000-00000000f001","workout_id":null,"workout_name":"Push Day",
+         "started_at":"2026-06-04T08:00:00+00:00","ended_at":"2026-06-04T09:00:00+00:00",
+         "session_sets":[]}
+        """#.data(using: .utf8)!
+        let session = try SupabaseDecoding.decoder.decode(SessionReadRow.self, from: orphaned).toModel()
+        XCTAssertNil(session.workoutID)
+        XCTAssertEqual(session.workoutName, "Push Day")
+
+        let legacy = #"""
+        {"id":"00000000-0000-0000-0000-00000000f002","workout_id":"00000000-0000-0000-0000-00000000f0aa",
+         "started_at":"2026-06-04T08:00:00+00:00","ended_at":null,"session_sets":[]}
+        """#.data(using: .utf8)!
+        let legacySession = try SupabaseDecoding.decoder.decode(SessionReadRow.self, from: legacy).toModel()
+        XCTAssertEqual(legacySession.workoutID?.uuidString.lowercased(),
+                       "00000000-0000-0000-0000-00000000f0aa")
+        XCTAssertNil(legacySession.workoutName)
+    }
+
+    /// BAK-235: `set_specs.weight` (planned target, kg) maps when present, and
+    /// both a SQL NULL and a pre-0020 payload omitting the key map to nil.
+    func testSetSpecRowMapsWeightPresentNullAndAbsent() throws {
+        func decode(_ json: String) throws -> SetSpec {
+            try SupabaseDecoding.decoder
+                .decode(SetSpecRow.self, from: json.data(using: .utf8)!).toModel()
+        }
+        let present = try decode(#"""
+        {"id":"00000000-0000-0000-0000-0000000000d1","reps":8,"rir":2,"type":"working","order":0,"weight":82.5}
+        """#)
+        XCTAssertEqual(present.weight, 82.5)
+
+        let null = try decode(#"""
+        {"id":"00000000-0000-0000-0000-0000000000d2","reps":8,"rir":2,"type":"working","order":1,"weight":null}
+        """#)
+        XCTAssertNil(null.weight)
+
+        let absent = try decode(#"""
+        {"id":"00000000-0000-0000-0000-0000000000d3","reps":8,"rir":2,"type":"working","order":2}
+        """#)
+        XCTAssertNil(absent.weight)
+    }
+
+    /// BAK-235: a nil planned weight must encode as an explicit `"weight": null`
+    /// — PostgREST bulk inserts reject mixed key sets, so every row in one
+    /// insert has to carry the same keys.
+    func testSetSpecWriteRowEncodesExplicitNullWeight() throws {
+        let row = SetSpecWriteRow(id: UUID(), workoutExerciseId: UUID(),
+                                  reps: 8, rir: 2, type: "working", order: 0, weight: nil)
+        let json = try XCTUnwrap(String(data: SupabaseDecoding.encoder.encode(row),
+                                        encoding: .utf8))
+        XCTAssertTrue(json.contains(#""weight":null"#), "expected explicit null in \(json)")
+    }
+
     func testSessionSetRowMapsRIRWhenPresentAndNilWhenAbsent() throws {
         // First set carries `rir`; second omits the key entirely (a legacy row
         // written before migration 0006) → must decode to nil.

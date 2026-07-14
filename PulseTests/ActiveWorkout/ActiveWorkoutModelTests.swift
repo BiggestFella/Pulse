@@ -1,6 +1,9 @@
 import XCTest
 @testable import Pulse
 
+// Main-actor bound because `ActiveWorkoutModel` is `@MainActor` (BAK-208) —
+// the pattern the Live Activity / watch-sync suites already follow.
+@MainActor
 final class ActiveWorkoutModelTests: XCTestCase {
 
     private struct SaveFailed: Error {}
@@ -29,7 +32,9 @@ final class ActiveWorkoutModelTests: XCTestCase {
             workout.exercises[$0.exIdx].sets[$0.setIdx].type == .working
         })
         let target = workout.exercises[step.exIdx].sets[step.setIdx]
-        let history = [SessionSet(exerciseID: UUID(), order: step.setIdx,
+        // `order` is a realistic global step index (what `logSet` writes), not a
+        // per-exercise value — matching is positional (BAK-207).
+        let history = [SessionSet(exerciseID: UUID(), order: 9,
                                   reps: target.reps, weight: 60, type: .working)]
 
         m.autoProgress = true
@@ -50,6 +55,29 @@ final class ActiveWorkoutModelTests: XCTestCase {
         XCTAssertTrue(m.doneSteps.isEmpty)
         XCTAssertTrue(m.swaps.isEmpty)
         XCTAssertEqual(m.steps, buildSteps(ActiveWorkoutSample.workout))
+    }
+
+    // BAK-220 — starting a workout with no exercises is a no-op: the takeover
+    // never engages, so `currentStep` (which force-indexes `steps`) is never
+    // reachable from the Today hero / Plan tab / widget deep-link entry points.
+    func testStartWorkoutWithNoExercisesIsNoOp() {
+        let m = makeModel()
+        m.startWorkout(Workout(name: "Empty", order: 0, exercises: []))
+        XCTAssertFalse(m.isActive)
+        XCTAssertEqual(m.phase, .pre)
+        XCTAssertTrue(m.steps.isEmpty)
+    }
+
+    // BAK-220 — exercises whose set lists are all empty build no steps; same no-op.
+    func testStartWorkoutWithSetlessExercisesIsNoOp() {
+        let m = makeModel()
+        let w = Workout(name: "Setless", order: 0, exercises: [
+            WorkoutExercise(exercise: ActiveWorkoutSample.bench, variationID: nil,
+                            supersetGroup: nil, sets: []),
+        ])
+        m.startWorkout(w)
+        XCTAssertFalse(m.isActive)
+        XCTAssertTrue(m.steps.isEmpty)
     }
 
     // AC2
@@ -141,6 +169,18 @@ final class ActiveWorkoutModelTests: XCTestCase {
         XCTAssertEqual(m.stepIdx, 1)
         XCTAssertEqual(m.phase, .active)
         XCTAssertTrue(m.doneSteps.isEmpty)
+    }
+
+    // BAK-219 — Skip on the final set finishes into the summary (nothing left
+    // to advance to); it must not clamp into a dead end, and the skipped set is
+    // not marked done.
+    func testSkipSetOnFinalSetLandsInSummary() {
+        let m = started(); m.beginSets()
+        m.jump(toExerciseIndex: 4)                 // pushup, single failure set = last step
+        XCTAssertEqual(m.currentStep, m.steps.last)
+        m.skipSet()
+        XCTAssertEqual(m.phase, .summary)
+        XCTAssertTrue(m.doneSteps.isEmpty)         // skipped, not logged
     }
 
     // AC10 — jump to first un-logged, fallback to first
@@ -388,6 +428,33 @@ final class ActiveWorkoutModelTests: XCTestCase {
         XCTAssertEqual(m.summary.prCount, 0)
     }
 
+    // BAK-234 — a first-time exercise (no history at all) must NOT count as a
+    // PR: "no baseline" is not "baseline 0", so the summary stat and the log
+    // row badge both skip it instead of treating any logged set as a record.
+    func testFirstTimeExerciseDoesNotCountAsPR() async {
+        let m = ActiveWorkoutModel(exerciseRepo: MockSwapAlternativesRepository(),
+                                   historyRepo: EmptyHistoryRepository(),
+                                   sessionWriter: MockSessionWriter())
+        m.startWorkout(ActiveWorkoutSample.workout)
+        await m.loadPRBaselines()        // nothing logged before → no baselines
+        m.beginSets()
+        m.skipSet()                      // warmup → step 1 (bench working)
+        m.logSet(reps: 12, weight: 100)  // real work, but no history to beat
+        XCTAssertEqual(m.summary.prCount, 0)
+        XCTAssertEqual(m.logRows.first { $0.id == 0 }?.isPR, false)
+    }
+
+    // BAK-234 (control) — with real history, beating the baseline still counts.
+    func testBeatingHistoryBaselineStillCountsAsPR() async {
+        let m = started()                // MockHistoryRepository baseline ≈ 76 kg e1RM
+        await m.loadPRBaselines()
+        m.beginSets()
+        m.skipSet()                      // warmup → step 1 (bench working)
+        m.logSet(reps: 10, weight: 100)  // e1RM ≈ 133 > 76 → PR
+        XCTAssertEqual(m.summary.prCount, 1)
+        XCTAssertEqual(m.logRows.first { $0.id == 0 }?.isPR, true)
+    }
+
     // Spec AC6 — progressionSuggestion(forStep:) bumps by increment after a session
     // that met targets (via a history mock).
     func testProgressionSuggestionBumpsAfterMetTarget() async throws {
@@ -407,19 +474,160 @@ final class ActiveWorkoutModelTests: XCTestCase {
         XCTAssertEqual(m.seedReps, 12)
     }
 
-    // Spec AC7 — no history → no suggestion → seeds fall back to SetSpec / planned weight.
-    func testNoSuggestionFallsBackToPlannedSeeds() async {
+    // Spec AC7 — no history → no suggestion → reps seed from the SetSpec; the weight
+    // seeds 0 for a never-logged exercise, never the sample table (BAK-185).
+    func testNoSuggestionNoHistorySeedsSpecRepsAndZeroWeight() async {
         let m = ActiveWorkoutModel(
             exerciseRepo: MockSwapAlternativesRepository(),
             historyRepo: EmptyHistoryRepository(),
             sessionWriter: MockSessionWriter(),
             autoProgress: true)
         m.startWorkout(ActiveWorkoutSample.workout); m.beginSets()
-        m.skipSet() // → step 1 (bench working, planned 60 kg, 12 reps)
+        m.skipSet() // → step 1 (bench working, 12 reps)
         await m.loadSuggestion(forStepIndex: m.stepIdx)
         XCTAssertNil(m.currentSuggestion)
-        XCTAssertEqual(m.seedWeight, 60, accuracy: 0.001)   // ActiveWorkoutSample.plannedWeight(1,*)
+        XCTAssertEqual(m.seedWeight, 0, accuracy: 0.001)    // never logged → 0
         XCTAssertEqual(m.seedReps, 12)                      // SetSpec.reps
+    }
+
+    // BAK-185 — a step with no suggestion (warmup) seeds the weight from the
+    // exercise's last logged working weight in history, never the sample table.
+    func testWeightSeedFallsBackToHistoryTopWorkingWeight() async {
+        let m = makeModel()  // MockHistoryRepository: working sets @ 55 / 60 / 62.5
+        m.startWorkout(ActiveWorkoutSample.workout); m.beginSets() // step 0 = warmup
+        await m.loadSuggestion(forStepIndex: m.stepIdx)
+        XCTAssertNil(m.currentSuggestion)                   // warmups get no suggestion
+        XCTAssertEqual(m.seedWeight, 62.5, accuracy: 0.001) // top working weight in history
+    }
+
+    // BAK-185 — with no history at all, a working set already logged this session
+    // seeds the later sets of the same exercise.
+    func testWeightSeedFallsBackToSetLoggedThisSession() {
+        let m = ActiveWorkoutModel(
+            exerciseRepo: MockSwapAlternativesRepository(),
+            historyRepo: EmptyHistoryRepository(),
+            sessionWriter: MockSessionWriter())
+        m.startWorkout(ActiveWorkoutSample.workout); m.beginSets()
+        m.skipSet()                       // warmup → step 1 (bench working)
+        m.logSet(reps: 12, weight: 100)   // → rest
+        m.afterRest()                     // → step 2 (bench working)
+        XCTAssertEqual(m.seedWeight, 100, accuracy: 0.001)
+    }
+
+    // BAK-185 — plannedWeight(forStepIndex:) (the Live Activity projection) reads
+    // the same history cache, seeded by loadPRBaselines for every exercise, and
+    // startWorkout clears it for the next session.
+    func testPlannedWeightUsesHistoryCacheAndResetsOnStart() async throws {
+        let m = started()                 // MockHistoryRepository (top working 62.5)
+        await m.loadPRBaselines()
+        let inclineStep = try XCTUnwrap(m.steps.firstIndex { $0.exIdx == 1 })
+        XCTAssertEqual(m.plannedWeight(forStepIndex: inclineStep), 62.5, accuracy: 0.001)
+        m.startWorkout(ActiveWorkoutSample.workout)   // fresh session → cache cleared
+        XCTAssertEqual(m.plannedWeight(forStepIndex: inclineStep), 0, accuracy: 0.001)
+    }
+
+    // MARK: BAK-235 — planned weight targets (SetSpec.weight)
+
+    /// One-exercise workout whose sets carry the given planned targets (kg).
+    private func plannedWorkout(_ sets: [SetSpec]) -> Workout {
+        Workout(name: "Planned", order: 0, exercises: [
+            WorkoutExercise(exercise: ActiveWorkoutSample.bench, variationID: nil,
+                            supersetGroup: nil, sets: sets),
+        ])
+    }
+
+    // BAK-235 — with no suggestion (warmups get none), the slot's planned target
+    // beats the exercise's history weight (MockHistoryRepository top working 62.5).
+    func testPlannedTargetBeatsHistoryWeight() async {
+        let m = makeModel()
+        m.startWorkout(plannedWorkout([SetSpec(reps: 15, rir: 3, type: .warmup, weight: 40),
+                                       SetSpec(reps: 12, rir: 2, type: .working)]))
+        m.beginSets()
+        await m.loadSuggestion(forStepIndex: m.stepIdx)   // caches history (62.5), no suggestion
+        XCTAssertNil(m.currentSuggestion)
+        XCTAssertEqual(m.seedWeight, 40, accuracy: 0.001)   // planned target wins
+    }
+
+    // BAK-235 — a loaded progression suggestion still beats the planned target.
+    func testSuggestionBeatsPlannedTarget() async throws {
+        let m = ActiveWorkoutModel(
+            exerciseRepo: MockSwapAlternativesRepository(),
+            historyRepo: MetTargetHistoryRepository(),
+            sessionWriter: MockSessionWriter(),
+            autoProgress: true)
+        m.startWorkout(plannedWorkout([SetSpec(reps: 15, rir: 3, type: .warmup),
+                                       SetSpec(reps: 12, rir: 2, type: .working, weight: 80)]))
+        m.beginSets()
+        m.skipSet()   // warmup → the working set
+        await m.loadSuggestion(forStepIndex: m.stepIdx)
+        let s = try XCTUnwrap(m.currentSuggestion)
+        XCTAssertEqual(s.weight, 62.5, accuracy: 0.001)     // 60 + 2.5
+        XCTAssertEqual(m.seedWeight, 62.5, accuracy: 0.001) // suggestion beats the 80 kg target
+    }
+
+    // BAK-235 — the planned target also beats a working set already logged this
+    // session (planned > session > history in the fallback chain).
+    func testPlannedTargetBeatsSetLoggedThisSession() {
+        let m = ActiveWorkoutModel(
+            exerciseRepo: MockSwapAlternativesRepository(),
+            historyRepo: EmptyHistoryRepository(),
+            sessionWriter: MockSessionWriter())
+        m.startWorkout(plannedWorkout([SetSpec(reps: 12, rir: 2, type: .working),
+                                       SetSpec(reps: 10, rir: 1, type: .working, weight: 80)]))
+        m.beginSets()
+        m.logSet(reps: 12, weight: 100)   // → rest
+        m.afterRest()                     // → set 2 (planned 80)
+        XCTAssertEqual(m.seedWeight, 80, accuracy: 0.001)
+    }
+
+    // BAK-235 — a target prescribed for the planned exercise must not seed a
+    // swapped-in replacement; the swap falls through to session/history (here 0).
+    func testPlannedTargetIgnoredWhenExerciseSwapped() {
+        let m = ActiveWorkoutModel(
+            exerciseRepo: MockSwapAlternativesRepository(),
+            historyRepo: EmptyHistoryRepository(),
+            sessionWriter: MockSessionWriter())
+        m.startWorkout(plannedWorkout([SetSpec(reps: 12, rir: 2, type: .working, weight: 80)]))
+        m.beginSets()
+        m.swap(exerciseIndex: 0,
+               to: Exercise(name: "Cable Fly", muscleGroup: "Chest", variations: []))
+        XCTAssertEqual(m.seedWeight, 0, accuracy: 0.001)   // never logged → 0, not 80
+    }
+
+    // BAK-207 — slot matching must survive the global-order write: `logSet`
+    // stamps `order` with the workout-wide step index, so a second exercise's
+    // history rows never carry 0-based orders. Each pyramid slot must get its
+    // own prior weight back (positional match), not the top set's.
+    func testSecondExercisePyramidSlotsMatchPositionally() throws {
+        let opener = Exercise(name: "Flat Press", muscleGroup: "Chest", variations: [])
+        let pyramid = Exercise(name: "Incline Press", muscleGroup: "Chest", variations: [])
+        let w = Workout(name: "Push", order: 0, exercises: [
+            WorkoutExercise(exercise: opener, variationID: nil, supersetGroup: nil,
+                            sets: [SetSpec(reps: 15, rir: 3, type: .warmup),
+                                   SetSpec(reps: 12, rir: 2, type: .working)]),
+            WorkoutExercise(exercise: pyramid, variationID: nil, supersetGroup: nil,
+                            sets: [SetSpec(reps: 12, rir: 2, type: .working),
+                                   SetSpec(reps: 10, rir: 1, type: .working),
+                                   SetSpec(reps: 8,  rir: 0, type: .working)]),
+        ])
+        let m = makeModel()
+        m.startWorkout(w)
+        m.autoProgress = false   // repeat-last → the suggestion IS the matched slot
+        // Last session's pyramid rows as production wrote them: global step
+        // indices 2/3/4 (the opener consumed steps 0–1), 12@60 → 10@70 → 8@80.
+        let history = [
+            SessionSet(exerciseID: pyramid.id, order: 2, reps: 12, weight: 60, type: .working),
+            SessionSet(exerciseID: pyramid.id, order: 3, reps: 10, weight: 70, type: .working),
+            SessionSet(exerciseID: pyramid.id, order: 4, reps: 8,  weight: 80, type: .working),
+        ]
+        let expected: [Double] = [60, 70, 80]
+        let pyramidSteps = m.steps.filter { $0.exIdx == 1 }
+        XCTAssertEqual(pyramidSteps.count, 3)
+        for (slot, step) in pyramidSteps.enumerated() {
+            let s = try XCTUnwrap(m.suggestion(forStep: step, history: history))
+            XCTAssertEqual(s.weight, expected[slot], accuracy: 0.001,
+                           "slot \(slot) must repeat its own prior weight, not the top set's")
+        }
     }
 
     // Warmup sets get no suggestion even with history.
@@ -546,6 +754,67 @@ final class ActiveWorkoutModelTests: XCTestCase {
         XCTAssertEqual(m.summary.prCount, 0)
     }
 
+    // MARK: - BAK-229: suggestion lifecycle is model-owned
+
+    private func metTargetModel() -> ActiveWorkoutModel {
+        let m = ActiveWorkoutModel(
+            exerciseRepo: MockSwapAlternativesRepository(),
+            historyRepo: MetTargetHistoryRepository(),
+            sessionWriter: MockSessionWriter(),
+            autoProgress: true)
+        m.startWorkout(ActiveWorkoutSample.workout); m.beginSets()
+        return m
+    }
+
+    // The previous step's suggestion is cleared SYNCHRONOUSLY on step advance —
+    // WatchSyncBridge.sync() runs synchronously inside the stepIdx onChange, so
+    // any suggestion still present there would be sent (and could be persisted
+    // by a watch "Log set") as the NEW step's target.
+    func testStepAdvanceClearsSuggestionSynchronously() async {
+        let m = metTargetModel()
+        m.skipSet()                       // warmup → step 1 (working)
+        await m.awaitSuggestion()
+        XCTAssertNotNil(m.currentSuggestion)
+        m.skipSet()                       // → step 2
+        XCTAssertNil(m.currentSuggestion) // cleared before any async reload lands
+    }
+
+    func testJumpClearsSuggestionSynchronously() async {
+        let m = metTargetModel()
+        m.skipSet()
+        await m.awaitSuggestion()
+        XCTAssertNotNil(m.currentSuggestion)
+        m.jump(toExerciseIndex: 1)
+        XCTAssertNil(m.currentSuggestion)
+    }
+
+    // A same-step swap changes the displayed exercise (and its history), so it
+    // invalidates the suggestion the same way a step change does.
+    func testSwapClearsSuggestionSynchronously() async {
+        let m = metTargetModel()
+        m.skipSet()
+        await m.awaitSuggestion()
+        XCTAssertNotNil(m.currentSuggestion)
+        m.swap(exerciseIndex: 0, to: Exercise(name: "Pec Deck", muscleGroup: "Chest", variations: []))
+        XCTAssertNil(m.currentSuggestion)
+    }
+
+    // A history fetch that completes after the step moved on is dropped — its
+    // result belongs to the step we left. (Without the guard, the bench
+    // suggestion below would land while we're on the history-less incline.)
+    func testStaleSuggestionLoadForLeftStepIsDropped() async {
+        let m = ActiveWorkoutModel(
+            exerciseRepo: MockSwapAlternativesRepository(),
+            historyRepo: PerExerciseHistoryRepository(withHistory: ActiveWorkoutSample.bench.id),
+            sessionWriter: MockSessionWriter(),
+            autoProgress: true)
+        m.startWorkout(ActiveWorkoutSample.workout); m.beginSets()
+        m.skipSet()                              // → step 1 (bench working — has history)
+        m.jump(toExerciseIndex: 1)               // leave for incline (no history)
+        await m.loadSuggestion(forStepIndex: 1)  // the stale step-1 fetch now completes
+        XCTAssertNil(m.currentSuggestion)        // dropped, not written
+    }
+
     // BAK-81 — the "SWAPPED" eyebrow should reflect an actual exercise change, not a
     // variation-only swap: isExerciseSwapped is false when only the variation changed
     // (same exercise), true when the exercise id changes.
@@ -567,9 +836,11 @@ private struct PerExerciseHistoryRepository: HistoryRepository {
     let withHistory: Exercise.ID
     func recentSets(exerciseID: Exercise.ID) async throws -> [SessionSet] {
         guard exerciseID == withHistory else { return [] }
-        return [SessionSet(exerciseID: exerciseID, order: 0, reps: 15, weight: 40, type: .warmup),
-                SessionSet(exerciseID: exerciseID, order: 1, reps: 12, weight: 60, type: .working),
-                SessionSet(exerciseID: exerciseID, order: 2, reps: 10, weight: 60, type: .working),
-                SessionSet(exerciseID: exerciseID, order: 3, reps: 8,  weight: 60, type: .working)]
+        // Realistic *global* step orders, as production `logSet` writes them —
+        // never 0-based per-exercise values (BAK-207).
+        return [SessionSet(exerciseID: exerciseID, order: 4, reps: 15, weight: 40, type: .warmup),
+                SessionSet(exerciseID: exerciseID, order: 5, reps: 12, weight: 60, type: .working),
+                SessionSet(exerciseID: exerciseID, order: 6, reps: 10, weight: 60, type: .working),
+                SessionSet(exerciseID: exerciseID, order: 7, reps: 8,  weight: 60, type: .working)]
     }
 }

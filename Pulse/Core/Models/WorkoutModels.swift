@@ -9,6 +9,11 @@ struct SetSpec: Codable, Equatable, Identifiable {
     var reps: Int
     var rir: Int
     var type: SetType
+    /// Planned weight target in canonical kilograms (BAK-235). `nil` = no
+    /// target prescribed — never store 0 (a zero/empty entry clears the
+    /// target; bodyweight work simply prescribes no weight). Display/input
+    /// converts through `Units` (BAK-239); storage stays kg.
+    var weight: Double? = nil
 }
 
 struct Variation: Codable, Equatable, Identifiable {
@@ -56,6 +61,19 @@ struct Program: Codable, Equatable, Identifiable {
     var workouts: [Workout]
 }
 
+extension Program {
+    /// "Push / Pull / Legs" → "PPL"; single-word names return themselves.
+    /// Shared by the Session Detail receipt and the History program chip
+    /// (BAK-232 — was duplicated/hardcoded per screen).
+    var abbreviatedName: String {
+        let words = name.split(whereSeparator: { $0 == "/" || $0 == " " })
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        guard words.count >= 2 else { return name }
+        return words.compactMap { $0.first.map(String.init) }.joined().uppercased()
+    }
+}
+
 /// A logged set — actual performance against a Workout. `exerciseID` lets logged
 /// sets group per-exercise (Session Detail, History, PR derivation); `order`
 /// mirrors the SQL `"order"` column so round-trips preserve sequence.
@@ -77,7 +95,16 @@ struct SessionSet: Codable, Equatable, Identifiable {
 
 struct WorkoutSession: Codable, Equatable, Identifiable {
     var id = UUID()
-    var workoutID: Workout.ID
+    /// The workout template this session was logged against. Optional because
+    /// history outlives template deletion (BAK-211): `sessions.workout_id` is
+    /// `on delete set null`, so old sessions read back with `nil` here.
+    var workoutID: Workout.ID?
+    /// Workout name snapshotted at logging time (`sessions.workout_name`), so
+    /// History/Session Detail still read sensibly after the template is gone.
+    /// Display should prefer this over a live template lookup. `nil` on rows
+    /// written before the BAK-211 migration (and on old buffered sessions —
+    /// optional-with-default keeps their Codable decode working).
+    var workoutName: String? = nil
     var startedAt: Date
     var endedAt: Date?
     var sets: [SessionSet]

@@ -6,11 +6,14 @@ struct RestView: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.2)) { context in
-            // tick(now:) advances cue firing AND returns remaining for the view.
-            // afterRest() is now called inside tick at remaining <= 0, so the
-            // previous onChange(remaining <= 0) trigger is removed.
-            let remaining = model.tick(now: context.date)
-            content(remaining: remaining)
+            // Body stays pure: it only *reads* the remaining time. The mutating
+            // tick(now:) — warn cue at <= 10s, afterRest() at 0 (phase change +
+            // end chime) — runs from onChange, after the render pass, never
+            // inside body evaluation (BAK-209).
+            content(remaining: model.remainingRest(now: context.date))
+                .onChange(of: context.date) { _, now in
+                    model.tick(now: now)
+                }
         }
     }
 
@@ -21,7 +24,7 @@ struct RestView: View {
         VStack(spacing: theme.spacing[3]) {
             HStack {
                 Text("REST · BREATHE")
-                    .font(.system(.caption, design: .monospaced))
+                    .pulseStyle(.monoBody)
                     .foregroundStyle(theme.inkSoft)
                 Spacer()
                 Button { model.afterRest() } label: { Image(systemName: "chevron.right").foregroundStyle(theme.ink) }
@@ -36,12 +39,14 @@ struct RestView: View {
                     .rotationEffect(.degrees(-90))
                     .animation(.linear(duration: 0.2), value: pct)
                 VStack {
-                    Text(timeString(remaining))
-                        .font(.system(size: 64, weight: .bold))
+                    Text(RestClock.timeString(remaining))
+                        .pulseStyle(.numeralXL)
                         .foregroundStyle(theme.accent2)
                         .accessibilityIdentifier("rest.time")
-                    Text("OF 1:30")
-                        .font(.system(.caption2, design: .monospaced))
+                    // The effective rest (workout override, else the user's
+                    // default) — never a hardcoded 1:30 (BAK-234).
+                    Text("OF \(RestClock.timeString(model.restTotal))")
+                        .pulseStyle(.monoLabel)
                         .foregroundStyle(theme.inkSoft)
                 }
             }
@@ -63,7 +68,7 @@ struct RestView: View {
 
     private func adjustChip(_ label: String, _ delta: TimeInterval) -> some View {
         Button("\(label)s") { model.adjustRest(delta) }
-            .font(.system(.caption, design: .monospaced))
+            .pulseStyle(.monoBody)
             .foregroundStyle(theme.ink)
             .padding(.vertical, 6).padding(.horizontal, 14)
             .overlay(Capsule().strokeBorder(theme.inkFaint, lineWidth: 1.5))
@@ -80,7 +85,7 @@ struct RestView: View {
                 .background(theme.accent, in: Circle())
             VStack(alignment: .leading) {
                 Text("UP NEXT" + (next.ssLabel(in: model.workout).map { " · \($0)" } ?? ""))
-                    .font(.system(.caption2, design: .monospaced))
+                    .pulseStyle(.monoLabel)
                     .foregroundStyle(theme.inkSoft)
                 Text(model.displayName(forExercise: next.exIdx))
                     .font(.subheadline.bold()).foregroundStyle(theme.ink)
@@ -94,9 +99,6 @@ struct RestView: View {
         .accessibilityIdentifier("rest.upNext")
     }
 
-    private func timeString(_ t: TimeInterval) -> String {
-        let s = Int(t.rounded()); return String(format: "%d:%02d", s / 60, s % 60)
-    }
 }
 
 #Preview {

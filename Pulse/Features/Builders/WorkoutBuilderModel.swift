@@ -146,7 +146,8 @@ final class WorkoutBuilderModel {
     func addSet(itemID: BuilderExercise.ID) {
         guard let i = items.firstIndex(where: { $0.id == itemID }),
               let last = items[i].sets.last else { return }
-        items[i].sets.append(SetSpec(reps: last.reps, rir: last.rir, type: .working))
+        items[i].sets.append(SetSpec(reps: last.reps, rir: last.rir, type: .working,
+                                     weight: last.weight))
     }
 
     func removeSet(itemID: BuilderExercise.ID, index: Int) {
@@ -162,6 +163,15 @@ final class WorkoutBuilderModel {
         items[i].sets[index].reps = max(0, reps)
         items[i].sets[index].rir = min(5, max(0, rir))
         items[i].sets[index].type = type
+    }
+
+    /// Set or clear this set's planned weight target, in canonical kg (the
+    /// editor converts lb entry at the input boundary — BAK-239). An empty or
+    /// zero entry clears the target: `nil` is stored, never 0 (BAK-235).
+    func updateSetWeight(itemID: BuilderExercise.ID, index: Int, weight: Double?) {
+        guard let i = items.firstIndex(where: { $0.id == itemID }),
+              items[i].sets.indices.contains(index) else { return }
+        items[i].sets[index].weight = weight.flatMap { $0 > 0 ? $0 : nil }
     }
 
     /// Switch which variation of the exercise this item uses (e.g. barbell vs

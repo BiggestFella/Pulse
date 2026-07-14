@@ -10,6 +10,9 @@ final class FolderDetailModel {
     private(set) var workouts: [Workout] = []
     private(set) var programs: [Program] = []
     private(set) var pendingDelete: PendingFolderDelete?
+    /// Builders' save lifecycle: a failed folder delete surfaces a one-line
+    /// error instead of silently doing nothing (BAK-228).
+    private(set) var saveState: SaveState = .idle
 
     private let folderRepo: any FolderRepository
 
@@ -38,8 +41,7 @@ final class FolderDetailModel {
             $0.folders.count + $0.workouts.count + $0.programs.count
         } ?? 0
         if count == 0 {
-            try? await folderRepo.deleteFolder(id: folder.id)
-            await load()
+            await performDelete(folder.id)
         } else {
             pendingDelete = PendingFolderDelete(folder: folder, itemCount: count)
         }
@@ -48,11 +50,21 @@ final class FolderDetailModel {
     func confirmDelete() async {
         guard let pending = pendingDelete else { return }
         pendingDelete = nil
-        try? await folderRepo.deleteFolder(id: pending.folder.id)
-        await load()
+        await performDelete(pending.folder.id)
     }
 
     func cancelDelete() { pendingDelete = nil }
+
+    private func performDelete(_ id: Folder.ID) async {
+        saveState = .saving
+        do {
+            try await folderRepo.deleteFolder(id: id)
+            saveState = .saved
+            await load()
+        } catch {
+            saveState = .error("Couldn't delete the folder. Try again.")
+        }
+    }
 }
 
 struct FolderDetailView: View {
@@ -89,12 +101,12 @@ struct FolderDetailView: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
                     Text(model.title)
-                        .font(.system(size: 28, weight: .bold))
+                        .pulseStyle(.h2)
                         .foregroundStyle(theme.ink)
                         .accessibilityIdentifier("folderDetail.title")
                     Spacer()
                     Button { onCreateHere() } label: {
-                        Image(systemName: "plus").font(.system(size: 16, weight: .bold)).foregroundStyle(theme.ink)
+                        Image(systemName: "plus").pulseStyle(.iconMedium).foregroundStyle(theme.ink)
                             .frame(width: 34, height: 34).overlay(Circle().strokeBorder(theme.inkFaint, lineWidth: 1.5))
                     }
                     .buttonStyle(.plain).accessibilityIdentifier("folderDetail.create")
@@ -107,6 +119,11 @@ struct FolderDetailView: View {
                         Text("Couldn't load this folder.")
                             .foregroundStyle(theme.inkSoft).padding(.top, 40)
                     case .loaded:
+                        if case let .error(msg) = model.saveState {
+                            Text(msg).foregroundStyle(theme.accent2)
+                                .padding(.top, theme.spacing[4])
+                                .accessibilityIdentifier("folderDetail.save-error")
+                        }
                         FolderContentsSection(
                             folders: model.folders, workouts: model.workouts, programs: model.programs,
                             onOpenFolder: { id in
@@ -117,11 +134,11 @@ struct FolderDetailView: View {
                             onMove: onMove,
                             onEdit: onEdit,
                             onDelete: { folder in Task { await model.requestDelete(folder) } })
-                            .padding(.top, 14)
+                            .padding(.top, theme.spacing[4])
                     }
                 }
             }
-            .padding(.horizontal, 18).padding(.top, 8)
+            .padding(.horizontal, theme.spacing[5]).padding(.top, theme.spacing[1])
         }
         .background(theme.bg.ignoresSafeArea())
         .task { await model.load() }

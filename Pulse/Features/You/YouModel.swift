@@ -48,6 +48,13 @@ final class YouModel {
         }
     }
 
+    /// Switch kg↔lb (BAK-239). Optimistic like the toggles: the new unit shows
+    /// immediately; a failed save surfaces `saveError` without reverting.
+    func setUnits(_ units: Units) async {
+        settings.units = units
+        await persist()
+    }
+
     func setAutoProgress(_ on: Bool) async {
         settings.autoProgressWeight = on
         await persist()

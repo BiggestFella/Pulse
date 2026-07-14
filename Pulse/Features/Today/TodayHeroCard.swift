@@ -18,10 +18,10 @@ struct TodayHeroCard: View {
                 Eyebrow("TODAY · REST DAY", emphasis: 0.85)
                     .foregroundStyle(theme.onAccent.opacity(0.85))
                 Text("Rest day.")
-                    .font(.system(size: 28, weight: .heavy))
+                    .pulseStyle(.h2)
                     .foregroundStyle(theme.onAccent)
                 Text("No workout scheduled — recover and come back tomorrow.")
-                    .font(.system(size: 14, weight: .medium))
+                    .pulseStyle(.sub)
                     .foregroundStyle(theme.onAccent.opacity(0.85))
             }
         }
@@ -39,7 +39,7 @@ struct TodayHeroCard: View {
                 Eyebrow(card.dayLabel, emphasis: 0.85)
                     .foregroundStyle(theme.onAccent.opacity(0.85))
                 Text(card.name)
-                    .font(.system(size: 26, weight: .heavy))
+                    .pulseStyle(.h2)
                     .foregroundStyle(theme.onAccent)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("today.hero.name")
@@ -54,7 +54,7 @@ struct TodayHeroCard: View {
             Spacer()
             Button(action: onStart) {
                 HStack(spacing: 6) {
-                    Text("Start").font(.system(size: 14, weight: .bold))
+                    Text("Start").pulseStyle(.rowName)
                     Image(systemName: "arrow.right")
                 }
                 .foregroundStyle(theme.bg)

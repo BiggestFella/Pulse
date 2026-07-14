@@ -82,8 +82,9 @@ struct SetLockupView: View {
                 Text(isFailure ? "∞" : "\(state.targetReps ?? 0)")
                     .font(.laNumeral(30))
                     .foregroundStyle(theme.ink)
+                // `targetWeight` is canonical kg; render in the user's unit (BAK-239).
                 if !isFailure, let w = state.targetWeight, w > 0 {
-                    Text("\(Int(w)) KG")
+                    Text("\(state.unit.numeral(fromKg: w)) \(state.unit.suffix.uppercased())")
                         .font(.laLabel(11))
                         .foregroundStyle(theme.inkSoft)
                 } else if isFailure {
@@ -138,7 +139,9 @@ struct UpNextView: View {
 
     private var nextDetail: String {
         let reps = state.nextReps.map(String.init) ?? "∞"
-        if let w = state.nextWeight, w > 0 { return "\(reps) × \(Int(w)) KG" }
+        if let w = state.nextWeight, w > 0 {
+            return "\(reps) × \(state.unit.numeral(fromKg: w)) \(state.unit.suffix.uppercased())"
+        }
         return reps
     }
 }

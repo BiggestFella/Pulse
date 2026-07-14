@@ -23,14 +23,14 @@ struct WorkoutDetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 Text(model.title)
-                    .font(.system(size: 28, weight: .bold))
+                    .pulseStyle(.h2)
                     .foregroundStyle(theme.ink)
                     .accessibilityIdentifier("workoutDetail.title")
-                    .padding(.top, 8)
+                    .padding(.top, theme.spacing[1])
 
-                content.padding(.top, 14)
+                content.padding(.top, theme.spacing[4])
             }
-            .padding(.horizontal, 18).padding(.top, 8)
+            .padding(.horizontal, theme.spacing[5]).padding(.top, theme.spacing[1])
             .padding(.bottom, 96)   // room for the sticky Start button
         }
         .background(theme.bg.ignoresSafeArea())
@@ -60,7 +60,7 @@ struct WorkoutDetailView: View {
                 .accessibilityIdentifier("workoutDetail.loading")
         case .error:
             Text("Couldn't load this workout.")
-                .font(.system(size: 15)).foregroundStyle(theme.inkSoft)
+                .pulseStyle(.body).foregroundStyle(theme.inkSoft)
                 .frame(maxWidth: .infinity).padding(.top, 40)
                 .accessibilityIdentifier("workoutDetail.error")
         case .loaded:
@@ -70,20 +70,20 @@ struct WorkoutDetailView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(row.variationName.isEmpty ? row.exerciseName
                                                         : "\(row.exerciseName) · \(row.variationName)")
-                            .font(.system(size: 16, weight: .semibold))
+                            .pulseStyle(.rowTitle)
                             .foregroundStyle(theme.ink)
                         Text(row.setSummary)
-                            .font(.system(size: 13, weight: .medium))
+                            .pulseStyle(.captionEmphasis)
                             .foregroundStyle(theme.inkSoft)
                         if let tempo = row.tempo {
                             Text("TEMPO \(tempo)")
-                                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                .pulseStyle(.monoLabelEmphasis)
                                 .tracking(1)
                                 .foregroundStyle(theme.accent2)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, 12).padding(.horizontal, 14)
+                    .padding(.vertical, theme.spacing[3]).padding(.horizontal, theme.spacing[4])
                     .background(theme.surface, in: RoundedRectangle(cornerRadius: 14))
                     .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(theme.inkFaint, lineWidth: 1.5))
                     .accessibilityIdentifier("workoutDetail.row.\(row.exerciseName)")
@@ -103,10 +103,10 @@ struct WorkoutDetailView: View {
 
             if model.loadState == .loaded && !model.canStart {
                 Text("This workout has no exercises yet.")
-                    .font(.system(size: 12, weight: .medium)).foregroundStyle(theme.inkSoft)
+                    .pulseStyle(.footnote).foregroundStyle(theme.inkSoft)
             }
         }
-        .padding(.horizontal, 18).padding(.vertical, 12)
+        .padding(.horizontal, theme.spacing[5]).padding(.vertical, theme.spacing[3])
         .background(.ultraThinMaterial)
     }
 }

@@ -24,7 +24,7 @@ struct TempoPickerSheet: View {
                 presets
                 custom
                 Text("Concentric 0 = explosive (X). Order: eccentric · pause · concentric · pause.")
-                    .font(.system(size: 12)).foregroundStyle(theme.inkSoft)
+                    .pulseStyle(.footnote).foregroundStyle(theme.inkSoft)
                 actions
             }
             .padding(.bottom, theme.spacing[6])
@@ -58,7 +58,7 @@ struct TempoPickerSheet: View {
                 stepper("PAUSE", id: "pauseTop", value: $draft.pauseTop)
             }
             Text("Preview: \(draft.display)")
-                .font(.system(.subheadline, design: .monospaced))
+                .pulseStyle(.monoValueLG)
                 .foregroundStyle(theme.ink)
                 .accessibilityIdentifier("tempo.preview")
         }
@@ -69,7 +69,7 @@ struct TempoPickerSheet: View {
             StatLabel(label)
             Stepper(value: value, in: 0...9) {
                 Text("\(value.wrappedValue)")
-                    .font(.system(.title3, design: .monospaced))
+                    .pulseStyle(.monoNumeral)
                     .foregroundStyle(theme.ink)
             }
             .labelsHidden()
@@ -81,7 +81,7 @@ struct TempoPickerSheet: View {
         HStack {
             Button { onPick(nil); dismiss() } label: {
                 Text("Clear tempo")
-                    .font(.system(size: 14, weight: .semibold))
+                    .pulseStyle(.rowName)
                     .foregroundStyle(theme.accent2)
             }
             .buttonStyle(.plain)

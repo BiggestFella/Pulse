@@ -26,7 +26,7 @@ struct CreateWizardView: View {
             }
             if let createError = model.createError {
                 Text(createError)
-                    .font(.system(size: 13, weight: .medium))
+                    .pulseStyle(.captionEmphasis)
                     .foregroundStyle(theme.accent2)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, theme.spacing[5])
@@ -66,9 +66,9 @@ struct CreateWizardView: View {
     private var nameStep: some View {
         VStack(alignment: .leading, spacing: theme.spacing[3]) {
             Text("Name your workout")
-                .font(.system(size: 24, weight: .heavy)).foregroundStyle(theme.ink)
+                .pulseStyle(.h3).foregroundStyle(theme.ink)
             TextField("Workout name", text: $model.name)
-                .font(.system(size: 28, weight: .bold)).foregroundStyle(theme.ink)
+                .pulseStyle(.h2).foregroundStyle(theme.ink)
                 .accessibilityIdentifier("wizard.name")
         }
     }
@@ -76,9 +76,9 @@ struct CreateWizardView: View {
     private var targetsStep: some View {
         VStack(alignment: .leading, spacing: theme.spacing[3]) {
             Text("What does it target?")
-                .font(.system(size: 24, weight: .heavy)).foregroundStyle(theme.ink)
+                .pulseStyle(.h3).foregroundStyle(theme.ink)
             Text("Optional — the muscle groups this workout hits.")
-                .font(.system(size: 14)).foregroundStyle(theme.inkSoft)
+                .pulseStyle(.sub).foregroundStyle(theme.inkSoft)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: theme.spacing[1]) {
                     ForEach(MuscleGroup.allCases) { m in
@@ -94,9 +94,9 @@ struct CreateWizardView: View {
     private var scheduleStep: some View {
         VStack(alignment: .leading, spacing: theme.spacing[3]) {
             Text("When do you train it?")
-                .font(.system(size: 24, weight: .heavy)).foregroundStyle(theme.ink)
+                .pulseStyle(.h3).foregroundStyle(theme.ink)
             Text("Optional — pick recurring weekdays. You can also schedule specific dates later.")
-                .font(.system(size: 14)).foregroundStyle(theme.inkSoft)
+                .pulseStyle(.sub).foregroundStyle(theme.inkSoft)
             let dayLabels = ["M", "T", "W", "T", "F", "S", "S"]
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
@@ -113,7 +113,7 @@ struct CreateWizardView: View {
     private var folderStep: some View {
         VStack(alignment: .leading, spacing: theme.spacing[3]) {
             Text("Where should it live?")
-                .font(.system(size: 24, weight: .heavy)).foregroundStyle(theme.ink)
+                .pulseStyle(.h3).foregroundStyle(theme.ink)
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(model.folderOptions) { opt in
                     Button { model.folderID = opt.id } label: {
@@ -127,7 +127,7 @@ struct CreateWizardView: View {
                             }
                         }
                         .padding(.leading, CGFloat(opt.depth) * 16)
-                        .padding(.vertical, 10)
+                        .padding(.vertical, theme.spacing[2])
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)

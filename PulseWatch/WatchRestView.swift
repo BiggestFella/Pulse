@@ -15,7 +15,7 @@ struct WatchRestView: View {
                         .trim(from: 0, to: fraction)
                         .stroke(.tint, style: StrokeStyle(lineWidth: 7, lineCap: .round))
                         .rotationEffect(.degrees(-90))
-                    Text(timeString(remaining)).font(.system(size: 30, weight: .bold))
+                    Text(RestClock.timeString(remaining)).font(.system(size: 30, weight: .bold))
                 }
                 .frame(width: 92, height: 92)
 
@@ -31,6 +31,7 @@ struct WatchRestView: View {
                         .font(.system(.caption2, design: .monospaced))
                         .foregroundStyle(.secondary).lineLimit(1)
                 }
+                WatchMetricsStrip(metrics: model.metrics)
             }
             .padding(.horizontal, 4)
         }
@@ -40,9 +41,5 @@ struct WatchRestView: View {
         Button(label, action: action)
             .font(.system(.caption2, design: .monospaced))
             .buttonStyle(.bordered)
-    }
-
-    private func timeString(_ t: TimeInterval) -> String {
-        let s = Int(t.rounded()); return String(format: "%d:%02d", s / 60, s % 60)
     }
 }

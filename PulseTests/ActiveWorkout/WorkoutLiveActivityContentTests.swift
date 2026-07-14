@@ -1,6 +1,7 @@
 import XCTest
 @testable import Pulse
 
+@MainActor
 final class WorkoutLiveActivityContentTests: XCTestCase {
     private func makeModel() -> ActiveWorkoutModel {
         let m = ActiveWorkoutModel(exerciseRepo: MockSwapAlternativesRepository(),
@@ -24,7 +25,7 @@ final class WorkoutLiveActivityContentTests: XCTestCase {
         XCTAssertEqual(s.setTypeLabel, "WORKING")
         XCTAssertTrue(s.isFilledChip)
         XCTAssertEqual(s.targetReps, 12)
-        XCTAssertEqual(s.targetWeight, 60)
+        XCTAssertEqual(s.targetWeight, 0)   // no history loaded → weight hidden (BAK-185)
         XCTAssertEqual(s.completedSets, 1)
         XCTAssertEqual(s.totalStepCount, 11)
     }
@@ -50,7 +51,18 @@ final class WorkoutLiveActivityContentTests: XCTestCase {
         let s = WorkoutLiveActivityContent.make(from: m, palette: .coastal)
         XCTAssertEqual(s.setTypeLabel, "DROP SET")
         XCTAssertEqual(s.targetReps, 10)
-        XCTAssertEqual(s.targetWeight, 28)
+        XCTAssertEqual(s.targetWeight, 0)   // no history loaded → weight hidden (BAK-185)
+    }
+
+    // BAK-185 — once history is loaded, the target weight is the exercise's last
+    // logged working weight (via the model's cache), never the sample table.
+    func testTargetWeightComesFromLoadedHistory() async {
+        let m = makeModel()
+        await m.loadPRBaselines()        // MockHistoryRepository: top working = 62.5
+        m.logSet(reps: 15, weight: 60)   // log warmup → rest
+        m.afterRest()                    // advance → step1 (bench working)
+        let s = WorkoutLiveActivityContent.make(from: m, palette: .coastal)
+        XCTAssertEqual(s.targetWeight, 62.5)
     }
 
     // AC2: rest phase → restEndsAt + fraction from restTotal
@@ -85,7 +97,7 @@ final class WorkoutLiveActivityContentTests: XCTestCase {
         let s = WorkoutLiveActivityContent.make(from: m, palette: .coastal)
         XCTAssertEqual(s.setTypeLabel, "AMRAP")
         XCTAssertEqual(s.targetReps, 15)
-        XCTAssertEqual(s.targetWeight, 12)
+        XCTAssertEqual(s.targetWeight, 0)   // no history loaded → weight hidden (BAK-185)
     }
 
     // counts + theme snapshot

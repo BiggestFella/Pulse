@@ -7,6 +7,9 @@ struct ProgressionInput {
     let lastSets: [SessionSet]     // same exercise, most recent session (may be empty)
     let increment: Double          // kg step for this movement (default 2.5)
     let autoProgress: Bool
+    /// Display unit for the rationale string only — the increment math stays
+    /// canonical kg (BAK-239). Defaulted so kg-only call sites stay unchanged.
+    var unit: Units = .kg
 }
 
 /// A suggested load to pre-seed the steppers, with a short human rationale.
@@ -33,9 +36,11 @@ func suggestProgression(_ input: ProgressionInput) -> ProgressionSuggestion? {
 
     if last.reps >= input.target.reps {
         let bumped = last.weight + input.increment
-        let incLabel = WeightFormat.kgNumeral(input.increment)
+        // Display-convert the kg increment for the rationale ("+2.5 kg" / "+5.5 lb");
+        // the math above stays canonical kg (BAK-239).
+        let incLabel = WeightFormat.numeral(input.increment, unit: input.unit)
         return ProgressionSuggestion(weight: bumped, reps: input.target.reps,
-                                     rationale: "Hit all reps last time → +\(incLabel) kg")
+                                     rationale: "Hit all reps last time → +\(incLabel) \(input.unit.suffix)")
     }
 
     return ProgressionSuggestion(weight: last.weight, reps: input.target.reps,

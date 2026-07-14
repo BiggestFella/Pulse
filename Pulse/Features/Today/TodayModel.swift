@@ -30,6 +30,11 @@ final class TodayModel {
     /// Header trailing eyebrow, e.g. "3 OF 5 DONE".
     var weekProgressLabel: String { "\(doneCount) OF \(plannedCount) DONE" }
 
+    /// Mirrors `UserSettings.units` (BAK-239) — display conversion for the
+    /// Yesterday-recap volume only; all volume math stays kg. Synced by
+    /// `AppShell` (settings load + You-tab changes); applied on the next load.
+    var units: Units = .kg
+
     /// Builds the snapshot from the shared repositories (BAK-24).
     private let composer: TodaySnapshotComposer
     /// The reference "now" for this load. Captured at construction so the eyebrow,
@@ -78,7 +83,7 @@ final class TodayModel {
         let task = Task { @MainActor in
             phase = .loading
             do {
-                let s = try await composer.compose(now: now)
+                let s = try await composer.compose(now: now, units: units)
                 try Task.checkCancellation()   // superseded? leave state to the newer load
                 dateEyebrow = s.dateEyebrow
                 greetingName = s.greetingName

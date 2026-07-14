@@ -4,8 +4,11 @@ import Observation
 /// One logged session reduced to what Exercise Detail displays. Derived in the
 /// model from `WorkoutSession`/`SessionSet` via `WorkoutAnalytics` so the view
 /// stays declarative. `date` is the session start; the view formats the label.
+/// `id` is the source session's id so rows keep a stable identity across
+/// reloads instead of minting a fresh UUID each time (BAK-232).
 struct ExerciseSessionSummary: Equatable, Identifiable {
-    var id = UUID()
+    var id: WorkoutSession.ID { sessionID }
+    var sessionID: WorkoutSession.ID
     var date: Date
     var repLine: String       // e.g. "12 · 10 · 8" (counting sets only)
     var topWeight: Double     // heaviest counting set, kg (0 = bodyweight)
@@ -23,9 +26,10 @@ struct ExerciseDetailPB: Equatable {
     var date: Date
 }
 
-/// A selectable variation pill ("All" + named variations).
+/// A selectable variation pill ("All" + named variations). `id` derives from
+/// the variation so pills keep a stable identity across reloads (BAK-232).
 struct VariationOption: Equatable, Identifiable {
-    var id = UUID()
+    var id: String { variationID?.uuidString ?? "all" }
     var label: String
     var variationID: Variation.ID?   // nil for the "All" pill
 }
@@ -37,9 +41,10 @@ enum ExerciseDetailPhase: Equatable {
 
 /// Read-only Exercise Detail screen model. Composes the merged BAK-6
 /// repositories: `ExerciseRepository` (catalog), `SessionRepository`
-/// (per-exercise history → summaries), and `PRRepository` (derived PB). All
-/// weight math goes through `WorkoutAnalytics`; weight strings through
-/// `WeightFormat`. Variation pills are cosmetic in v1 (product decision Open Q1).
+/// (per-exercise history → summaries), `PRRepository` (derived PB), and
+/// `StatsRepository` (ranged e1RM trend, BAK-240). All weight math goes
+/// through `WorkoutAnalytics`; weight strings through `WeightFormat`.
+/// Variation pills are cosmetic in v1 (product decision Open Q1).
 @MainActor
 @Observable
 final class ExerciseDetailModel {
@@ -47,6 +52,7 @@ final class ExerciseDetailModel {
     private let exerciseRepo: any ExerciseRepository
     private let sessionRepo: any SessionRepository
     private let prRepo: any PRRepository
+    private let statsRepo: any StatsRepository
     private let window = 4
 
     var phase: ExerciseDetailPhase = .loading
@@ -56,14 +62,27 @@ final class ExerciseDetailModel {
     var variations: [VariationOption] = [VariationOption(label: "All", variationID: nil)]
     var selectedVariationIndex = 0
 
+    /// e1RM trend (BAK-240): per-session best est-1RM within `e1rmRange`,
+    /// oldest → newest, canonical kg. Variation pills stay cosmetic in v1
+    /// (product decision Open Q1), so the series spans all variations.
+    private(set) var e1rmSeries: [E1RMPoint] = []
+    private(set) var e1rmRange: StatRange = .defaultRange
+
+    /// Most recent in-flight series load, so a newer range selection supersedes
+    /// an older one and a slow stale response can never win (BAK-222). Same
+    /// pattern as `StatsModel.load()`.
+    private var inFlightSeriesLoad: Task<Void, Never>?
+
     init(exerciseID: Exercise.ID,
          exerciseRepo: any ExerciseRepository,
          sessionRepo: any SessionRepository,
-         prRepo: any PRRepository) {
+         prRepo: any PRRepository,
+         statsRepo: any StatsRepository) {
         self.exerciseID = exerciseID
         self.exerciseRepo = exerciseRepo
         self.sessionRepo = sessionRepo
         self.prRepo = prRepo
+        self.statsRepo = statsRepo
     }
 
     // MARK: - Derived
@@ -107,9 +126,15 @@ final class ExerciseDetailModel {
                 + ex.variations.map { VariationOption(label: $0.name, variationID: $0.id) }
             self.selectedVariationIndex = ex.variations.isEmpty ? 0 : 1
 
-            let logged = try await sessionRepo.lastSessions(forExercise: exerciseID, limit: window)
+            // The three history fetches are independent — fan out (BAK-213).
+            // The e1RM series goes through the shared supersede-guarded path so
+            // a range switch racing the initial load can't be clobbered (BAK-222).
+            async let loggedFetch = sessionRepo.lastSessions(forExercise: exerciseID, limit: window)
+            async let pbFetch = derivePB()
+            async let seriesLoad: Void = reloadE1RMSeries()
+            let (logged, pb, _) = try await (loggedFetch, pbFetch, seriesLoad)
             self.sessions = logged.map { summarize($0) }
-            self.personalBest = try await derivePB()
+            self.personalBest = pb
 
             phase = sessions.isEmpty ? .empty : .loaded
         } catch {
@@ -126,11 +151,98 @@ final class ExerciseDetailModel {
         selectedVariationIndex = index
     }
 
+    // MARK: - e1RM trend (BAK-240)
+
+    /// Switch the trend range and refetch just the series (the rest of the
+    /// screen is range-independent).
+    func selectE1RMRange(_ range: StatRange) async {
+        guard range != e1rmRange else { return }
+        e1rmRange = range
+        await reloadE1RMSeries()
+    }
+
+    /// Fetches the series for the current range, superseding any in-flight
+    /// fetch (BAK-222). A failure clears the series — the section falls back to
+    /// its "not enough data" placeholder without disturbing the screen phase.
+    private func reloadE1RMSeries() async {
+        inFlightSeriesLoad?.cancel()
+        let range = e1rmRange
+        let task = Task { @MainActor in
+            do {
+                let series = try await statsRepo.e1rmSeries(exercise: exerciseID, range: range)
+                try Task.checkCancellation()   // superseded? leave state to the newer load
+                e1rmSeries = series
+            } catch is CancellationError {
+                // A newer load took over; don't clobber its state.
+            } catch {
+                guard !Task.isCancelled else { return }
+                e1rmSeries = []
+            }
+        }
+        inFlightSeriesLoad = task
+        await task.value
+    }
+
+    /// A trend needs at least two sessions to draw.
+    var showsE1RMChart: Bool { e1rmSeries.count >= 2 }
+
+    /// Chart scaling denominator — never zero (same floor as `maxVolume`).
+    var e1rmChartMax: Double { max(1, e1rmSeries.map(\.e1rm).max() ?? 0) }
+
+    /// Normalized 0…1 bar heights, oldest → newest, for `MiniBarChart`.
+    var e1rmChartFractions: [Double] { e1rmSeries.map { $0.e1rm / e1rmChartMax } }
+
+    /// Latest session's e1RM (kg) — the section's WeightFormat caption.
+    var latestE1RM: Double? { e1rmSeries.last?.e1rm }
+
+    /// Sessions that set a new best e1RM within the series, for accent-marked
+    /// bars. Derived from the series itself (strict running max) rather than a
+    /// second `PRRepository` fetch — the fetched window already holds the data,
+    /// and the all-time PR query can't say which *sessions* were records at the
+    /// time. The first point is the baseline, never marked: the series is
+    /// range-scoped, so pre-window history may be higher.
+    var e1rmPRIndices: Set<Int> { Self.prIndices(forE1RMs: e1rmSeries.map(\.e1rm)) }
+
+    /// "UP 12% SINCE APR" / "DOWN 4% SINCE JUN" / "FLAT SINCE MAY" — first→last
+    /// delta over the visible range. nil with fewer than two points or no
+    /// positive baseline (renders nothing).
+    var e1rmDeltaText: String? {
+        guard showsE1RMChart,
+              let first = e1rmSeries.first, let last = e1rmSeries.last,
+              let pct = Self.delta(first: first.e1rm, last: last.e1rm) else { return nil }
+        let since = "SINCE \(SessionDateLabel.month(first.date))"
+        guard pct != 0 else { return "FLAT \(since)" }
+        return "\(pct > 0 ? "UP" : "DOWN") \(abs(pct))% \(since)"
+    }
+
+    /// Pure, testable delta: % change of `last` vs `first`, rounded to a whole
+    /// percent. nil when there's no positive baseline to compare against.
+    static func delta(first: Double, last: Double) -> Int? {
+        guard first > 0 else { return nil }
+        return Int((((last - first) / first) * 100).rounded())
+    }
+
+    /// Pure, testable PR marking: indices whose value strictly exceeds every
+    /// earlier value (running max). Index 0 is the baseline — never marked.
+    static func prIndices(forE1RMs values: [Double]) -> Set<Int> {
+        guard var runningMax = values.first else { return [] }
+        var out: Set<Int> = []
+        for (index, value) in values.enumerated().dropFirst() where value > runningMax {
+            out.insert(index)
+            runningMax = value
+        }
+        return out
+    }
+
     // MARK: - Derivation helpers
 
     private func clear() {
         sessions = []
         personalBest = nil
+        // Cancel any straggling series fetch so it can't repopulate the chart
+        // after the screen has moved to an error state.
+        inFlightSeriesLoad?.cancel()
+        e1rmSeries = []
     }
 
     /// Reduce a session's sets for this exercise into a display summary.
@@ -145,7 +257,8 @@ final class ExerciseDetailModel {
         }
         let topWeight = WorkoutAnalytics.topWorkingWeight(in: sets) ?? 0
         let volume = WorkoutAnalytics.volume(of: sets)
-        return ExerciseSessionSummary(date: session.startedAt, repLine: repLine,
+        return ExerciseSessionSummary(sessionID: session.id,
+                                      date: session.startedAt, repLine: repLine,
                                       topWeight: topWeight, volume: volume)
     }
 

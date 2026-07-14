@@ -28,7 +28,7 @@ struct FolderContentsSection: View {
                 }
             }
             if !programs.isEmpty {
-                StatLabel("PROGRAMS · \(programs.count)").padding(.top, 8)
+                StatLabel("PROGRAMS · \(programs.count)").padding(.top, theme.spacing[1])
                 ForEach(programs) { program in
                     LibraryProgramRow(program: program) { onOpenProgram(program) }
                         .contextMenu {
@@ -37,7 +37,7 @@ struct FolderContentsSection: View {
                 }
             }
             if !workouts.isEmpty {
-                StatLabel("WORKOUTS · \(workouts.count)").padding(.top, 8)
+                StatLabel("WORKOUTS · \(workouts.count)").padding(.top, theme.spacing[1])
                 ForEach(workouts) { workout in
                     LibraryWorkoutRow(workout: workout) { onOpenWorkout(workout) }
                         .contextMenu {

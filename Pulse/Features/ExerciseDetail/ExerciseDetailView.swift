@@ -1,23 +1,27 @@
 import SwiftUI
 
 /// Read-only Exercise Detail screen (`exdetail:<id>`). Header + variation pills,
-/// a Personal Best accent card, a 4-bar volume mini-chart, and the last-4
-/// session rows. All color/spacing/radii/type from `Theme`/`PulseFont`.
+/// a Personal Best accent card, a ranged e1RM trend chart (BAK-240), a 4-bar
+/// volume mini-chart, and the last-4 session rows. All color/spacing/radii/type
+/// from `Theme`/`PulseFont`.
 struct ExerciseDetailView: View {
     @Environment(Theme.self) private var theme
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.weightUnit) private var weightUnit
     @State private var model: ExerciseDetailModel
     @State private var showsCalculator = false
 
     init(exerciseID: Exercise.ID,
          exerciseRepo: any ExerciseRepository,
          sessionRepo: any SessionRepository,
-         prRepo: any PRRepository) {
+         prRepo: any PRRepository,
+         statsRepo: any StatsRepository) {
         _model = State(initialValue: ExerciseDetailModel(
             exerciseID: exerciseID,
             exerciseRepo: exerciseRepo,
             sessionRepo: sessionRepo,
-            prRepo: prRepo))
+            prRepo: prRepo,
+            statsRepo: statsRepo))
     }
 
     var body: some View {
@@ -42,7 +46,7 @@ struct ExerciseDetailView: View {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Button("1RM") { showsCalculator = true }
-                    .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                    .pulseStyle(.monoChip)
                     .foregroundStyle(theme.accent)
                     .accessibilityIdentifier("exdetail.calc")
             }
@@ -50,9 +54,9 @@ struct ExerciseDetailView: View {
         .task { await model.load() }
         .pulseSheet(isPresented: $showsCalculator, eyebrow: "WHAT-IF", title: "1RM calculator.") {
             if let pb = model.personalBest {
-                OneRepMaxCalculatorSheet(weight: pb.topWeight, reps: pb.reps)
+                OneRepMaxCalculatorSheet(weight: pb.topWeight, reps: pb.reps, unit: weightUnit)
             } else {
-                OneRepMaxCalculatorSheet()
+                OneRepMaxCalculatorSheet(unit: weightUnit)
             }
         }
     }
@@ -111,11 +115,11 @@ struct ExerciseDetailView: View {
         case .error(let message):
             VStack(spacing: theme.spacing[2]) {
                 Text(message)
-                    .font(.system(size: 14))
+                    .pulseStyle(.sub)
                     .foregroundStyle(theme.ink)
                     .multilineTextAlignment(.center)
                 Button("Retry") { Task { await model.retry() } }
-                    .font(.system(size: 14, weight: .semibold))
+                    .pulseStyle(.rowName)
                     .foregroundStyle(theme.accent)
                     .accessibilityIdentifier("exdetail.retry")
             }
@@ -126,6 +130,7 @@ struct ExerciseDetailView: View {
             emptyState
         case .loaded:
             if model.showsPersonalBest { personalBestCard }
+            e1rmTrendSection
             volumeChart
             sessionsList
         }
@@ -133,7 +138,7 @@ struct ExerciseDetailView: View {
 
     private var emptyState: some View {
         Text("No sessions logged yet")
-            .font(.system(size: 14))
+            .pulseStyle(.sub)
             .foregroundStyle(theme.inkSoft)
             .frame(maxWidth: .infinity, alignment: .center)
             .padding(.vertical, theme.spacing[6])
@@ -147,12 +152,12 @@ struct ExerciseDetailView: View {
             // On the accent-filled card all small highlight text uses `onAccent`,
             // never `accent2` (design rule).
             VStack(alignment: .leading, spacing: theme.spacing[1]) {
-                Lockup(value: WeightFormat.kgNumeral(pb.topWeight),
+                Lockup(value: WeightFormat.numeral(pb.topWeight, unit: weightUnit),
                        top: "PERSONAL BEST",
-                       bottom: "kg ·\ntop set.",
+                       bottom: "\(weightUnit.suffix) ·\ntop set.",
                        size: 72,
                        topColor: theme.onAccent.opacity(0.85))
-                Text("EST. 1RM · \(WeightFormat.kg(pb.estimatedOneRepMax))")
+                Text("EST. 1RM · \(WeightFormat.weight(pb.estimatedOneRepMax, unit: weightUnit))")
                     .pulseStyle(.eyebrow)
                     .foregroundStyle(theme.onAccent.opacity(0.85))
                     .accessibilityIdentifier("exdetail.pb.est1rm")
@@ -167,6 +172,66 @@ struct ExerciseDetailView: View {
                     .padding(theme.spacing[4])
             }
             .accessibilityIdentifier("exdetail.pbCard")
+        }
+    }
+
+    // MARK: - e1RM trend (BAK-240)
+
+    private var e1rmTrendSection: some View {
+        VStack(alignment: .leading, spacing: theme.spacing[1]) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("EST. 1RM TREND")
+                    .pulseStyle(.eyebrow)
+                    .foregroundStyle(theme.inkSoft)
+                Spacer()
+                if let delta = model.e1rmDeltaText {
+                    Text(delta)
+                        .pulseStyle(.eyebrow)
+                        .foregroundStyle(theme.accent2)
+                        .accessibilityIdentifier("exdetail.e1rm.delta")
+                }
+            }
+            if model.showsE1RMChart {
+                // PR sessions (new best e1RM within the range) get the accent2 bar.
+                MiniBarChart(fractions: model.e1rmChartFractions,
+                             height: 56,
+                             emphasizedIndices: model.e1rmPRIndices)
+                    .accessibilityIdentifier("exdetail.e1rmChart")
+                if let latest = model.latestE1RM {
+                    Text("LATEST · \(WeightFormat.weight(latest, unit: weightUnit).uppercased())")
+                        .pulseStyle(.eyebrow)
+                        .foregroundStyle(theme.inkSoft)
+                        .accessibilityIdentifier("exdetail.e1rm.latest")
+                }
+            } else {
+                Text("Not enough sessions in this range")
+                    .pulseStyle(.sub)
+                    .foregroundStyle(theme.inkSoft)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.vertical, theme.spacing[3])
+                    .accessibilityIdentifier("exdetail.e1rm.empty")
+            }
+            e1rmRangeChips
+        }
+        // `.contain` keeps the section queryable by its own id while leaving the
+        // chart / delta / empty placeholder / range chips individually
+        // addressable — without it SwiftUI propagates the container id onto the
+        // children, clobbering their identifiers (BAK-25).
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("exdetail.e1rmTrend")
+    }
+
+    /// Same chip row pattern as Stats (`FilterChip` + `StatRange.displayOrder`).
+    private var e1rmRangeChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: theme.spacing[1]) {
+                ForEach(StatRange.displayOrder, id: \.self) { range in
+                    FilterChip(label: range.chipLabel, isOn: range == model.e1rmRange) {
+                        Task { await model.selectE1RMRange(range) }
+                    }
+                    .accessibilityIdentifier("exdetail.range.\(range.chipLabel)")
+                }
+            }
         }
     }
 
@@ -215,10 +280,10 @@ struct ExerciseDetailView: View {
             }
             Spacer()
             VStack(alignment: .trailing, spacing: 2) {
-                Text(session.topWeight > 0 ? WeightFormat.kgNumeral(session.topWeight) : "BW")
+                Text(session.topWeight > 0 ? WeightFormat.numeral(session.topWeight, unit: weightUnit) : "BW")
                     .font(PulseFont.oswald("Oswald-Bold", size: 20))
                     .foregroundStyle(first ? theme.accent : theme.ink)
-                Text("\(WeightFormat.volume(session.volume)) VOL")
+                Text("\(WeightFormat.volume(session.volume, unit: weightUnit)) VOL")
                     .pulseStyle(.rowSub)
                     .foregroundStyle(theme.inkSoft)
             }
@@ -237,7 +302,8 @@ struct ExerciseDetailView: View {
         ExerciseDetailView(exerciseID: bench.id,
                            exerciseRepo: InMemoryExerciseRepository(store: store),
                            sessionRepo: InMemorySessionRepository(store: store),
-                           prRepo: InMemoryPRRepository(store: store))
+                           prRepo: InMemoryPRRepository(store: store),
+                           statsRepo: InMemoryStatsRepository(store: store))
     }
     .environment(Theme())
 }
@@ -251,7 +317,8 @@ struct ExerciseDetailView: View {
         ExerciseDetailView(exerciseID: lonely.id,
                            exerciseRepo: InMemoryExerciseRepository(store: store),
                            sessionRepo: InMemorySessionRepository(store: store),
-                           prRepo: InMemoryPRRepository(store: store))
+                           prRepo: InMemoryPRRepository(store: store),
+                           statsRepo: InMemoryStatsRepository(store: store))
     }
     .environment(Theme())
 }

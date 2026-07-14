@@ -8,6 +8,11 @@ struct ExerciseSelection: Equatable {
     var variationID: Variation.ID?
 }
 
+/// Main-actor isolated: the whole session engine is observed UI state, and its
+/// async loaders (`attemptSave`, `loadCatalog`, `loadPRBaselines`,
+/// `loadSuggestion`) mutate that state — without the annotation they'd hop to
+/// the global executor and race the main-thread mutations (BAK-208).
+@MainActor
 @Observable
 final class ActiveWorkoutModel {
     enum Phase { case pre, active, rest, summary }
@@ -25,9 +30,14 @@ final class ActiveWorkoutModel {
     private let historyRepo: HistoryRepository
     private let sessionWriter: SessionWriter
     private let restCue: RestCuePlaying
+    private let restNotifier: RestEndNotificationScheduling
 
     // session state
-    private(set) var workout: Workout = ActiveWorkoutSample.workout
+    /// Empty placeholder until `startWorkout` provides the real workout —
+    /// `isActive` gates every entry into the flow, so it is never rendered.
+    /// (Was `ActiveWorkoutSample.workout`; the sample must never reach
+    /// production state — BAK-185.)
+    private(set) var workout = Workout(name: "", order: 0, exercises: [])
     private(set) var steps: [WorkoutStep] = []
     private(set) var phase: Phase = .pre
     private(set) var stepIdx: Int = 0
@@ -66,28 +76,47 @@ final class ActiveWorkoutModel {
     // baseline est-1RM per exercise for PR detection (loaded from history)
     private var prBaseline: [Exercise.ID: Double] = [:]
 
+    /// Last logged working weight per exercise, cached from the same history
+    /// fetches that drive the PR baselines and step suggestions. The weight seeds
+    /// fall back to this — never to the `ActiveWorkoutSample` table, whose
+    /// fictitious weights leaked into real history via the watch log path (BAK-185).
+    private var lastWorkingWeights: [Exercise.ID: Double] = [:]
+
     // progression
     /// Mirrors `UserSettings.autoProgressWeight`. Default true so existing call
     /// sites compile; `AppShell` seeds the default at init and overwrites it with
     /// the user's persisted value once async settings load (BAK-44). Read per-step
     /// in `suggestion(forStep:history:)`, so a late update takes effect.
     var autoProgress: Bool
+    /// Mirrors `UserSettings.units` (BAK-239). Display/input conversion only —
+    /// every weight in this engine (seeds, logged sets, baselines, snapshots)
+    /// stays canonical kg. `AppShell` seeds it once settings load and keeps it
+    /// in sync when the You tab changes the preference.
+    var units: Units = .kg
     /// Default kg increment for v1 (single value; per-movement is an Open Question).
     private let progressionIncrement: Double = 2.5
     /// Suggestion for the current step, loaded async from history. `nil` until
     /// loaded or when no suggestion applies (no history / non-working set).
+    /// Lifecycle is owned by the model (BAK-229): every step change clears it
+    /// *synchronously* (before any sync snapshot can be built) and kicks a
+    /// reload — the view only awaits the load to seed its steppers.
     private(set) var currentSuggestion: ProgressionSuggestion?
+    /// In-flight suggestion reload for the current step; superseded (cancelled
+    /// and replaced) on every step change.
+    private var suggestionTask: Task<Void, Never>?
 
     init(exerciseRepo: SwapCatalogProviding,
          historyRepo: HistoryRepository,
          sessionWriter: SessionWriter,
          restCue: RestCuePlaying = NoopRestCueService(),
+         restNotifier: RestEndNotificationScheduling = NoopRestEndNotificationScheduler(),
          soundOnRestEnd: Bool = true,
          autoProgress: Bool = true) {
         self.exerciseRepo = exerciseRepo
         self.historyRepo = historyRepo
         self.sessionWriter = sessionWriter
         self.restCue = restCue
+        self.restNotifier = restNotifier
         self.soundOnRestEnd = soundOnRestEnd
         self.autoProgress = autoProgress
     }
@@ -95,8 +124,14 @@ final class ActiveWorkoutModel {
     // MARK: - lifecycle
 
     func startWorkout(_ w: Workout) {
+        // An exercise-less (or all-sets-empty) workout has no steps to run, and
+        // `currentStep` force-indexes `steps` — starting would crash from any of
+        // the unguarded entry points (Today hero, Plan tab, widget deep link).
+        // Guard once here so every caller is covered (BAK-220).
+        let builtSteps = buildSteps(w)
+        guard !w.exercises.isEmpty, !builtSteps.isEmpty else { return }
         workout = w
-        steps = buildSteps(w)
+        steps = builtSteps
         phase = .pre
         stepIdx = 0
         doneSteps = []
@@ -108,7 +143,10 @@ final class ActiveWorkoutModel {
         activeSheet = nil
         saveState = .idle
         pendingSession = nil
+        suggestionTask?.cancel()
+        suggestionTask = nil
         currentSuggestion = nil
+        lastWorkingWeights = [:]
     }
 
     func beginSets() { phase = .active }
@@ -117,6 +155,16 @@ final class ActiveWorkoutModel {
         isActive = false
         phase = .pre
         activeSheet = nil
+        suggestionTask?.cancel()
+        // Safety net: abandoning mid-rest (back button, save success during
+        // rest) must still hand the audio session back so other apps' audio
+        // isn't left ducked (BAK-230). Idle-guarded in the service, so a cue
+        // that is still sounding finishes and deactivates itself.
+        restCue.teardown()
+        // Same safety net for the pending rest-end notification (BAK-237):
+        // abandoning mid-rest must not leave a "Rest over" banner to fire
+        // after the session is gone.
+        restNotifier.schedule(restEndsAt: nil, now: .now)
     }
 
     /// Persists the finished session (sets stamped with their variation). On
@@ -125,8 +173,8 @@ final class ActiveWorkoutModel {
     /// is never silently dropped (BAK-31). Called from the summary's Done button.
     func finishAndSave(now: Date = .now) async {
         let sets = loggedSets.values.sorted { $0.order < $1.order }
-        pendingSession = WorkoutSession(workoutID: workout.id, startedAt: startedAt,
-                                        endedAt: now, sets: sets)
+        pendingSession = WorkoutSession(workoutID: workout.id, workoutName: workout.name,
+                                        startedAt: startedAt, endedAt: now, sets: sets)
         await attemptSave()
     }
 
@@ -177,6 +225,7 @@ final class ActiveWorkoutModel {
         } else {
             stepIdx += 1
             phase = .active
+            reloadSuggestion()
         }
     }
 
@@ -188,27 +237,51 @@ final class ActiveWorkoutModel {
         let ended = remainingRest(now: now) <= 0
         if ended, soundOnRestEnd { restCue.end() }
         restCue.teardown()
+        // Rest is over in-app (natural finish or Skip): the pending rest-end
+        // notification is stale either way — the chime just played (or Skip
+        // made the cue moot) — so clear it (BAK-237). The scheduler's
+        // `willPresent` suppression covers the fire-vs-cancel race at 0.
+        restNotifier.schedule(restEndsAt: nil, now: now)
         stepIdx = min(stepIdx + 1, steps.count - 1)
         restEndsAt = nil
         phase = .active
+        reloadSuggestion()
     }
 
-    /// Skip the current set without logging it. Same advance/clamp as afterRest.
+    /// Skip the current set without logging it. On the final step there is
+    /// nothing left to advance to, so Skip finishes into the summary (mirroring
+    /// logSet's last-step transition) instead of clamping into a dead end where
+    /// the button appears broken (BAK-219). Reaches here from the in-app footer
+    /// button and the watch's `.skipSet` command alike.
     func skipSet() {
-        stepIdx = min(stepIdx + 1, steps.count - 1)
+        guard !steps.isEmpty else { return }
+        if stepIdx == steps.count - 1 {
+            phase = .summary
+            return
+        }
+        stepIdx += 1
         phase = .active
+        reloadSuggestion()
     }
 
     private func startRest(now: Date) {
         restEndsAt = now.addingTimeInterval(restTotal)
         didWarn = false
         restCue.prepare()
+        // BAK-237: when the app leaves the foreground, `RestView`'s
+        // TimelineView stops ticking (BAK-209), so `afterRest` never fires and
+        // the chime can't play — a local notification at `restEndsAt` cues a
+        // locked/pocketed phone instead. Gated like the other cues: sound off
+        // means no cues at all (the rest ring still advances).
+        if soundOnRestEnd { restNotifier.schedule(restEndsAt: restEndsAt, now: now) }
     }
 
-    /// Called every `TimelineView` tick while resting. Computes remaining time,
-    /// fires the warn cue once at <= 10s and the end transition at <= 0, and
-    /// returns the remaining seconds for the view. Edge-triggering lives here
-    /// (not the view) so the 0.2s cadence and stray ticks can't double-fire.
+    /// Driven from `RestView`'s `onChange(of: context.date)` on every timeline
+    /// tick while resting — never from inside body evaluation (BAK-209).
+    /// Computes remaining time, fires the warn cue once at <= 10s and the end
+    /// transition at <= 0, and returns the remaining seconds. Edge-triggering
+    /// lives here (not the view) so the 0.2s cadence and stray ticks can't
+    /// double-fire.
     @discardableResult
     func tick(now: Date = .now) -> TimeInterval {
         let remaining = remainingRest(now: now)
@@ -230,11 +303,13 @@ final class ActiveWorkoutModel {
         // Re-arm the warn if the adjustment pushed us back above the warn window,
         // so a later descent through 10s warns again.
         if newRemaining > 10 { didWarn = false }
+        // Keep the background notification aligned with the adjusted end
+        // (BAK-237) — schedule() replaces the pending request wholesale.
+        if soundOnRestEnd { restNotifier.schedule(restEndsAt: restEndsAt, now: now) }
     }
 
     func remainingRest(now: Date = .now) -> TimeInterval {
-        guard let end = restEndsAt else { return 0 }
-        return max(0, end.timeIntervalSince(now))
+        RestClock.remaining(endsAt: restEndsAt, now: now)
     }
 
     // MARK: - jump / swap
@@ -245,12 +320,14 @@ final class ActiveWorkoutModel {
         stepIdx = target
         phase = .active
         activeSheet = nil
+        reloadSuggestion()
     }
 
     func swap(exerciseIndex exIdx: Int, to alt: Exercise, variationID: Variation.ID? = nil) {
         swaps[exIdx] = ExerciseSelection(exercise: alt,
                                          variationID: variationID ?? alt.defaultVariationID)
         activeSheet = nil
+        reloadSuggestion()   // the displayed exercise (and its history) changed
     }
 
     /// Swap to a catalog exercise chosen in the picker. Resolves the id against the
@@ -301,6 +378,7 @@ final class ActiveWorkoutModel {
     /// when the flow appears.
     func loadPRBaselines() async {
         var base: [Exercise.ID: Double] = [:]
+        var weights: [Exercise.ID: Double] = [:]
         // Key by the displayed (swapped-in) exercise so a swapped slot's PR is judged
         // against that exercise's history, not the planned one (BAK-81). Re-run when
         // `swaps` changes.
@@ -308,22 +386,28 @@ final class ActiveWorkoutModel {
             let id = displayedExercise(forExercise: idx).id
             let prior = (try? await historyRepo.recentSets(exerciseID: id)) ?? []
             if let best = bestEpley(in: prior) { base[id] = best }
+            if let top = Self.topWorkingWeight(in: prior) { weights[id] = top }
         }
         prBaseline = base
+        lastWorkingWeights.merge(weights) { _, new in new }
     }
 
     // MARK: - progression
 
     /// Pick the prior `SessionSet` that best represents "last time" for a given
-    /// planned set index: prefer the working set logged at the same `order`,
-    /// else fall back to the heaviest working set in the slice. Returns the
-    /// chosen set in a single-element array shaped for `ProgressionInput`.
+    /// working-set slot: sort the working sets by their logged `order` and match
+    /// positionally, else fall back to the heaviest working set in the slice.
+    /// `logSet` stamps `order` with the *global* step index across the whole
+    /// workout, so the stored value only means anything as a sort key — never
+    /// compare it against a per-exercise index (BAK-207). Returns the chosen
+    /// set in a single-element array shaped for `ProgressionInput`.
     /// Pure + internal so it can be unit-tested without async/history.
     func matchingLastSets(_ history: [SessionSet], setIndex: Int) -> [SessionSet] {
         let working = history.filter { $0.type == .working }
+            .sorted { $0.order < $1.order }
         guard !working.isEmpty else { return [] }
-        if let atIndex = working.first(where: { $0.order == setIndex }) {
-            return [atIndex]
+        if working.indices.contains(setIndex) {
+            return [working[setIndex]]
         }
         if let top = working.max(by: { $0.weight < $1.weight }) {
             return [top]
@@ -339,15 +423,20 @@ final class ActiveWorkoutModel {
         guard step.setIdx < ex.sets.count else { return nil }
         let spec = ex.sets[step.setIdx]
         guard spec.type == .working else { return nil }  // suggestions are working-set only
-        let last = matchingLastSets(history, setIndex: step.setIdx)
+        // Slot key = this set's position among the exercise's planned *working*
+        // sets, to line up with `matchingLastSets`' positional read (a warmup
+        // ahead of the working sets must not shift the slot — BAK-207).
+        let workingSlot = ex.sets[..<step.setIdx].filter { $0.type == .working }.count
+        let last = matchingLastSets(history, setIndex: workingSlot)
         return suggestProgression(ProgressionInput(target: spec,
                                                    lastSets: last,
                                                    increment: progressionIncrement,
-                                                   autoProgress: autoProgress))
+                                                   autoProgress: autoProgress,
+                                                   unit: units))
     }
 
     /// Fetch history for the step's exercise and cache the resulting suggestion.
-    /// Call this when the active set appears / the step changes.
+    /// Kicked off by `reloadSuggestion()` on every step change (BAK-229).
     func loadSuggestion(forStepIndex i: Int) async {
         guard steps.indices.contains(i) else { currentSuggestion = nil; return }
         let step = steps[i]
@@ -355,7 +444,33 @@ final class ActiveWorkoutModel {
         // (reps/type) still comes from the planned slot in `suggestion(forStep:)`.
         let exID = displayedExercise(forExercise: step.exIdx).id
         let history = (try? await historyRepo.recentSets(exerciseID: exID)) ?? []
+        // The step moved on (or this load was superseded by a newer reload)
+        // while the fetch was in flight — the result belongs to a step we've
+        // left, and writing it would resurrect exactly the stale-suggestion
+        // race the synchronous clear prevents (BAK-229).
+        guard i == stepIdx, !Task.isCancelled else { return }
+        if let top = Self.topWorkingWeight(in: history) { lastWorkingWeights[exID] = top }
         currentSuggestion = suggestion(forStep: step, history: history)
+    }
+
+    /// The step (or its displayed exercise) changed: the old suggestion must
+    /// never leak into the new step's seeds or a sync snapshot built in the
+    /// same turn — `WatchSyncBridge.sync()` runs synchronously inside the
+    /// step-change `onChange` — so clear it synchronously, then reload for the
+    /// new step (BAK-229).
+    private func reloadSuggestion() {
+        currentSuggestion = nil
+        suggestionTask?.cancel()
+        let target = stepIdx   // capture now; loadSuggestion re-checks on landing
+        suggestionTask = Task { await self.loadSuggestion(forStepIndex: target) }
+    }
+
+    /// Await the current step's suggestion (starting a load if none is in
+    /// flight). Lets `ActiveSetView` seed its steppers after the async load
+    /// completes without owning the suggestion lifecycle (BAK-229).
+    func awaitSuggestion() async {
+        if suggestionTask == nil { reloadSuggestion() }
+        await suggestionTask?.value
     }
 
     // MARK: - derived UI state
@@ -422,19 +537,42 @@ final class ActiveWorkoutModel {
     }
 
     /// Stepper seeds (kg) — prefer the loaded progression suggestion, else the
-    /// planned `SetSpec` / sample weight as before.
+    /// set's planned weight target, else the exercise's last logged working
+    /// weight (see `plannedWeight(forStepIndex:)` for the full order — BAK-235).
     var seedReps: Int { currentSuggestion?.reps ?? (currentSet?.reps ?? 0) }
-    var seedWeight: Double {
-        currentSuggestion?.weight
-            ?? ActiveWorkoutSample.plannedWeight(exIdx: currentStep.exIdx, setIdx: currentStep.setIdx)
-    }
+    var seedWeight: Double { plannedWeight(forStepIndex: stepIdx) }
 
-    /// Planned weight (kg) for an arbitrary step index — generalises `seedWeight`
+    /// Weight seed (kg) for an arbitrary step index — generalises `seedWeight`
     /// (current step only) so the Live Activity projection can read the next step too.
+    /// Preference order: the loaded suggestion (current step) → the slot's planned
+    /// weight target (`SetSpec.weight`, BAK-235) → a working set already logged this
+    /// session → the cached history weight → 0 for a never-logged exercise. Never the
+    /// `ActiveWorkoutSample` table, which wrote fictitious weights into real history
+    /// (BAK-185). The planned target is skipped when the slot's *exercise* was
+    /// swapped — a target prescribed for bench means nothing on the swapped-in
+    /// dumbbell press; the swapped exercise's own session/history weights apply.
     func plannedWeight(forStepIndex i: Int) -> Double {
         guard steps.indices.contains(i) else { return 0 }
-        let s = steps[i]
-        return ActiveWorkoutSample.plannedWeight(exIdx: s.exIdx, setIdx: s.setIdx)
+        if i == stepIdx, let suggested = currentSuggestion?.weight { return suggested }
+        let step = steps[i]
+        if !isExerciseSwapped(step.exIdx) {
+            let ex = workout.exercises[step.exIdx]
+            if step.setIdx < ex.sets.count, let target = ex.sets[step.setIdx].weight, target > 0 {
+                return target
+            }
+        }
+        let exID = displayedExercise(forExercise: step.exIdx).id
+        let inSession = loggedSets.values
+            .filter { $0.exerciseID == exID && $0.type == .working && $0.weight > 0 }
+            .max { $0.order < $1.order }?
+            .weight
+        return inSession ?? lastWorkingWeights[exID] ?? 0
+    }
+
+    /// The heaviest working weight in a recent-history slice, or nil when nothing
+    /// working has been logged (mirrors `matchingLastSets`' top-set fallback).
+    private static func topWorkingWeight(in history: [SessionSet]) -> Double? {
+        history.lazy.filter { $0.type == .working && $0.weight > 0 }.map(\.weight).max()
     }
 
     // MARK: - summary
@@ -453,8 +591,13 @@ final class ActiveWorkoutModel {
             byExercise[exID, default: []].append(set)
         }
         let prs = byExercise.reduce(into: 0) { count, pair in
-            guard let best = bestEpley(in: pair.value) else { return }
-            let baseline = prBaseline[pair.key] ?? 0
+            // No baseline means no prior history for this exercise — a
+            // first-time movement can't set a "record", so skip it rather than
+            // defaulting the baseline to 0 and counting every logged set as a
+            // PR (BAK-234). A real baseline of 0 (prior bodyweight-only work)
+            // still counts weighted progress.
+            guard let best = bestEpley(in: pair.value),
+                  let baseline = prBaseline[pair.key] else { return }
             if best > baseline { count += 1 }
         }
         return SessionSummary(totalVolume: volume,
@@ -486,11 +629,13 @@ final class ActiveWorkoutModel {
             } else {
                 let reps = sets.map { String($0.reps) }.joined(separator: "·")
                 let topWeight = sets.map(\.weight).max() ?? 0
-                let weightPart = topWeight > 0 ? " @ \(WeightFormat.kg(topWeight))" : ""
+                let weightPart = topWeight > 0 ? " @ \(WeightFormat.weight(topWeight, unit: units))" : ""
                 line = (hasFailure ? "To failure · " : "") + "\(reps)\(weightPart)"
             }
-            let baseline = prBaseline[displayedExercise(forExercise: exIdx).id] ?? 0
-            let isPR = (bestEpley(in: sets) ?? 0) > baseline
+            // Same first-time rule as `summary.prCount` (BAK-234): no history
+            // baseline → never a PR badge.
+            let isPR = prBaseline[displayedExercise(forExercise: exIdx).id]
+                .map { (bestEpley(in: sets) ?? 0) > $0 } ?? false
             return LogRow(id: exIdx, name: displayName(forExercise: exIdx),
                           summaryLine: line, volume: vol, isPR: isPR)
         }

@@ -7,7 +7,7 @@ struct JumpSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: theme.spacing[2]) {
             Text("JUMP TO EXERCISE")
-                .font(.system(.caption, design: .monospaced))
+                .pulseStyle(.monoBody)
                 .foregroundStyle(theme.inkSoft)
             ScrollView {
                 VStack(spacing: theme.spacing[1]) {
@@ -21,7 +21,7 @@ struct JumpSheet: View {
                                 Text(model.displayName(forExercise: exIdx)).foregroundStyle(theme.ink)
                                 Spacer()
                                 Text("\(done)/\(steps.count)")
-                                    .font(.system(.caption2, design: .monospaced))
+                                    .pulseStyle(.monoLabel)
                                     .foregroundStyle(theme.inkSoft)
                             }
                             .padding(theme.spacing[2])

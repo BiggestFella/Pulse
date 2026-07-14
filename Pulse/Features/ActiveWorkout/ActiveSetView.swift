@@ -16,7 +16,10 @@ struct ActiveSetView: View {
     /// RIR capture is offered only for effort-bearing sets; never for warmups,
     /// to-failure (RIR is implicitly 0), or dropsets.
     private var capturesRIR: Bool { setSpec.type == .working || setSpec.type == .amrap }
-    private var failureBottom: String { weight > 0 ? "Max reps @ \(WeightFormat.kg(weight))." : "Max reps." }
+    /// The user's display unit — `weight` state stays canonical kg throughout;
+    /// only rendering and the stepper/manual-entry boundaries convert (BAK-239).
+    private var units: Units { model.units }
+    private var failureBottom: String { weight > 0 ? "Max reps @ \(WeightFormat.weight(weight, unit: units))." : "Max reps." }
 
     var body: some View {
         VStack(alignment: .leading, spacing: theme.spacing[2]) {
@@ -35,17 +38,20 @@ struct ActiveSetView: View {
             footer
         }
         .padding(theme.spacing[5])
+        // The model owns the suggestion lifecycle — it clears + reloads on every
+        // step change (BAK-229); the view only awaits the load to seed steppers.
         .task(id: model.stepIdx) {
-            await model.loadSuggestion(forStepIndex: model.stepIdx)
+            await model.awaitSuggestion()
             reps = model.seedReps
             weight = model.seedWeight
             rir = nil   // reset on every step change; logging without tapping stores nil
         }
-        // A same-step swap changes the exercise but not stepIdx, so reload the
-        // suggestion and re-seed the stepper from the swapped-in exercise (BAK-81).
+        // A same-step swap changes the exercise but not stepIdx; the model has
+        // already kicked a reload, so await it and re-seed the stepper from the
+        // swapped-in exercise (BAK-81).
         .onChange(of: model.swaps) {
             Task {
-                await model.loadSuggestion(forStepIndex: model.stepIdx)
+                await model.awaitSuggestion()
                 reps = model.seedReps
                 weight = model.seedWeight
             }
@@ -57,14 +63,14 @@ struct ActiveSetView: View {
     private var rirSelector: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("RIR (REPS IN RESERVE)")
-                .font(.system(.caption2, design: .monospaced))
+                .pulseStyle(.monoLabel)
                 .foregroundStyle(theme.inkSoft)
             HStack(spacing: 6) {
                 ForEach(RIRSelectorOption.all, id: \.self) { option in
                     let selected = rir == option.value
                     Button { rir = (selected ? nil : option.value) } label: {
                         Text(option.label)
-                            .font(.system(.caption2, design: .monospaced))
+                            .pulseStyle(.monoLabel)
                             .foregroundStyle(selected ? theme.onAccent : theme.ink)
                             .padding(.vertical, 6).padding(.horizontal, 12)
                             .background(selected ? theme.accent : .clear, in: Capsule())
@@ -84,11 +90,11 @@ struct ActiveSetView: View {
     /// label per the design system; sits next to the History chip.
     private func suggestionPill(_ s: ProgressionSuggestion) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("SUGGESTED · \(WeightFormat.kg(s.weight)) × \(s.reps)")
-                .font(.system(.caption2, design: .monospaced))
+            Text("SUGGESTED · \(WeightFormat.weight(s.weight, unit: units)) × \(s.reps)")
+                .pulseStyle(.monoLabel)
                 .foregroundStyle(theme.accent2)
             Text(s.rationale)
-                .font(.system(.caption2, design: .monospaced))
+                .pulseStyle(.monoLabel)
                 .foregroundStyle(theme.inkSoft)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -104,7 +110,7 @@ struct ActiveSetView: View {
                 .accessibilityIdentifier("active.back")
             Spacer()
             Text("EX \(exIdx + 1) / \(model.workout.exercises.count)")
-                .font(.system(.caption, design: .monospaced))
+                .pulseStyle(.monoBody)
                 .foregroundStyle(theme.inkSoft)
             Spacer()
             Image(systemName: "ellipsis").foregroundStyle(theme.inkSoft)   // inert per product decisions
@@ -127,7 +133,7 @@ struct ActiveSetView: View {
         HStack(alignment: .bottom) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(eyebrowText)
-                    .font(.system(.caption2, design: .monospaced))
+                    .pulseStyle(.monoLabel)
                     .foregroundStyle(theme.inkSoft)
                     .accessibilityIdentifier("active.eyebrow")
                 Text(model.displayName(forExercise: exIdx) + ".")
@@ -138,7 +144,7 @@ struct ActiveSetView: View {
             Spacer()
             if let varName = model.displayedVariationName(forExercise: exIdx) {
                 Button { model.activeSheet = .swap } label: {
-                    Text("\(varName) ⇆").font(.system(.caption2, design: .monospaced)).foregroundStyle(theme.ink)
+                    Text("\(varName) ⇆").pulseStyle(.monoLabel).foregroundStyle(theme.ink)
                 }
                 .accessibilityIdentifier("active.variationChip")
             }
@@ -162,7 +168,7 @@ struct ActiveSetView: View {
     }
     private func chip(_ label: String, _ sheet: ActiveWorkoutModel.ActiveSheet, id: String) -> some View {
         Button(label) { model.activeSheet = sheet }
-            .font(.system(.caption2, design: .monospaced))
+            .pulseStyle(.monoLabel)
             .foregroundStyle(theme.ink)
             .padding(.vertical, 6).padding(.horizontal, 10)
             .overlay(Capsule().strokeBorder(theme.inkFaint, lineWidth: 1))
@@ -175,17 +181,17 @@ struct ActiveSetView: View {
                 SetTypePill(label: model.setTypeLabel(setSpec.type), isWorking: setSpec.type == .working)
                 Spacer()
                 Text("SET \(step.setIdx + 1) / \(exercise.sets.count)")
-                    .font(.system(.caption2, design: .monospaced))
+                    .pulseStyle(.monoLabel)
                     .foregroundStyle(theme.onAccent.opacity(0.85))
             }
             Lockup(value: isFailure ? "" : "\(reps)",
                    top: isFailure ? "To failure" : "Set \(step.setIdx + 1)",
-                   bottom: isFailure ? failureBottom : "Reps @ \(WeightFormat.kg(weight)).",
+                   bottom: isFailure ? failureBottom : "Reps @ \(WeightFormat.weight(weight, unit: units)).",
                    failure: isFailure)
 
             HStack {
-                Text(isFailure && weight == 0 ? "BODYWEIGHT" : WeightFormat.eyebrow(weight: weight, reps: reps))
-                    .font(.system(.caption2, design: .monospaced))
+                Text(isFailure && weight == 0 ? "BODYWEIGHT" : WeightFormat.eyebrow(weight: weight, reps: reps, unit: units))
+                    .pulseStyle(.monoLabel)
                     .foregroundStyle(theme.onAccent.opacity(0.85))
                     .accessibilityIdentifier("active.hero.footer")
                 Spacer()
@@ -209,16 +215,20 @@ struct ActiveSetView: View {
                 }
             }
         }
-        .font(.system(.caption2, design: .monospaced)).fontWeight(.semibold)
+        .pulseStyle(.monoLabelEmphasis)
         .accessibilityIdentifier("active.repSchedule")
     }
 
     private var steppers: some View {
+        // Weight steps by 2.5 kg in metric, 5 lb in imperial (`Units.stepKg`);
+        // manual entry is typed in the display unit and converted to kg at the
+        // input boundary, so `weight` (and the logged set) stays canonical kg.
         HStack(spacing: 8) {
-            StepperField(label: "WEIGHT", value: WeightFormat.kg(weight),
+            StepperField(label: "WEIGHT", value: WeightFormat.weight(weight, unit: units),
                          allowsDecimal: true, idBase: "active.stepper.weight",
-                         onDec: { weight = max(0, weight - 2.5) }, onInc: { weight += 2.5 },
-                         onManualSet: { weight = max(0, $0) })
+                         onDec: { weight = max(0, weight - units.stepKg) },
+                         onInc: { weight += units.stepKg },
+                         onManualSet: { weight = max(0, units.toKg($0)) })
             StepperField(label: "REPS", value: "\(reps)", accent: true,
                          allowsDecimal: false, idBase: "active.stepper.reps",
                          onDec: { reps = max(0, reps - 1) }, onInc: { reps += 1 },
@@ -240,7 +250,7 @@ struct ActiveSetView: View {
                         Text(model.displayName(forExercise: partnerIdx))
                             .font(.subheadline.bold()).foregroundStyle(theme.ink)
                         Text("\(goesToPartner ? "NEXT IN PAIR" : "PAIRED") · \(pSet?.reps ?? 0) REPS")
-                            .font(.system(.caption2, design: .monospaced))
+                            .pulseStyle(.monoLabel)
                             .foregroundStyle(theme.inkSoft)
                     }
                     Spacer()
@@ -300,7 +310,7 @@ private struct StepperField: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            Text(label).font(.system(.caption2, design: .monospaced)).foregroundStyle(theme.inkSoft)
+            Text(label).pulseStyle(.monoLabel).foregroundStyle(theme.inkSoft)
             HStack(spacing: 0) {
                 stepButton("minus", id: "\(idBase).dec", action: onDec)
                 Spacer(minLength: 0)

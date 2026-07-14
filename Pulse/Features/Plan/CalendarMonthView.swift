@@ -58,15 +58,25 @@ struct CalendarMonthView: View {
     }
 
     private var dayGrid: some View {
+        // A single ForEach so every grid slot has a unique identity. The
+        // leading blanks and the day cells used to be two sibling ForEach with
+        // overlapping Int ids (blanks 0..<offset vs days 1...31); inside the
+        // lazy container the duplicated id — day 1, in any month whose first
+        // week has ≥ 2 leading blanks — collided and the day-1 cell dropped
+        // out of layout/accessibility (PlanTabTests failed on plan.day.1
+        // whenever the month didn't start on Monday).
         LazyVGrid(columns: cols, spacing: 6) {
-            ForEach(0..<model.month.monthStartOffset, id: \.self) { _ in
-                Color.clear.frame(height: 44)
-            }
-            ForEach(1...model.month.daysInMonth, id: \.self) { day in
-                dayCell(day)
-                    .contentShape(Rectangle())
-                    .onTapGesture { model.selectDay(day) }
-                    .accessibilityIdentifier("plan.day.\(day)")
+            let offset = model.month.monthStartOffset
+            ForEach(0..<(offset + model.month.daysInMonth), id: \.self) { slot in
+                if slot < offset {
+                    Color.clear.frame(height: 44)
+                } else {
+                    let day = slot - offset + 1
+                    dayCell(day)
+                        .contentShape(Rectangle())
+                        .onTapGesture { model.selectDay(day) }
+                        .accessibilityIdentifier("plan.day.\(day)")
+                }
             }
         }
     }
@@ -137,9 +147,9 @@ struct CalendarMonthView: View {
                 .padding(theme.spacing[3])
                 .overlay(RoundedRectangle(cornerRadius: 14).stroke(theme.accent, lineWidth: 2))
                 .contentShape(Rectangle())
-                // Route through selectDay so a completed today opens the
+                // Route through select(date:) so a completed today opens the
                 // read-only sheet instead of launching a workout (AC-? / review).
-                .onTapGesture { model.selectDay(entry.day) }
+                .onTapGesture { model.select(date: entry.date) }
                 .accessibilityIdentifier("plan.todayRow")
             }
         }

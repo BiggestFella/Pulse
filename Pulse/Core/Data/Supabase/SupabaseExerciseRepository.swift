@@ -31,8 +31,15 @@ struct SupabaseExerciseRepository: ExerciseRepository {
 
     func alternatives(for exerciseID: Exercise.ID) async throws -> [Exercise] {
         guard let exercise = try await fetchExercise(id: exerciseID) else { return [] }
-        return try await fetchExercises(muscleGroup: exercise.muscleGroup)
-            .filter { $0.id != exerciseID }
+        // Exclude the exercise itself server-side instead of downloading the
+        // whole muscle group and filtering client-side (BAK-231).
+        let rows: [ExerciseRow] = try await client
+            .from("exercises").select("*,variations!variations_exercise_id_fkey(*)")
+            .eq("muscle_group", value: exercise.muscleGroup)
+            .neq("id", value: exerciseID.uuidString)
+            .order("name")
+            .execute().value
+        return rows.map { $0.toModel() }
     }
 
     func saveExercise(_ exercise: Exercise) async throws -> Exercise {

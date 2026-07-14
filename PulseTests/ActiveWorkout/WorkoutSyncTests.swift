@@ -96,6 +96,26 @@ extension WorkoutSyncTests {
         XCTAssertFalse(snap.soundOnRestEnd)
     }
 
+    // BAK-229 — a snapshot built synchronously after a step change (exactly what
+    // WatchSyncBridge does inside the stepIdx onChange) must not carry the
+    // previous step's suggested weight; it falls back to the exercise's last
+    // working weight until the new step's suggestion loads.
+    func testSnapshotAfterStepChangeDoesNotCarryPreviousSuggestion() async throws {
+        let m = ActiveWorkoutModel(exerciseRepo: MockSwapAlternativesRepository(),
+                                   historyRepo: MetTargetHistoryRepository(),
+                                   sessionWriter: MockSessionWriter(),
+                                   autoProgress: true)
+        m.startWorkout(ActiveWorkoutSample.workout); m.beginSets()
+        m.skipSet()                                   // → step 1 (bench working)
+        await m.awaitSuggestion()
+        let suggested = try XCTUnwrap(m.currentSuggestion)
+        XCTAssertEqual(suggested.weight, 62.5, accuracy: 0.001)   // 60 + 2.5 bump
+
+        m.skipSet()                                   // → step 2; suggestion cleared
+        let snap = WorkoutSyncSnapshotBuilder.make(from: m, soundOnRestEnd: true)
+        XCTAssertEqual(try XCTUnwrap(snap.targetWeight), 60, accuracy: 0.001)  // last weight, not 62.5
+    }
+
     // AC3: a not-started model projects the idle snapshot (join-only).
     func testBuilderIdleWhenInactive() {
         let m = ActiveWorkoutModel(exerciseRepo: MockSwapAlternativesRepository(),
@@ -174,6 +194,16 @@ final class WorkoutCommandApplierTests: XCTestCase {
         let m = started()
         WorkoutCommandApplier.apply(.skipSet, to: m)
         XCTAssertEqual(m.stepIdx, 1)
+        XCTAssertTrue(m.doneSteps.isEmpty)
+    }
+
+    // BAK-219 — the watch's skipSet on the final set finishes into the summary
+    // (same fix as the in-app footer button; it was a silent no-op before).
+    func testSkipSetCommandOnFinalSetLandsInSummary() {
+        let m = started()
+        m.jump(toExerciseIndex: 4)                  // pushup, single failure set = last step
+        WorkoutCommandApplier.apply(.skipSet, to: m)
+        XCTAssertEqual(m.phase, .summary)
         XCTAssertTrue(m.doneSteps.isEmpty)
     }
 

@@ -128,6 +128,22 @@ final class WorkoutAnalyticsTests: XCTestCase {
         XCTAssertTrue(WorkoutAnalytics.bucketLabel(for: monday, range: .m3, calendar: cal).hasPrefix("W"))
     }
 
+    // BAK-231: the shared range→date window math (previously duplicated across
+    // the Stats and PR repositories).
+    func testWindowStartPerRange() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "UTC")!
+        let now = DateComponents(calendar: cal, year: 2026, month: 7, day: 15).date!
+        func day(_ y: Int, _ m: Int, _ d: Int) -> Date {
+            DateComponents(calendar: cal, year: y, month: m, day: d).date!
+        }
+        XCTAssertEqual(WorkoutAnalytics.windowStart(.d7, now: now, calendar: cal), day(2026, 7, 8))
+        XCTAssertEqual(WorkoutAnalytics.windowStart(.d30, now: now, calendar: cal), day(2026, 6, 15))
+        XCTAssertEqual(WorkoutAnalytics.windowStart(.m3, now: now, calendar: cal), day(2026, 4, 15))
+        XCTAssertEqual(WorkoutAnalytics.windowStart(.year, now: now, calendar: cal), day(2025, 7, 15))
+        XCTAssertNil(WorkoutAnalytics.windowStart(.all, now: now, calendar: cal))
+    }
+
     // BAK-23: the 3M axis numbers weeks relative to the range start (W1, W2, …)
     // and keeps counting across a year boundary instead of resetting on the
     // absolute calendar week-of-year (…W52, W1).

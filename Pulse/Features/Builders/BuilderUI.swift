@@ -15,7 +15,7 @@ struct PillChip: View {
     var body: some View {
         Button(action: action) {
             Text(label)
-                .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                .pulseStyle(.monoChip)
                 .tracking(1)
                 .foregroundStyle(selected ? onFill : theme.inkSoft)
                 .padding(.horizontal, theme.spacing[3])
@@ -36,7 +36,7 @@ struct BuilderBadge: View {
     @Environment(Theme.self) private var theme
     var body: some View {
         Text(text)
-            .font(.system(size: 13, weight: .bold, design: .monospaced))
+            .pulseStyle(.monoChip)
             .foregroundStyle(tinted ? theme.onAccent : theme.ink)
             .frame(width: 28, height: 28)
             .background(tinted ? theme.accent2 : .clear, in: RoundedRectangle(cornerRadius: 8))

@@ -73,6 +73,10 @@ struct ActiveWorkoutFlowView: View {
             Task { await model.loadPRBaselines() }   // re-baseline the swapped-in exercise (BAK-81)
         }
         .onChange(of: model.doneSteps) { liveActivity?.sync(); watchBridge?.sync() }
+        // The suggestion loads async after a step change; once it lands, re-push
+        // so the watch/Live Activity targets upgrade from the last-weight
+        // fallback to the suggested load (BAK-229).
+        .onChange(of: model.currentSuggestion) { liveActivity?.sync(); watchBridge?.sync() }
         .onChange(of: theme.palette) { liveActivity?.sync() }
         // Session ended/abandoned: AppShell removes this takeover view while the
         // controller is still alive; isActive is false by now, so it ends the

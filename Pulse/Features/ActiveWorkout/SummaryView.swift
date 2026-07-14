@@ -8,7 +8,7 @@ struct SummaryView: View {
         let s = model.summary
         VStack(alignment: .leading, spacing: theme.spacing[3]) {
             Text("WORKOUT COMPLETE · \(dateString)")
-                .font(.system(.caption, design: .monospaced))
+                .pulseStyle(.monoBody)
                 .foregroundStyle(theme.inkSoft)
             Text(model.workout.name + ".")
                 .font(.largeTitle.bold()).foregroundStyle(theme.ink)
@@ -16,14 +16,15 @@ struct SummaryView: View {
                 .font(.subheadline).foregroundStyle(theme.inkSoft)
 
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                statBox("VOLUME", value: volumeK(s.totalVolume), sub: "kg total")
+                statBox("VOLUME", value: WeightFormat.volume(s.totalVolume, unit: model.units),
+                        sub: "\(model.units.suffix) total")
                 statBox("TIME", value: "\(s.elapsedMinutes)", sub: "min elapsed")
                 statBox("SETS", value: "\(s.completedSets)/\(s.totalSets)", sub: "complete", dim: true)
                 statBox("PR", value: "+\(s.prCount)", sub: "this session", accent: true)
             }
 
             Text("LOG")
-                .font(.system(.caption, design: .monospaced)).foregroundStyle(theme.inkSoft)
+                .pulseStyle(.monoBody).foregroundStyle(theme.inkSoft)
             ScrollView {
                 VStack(spacing: 6) {
                     ForEach(model.logRows) { row in
@@ -33,12 +34,13 @@ struct SummaryView: View {
                                 .background(theme.surface2, in: Circle())
                             VStack(alignment: .leading) {
                                 Text(row.name).font(.subheadline).foregroundStyle(theme.ink)
-                                Text(row.summaryLine).font(.system(.caption2, design: .monospaced))
+                                Text(row.summaryLine).pulseStyle(.monoLabel)
                                     .foregroundStyle(theme.inkSoft)
                             }
                             Spacer()
                             if row.isPR { Text("PR").font(.caption2.bold()).foregroundStyle(theme.accent2) }
-                            Text(volumeK(row.volume)).foregroundStyle(theme.ink)
+                            Text(WeightFormat.volume(row.volume, unit: model.units))
+                                .foregroundStyle(theme.ink)
                         }
                         .padding(theme.spacing[2])
                         .frame(maxWidth: .infinity)
@@ -113,7 +115,7 @@ struct SummaryView: View {
     private func statBox(_ label: String, value: String, sub: String,
                          dim: Bool = false, accent: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(label).font(.system(.caption2, design: .monospaced)).foregroundStyle(theme.inkSoft)
+            Text(label).pulseStyle(.monoLabel).foregroundStyle(theme.inkSoft)
             Text(value).font(.title.bold())
                 .foregroundStyle(dim ? theme.inkSoft : theme.ink)
             Text(sub).font(.caption2).foregroundStyle(theme.inkSoft)
@@ -125,9 +127,8 @@ struct SummaryView: View {
             .strokeBorder(accent ? theme.accent2 : .clear, lineWidth: 2))
     }
 
-    private func volumeK(_ v: Double) -> String {
-        v >= 1000 ? String(format: "%.1fk", v / 1000) : String(Int(v))
-    }
+    // Volume renders via the canonical `WeightFormat.volume` (BAK-234) — the
+    // local `volumeK` duplicate had divergent zero-handling ("0" vs "—").
     private var dateString: String {
         let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "MMM d"; return f.string(from: .now).uppercased()

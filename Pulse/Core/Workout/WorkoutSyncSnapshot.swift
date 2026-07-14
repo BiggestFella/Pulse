@@ -22,6 +22,10 @@ struct WorkoutSyncSnapshot: Codable, Hashable {
     var restEndsAt: Date?           // absolute end; nil when not resting
     var totalRest: TimeInterval     // ring fraction base; 0 when not resting
     var soundOnRestEnd: Bool        // gates the wrist haptics
+    /// Display unit for `targetWeight` (which stays canonical kg — BAK-239).
+    /// Optional for Codable back-compat: a snapshot from an older phone build
+    /// has no `unit` key, decodes as nil, and the watch falls back to kg.
+    var unit: Units? = nil
 
     /// Shown when no session is running (join-only: phone hasn't started one).
     static let idle = WorkoutSyncSnapshot(
@@ -31,15 +35,22 @@ struct WorkoutSyncSnapshot: Codable, Hashable {
         restEndsAt: nil, totalRest: 0, soundOnRestEnd: true)
 
     /// remaining / totalRest, clamped to 0...1. Drives the watch rest ring.
+    /// Delegates to the shared `RestClock` (BAK-234).
     func restFraction(now: Date = Date()) -> Double {
-        guard let end = restEndsAt, totalRest > 0 else { return 0 }
-        return min(max(end.timeIntervalSince(now) / totalRest, 0), 1)
+        RestClock.fraction(endsAt: restEndsAt, total: totalRest, now: now)
     }
 
     /// Seconds remaining on rest from `now`, clamped at 0.
     func remainingRest(now: Date = Date()) -> TimeInterval {
-        guard let end = restEndsAt else { return 0 }
-        return max(0, end.timeIntervalSince(now))
+        RestClock.remaining(endsAt: restEndsAt, now: now)
+    }
+
+    /// Whether this snapshot mirrors a session that is still being performed —
+    /// mid-set or resting, not idle and not the finished-workout summary.
+    /// Drives the watch's own `HKWorkoutSession` lifecycle (BAK-238): start
+    /// while true, end + save on the first snapshot where it turns false.
+    var mirrorsRunningSession: Bool {
+        isActive && (phase == .active || phase == .rest)
     }
 }
 

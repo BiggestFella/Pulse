@@ -1,18 +1,23 @@
 import SwiftUI
 
-/// Per-set reps / RIR / type editor for one builder exercise. Binds to the
-/// `WorkoutBuilderModel` and mutates the item in place via the model's intents.
-/// kg-only v1: no weight field (weight is captured live during a session).
+/// Per-set reps / RIR / type / planned-weight editor for one builder exercise.
+/// Binds to the `WorkoutBuilderModel` and mutates the item in place via the
+/// model's intents. The weight target is optional (BAK-235): empty/zero = no
+/// target. Entry converts through the units preference at the input boundary
+/// (BAK-239) — storage stays canonical kg.
 struct SetEditorSheet: View {
     @Bindable var model: WorkoutBuilderModel
     let itemID: BuilderExercise.ID
     @Environment(Theme.self) private var theme
+    @Environment(\.weightUnit) private var weightUnit
     @Environment(\.dismiss) private var dismiss
 
     // Per-row focus identity (the set index currently being typed into), so only
     // the focused row shows its draft — a shared Bool would leak the draft to every row.
     @FocusState private var focusedReps: Int?
     @State private var repsDraft = ""
+    @FocusState private var focusedWeight: Int?
+    @State private var weightDraft = ""
     @State private var showTempoPicker = false
     // Shared column widths so the header labels line up with the data row.
     private let setColWidth: CGFloat = 28
@@ -82,7 +87,7 @@ struct SetEditorSheet: View {
                 model.addSet(itemID: item.id)
             } label: {
                 Text("+ Add set")
-                    .font(.system(size: 14, weight: .semibold))
+                    .pulseStyle(.rowName)
                     .foregroundStyle(theme.accent)
                     .frame(maxWidth: .infinity)
                     .padding(theme.spacing[3])
@@ -120,10 +125,10 @@ struct SetEditorSheet: View {
             HStack(spacing: theme.spacing[2]) {
                 StatLabel("VARIATION")
                 Text(current?.name ?? "Default")
-                    .font(.system(size: 15, weight: .semibold))
+                    .pulseStyle(.bodyEmphasis)
                     .foregroundStyle(theme.ink)
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 11, weight: .semibold))
+                    .pulseStyle(.iconSmall)
                     .foregroundStyle(theme.inkSoft)
                 Spacer()
             }
@@ -141,10 +146,10 @@ struct SetEditorSheet: View {
                 StatLabel("TEMPO")
                 Spacer()
                 Text(item.tempo?.display ?? "None")
-                    .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                    .pulseStyle(.monoValueLG)
                     .foregroundStyle(item.tempo == nil ? theme.inkSoft : theme.ink)
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 11, weight: .semibold))
+                    .pulseStyle(.iconSmall)
                     .foregroundStyle(theme.inkSoft)
             }
             .contentShape(Rectangle())   // make the whole row (incl. the Spacer) tappable
@@ -180,7 +185,7 @@ struct SetEditorSheet: View {
                         .keyboardType(.numberPad)
                         .multilineTextAlignment(.center)
                         .focused($focusedReps, equals: idx)
-                        .font(.system(size: 20, weight: .bold, design: .monospaced))
+                        .pulseStyle(.monoNumeral)
                         .foregroundStyle(theme.ink)
                         .frame(width: 56)
                         .accessibilityIdentifier("set-reps-\(idx)")
@@ -195,7 +200,7 @@ struct SetEditorSheet: View {
                     }
                     .accessibilityIdentifier("set-reps-inc-\(idx)")
                 }
-                .font(.system(size: 16, weight: .bold))
+                .pulseStyle(.rowTitle)
                 .foregroundStyle(theme.ink)
                 .frame(width: repsColWidth)
 
@@ -211,7 +216,7 @@ struct SetEditorSheet: View {
                     }
                     .accessibilityIdentifier("set-rir-inc-\(idx)")
                 }
-                .font(.system(size: 16, weight: .bold))
+                .pulseStyle(.rowTitle)
                 .foregroundStyle(theme.ink)
                 .frame(width: rirColWidth)
 
@@ -226,6 +231,8 @@ struct SetEditorSheet: View {
                     .accessibilityIdentifier("set-remove-\(idx)")
             }
 
+            weightRow(item: item, idx: idx, set: set)
+
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: theme.spacing[1]) {
                     ForEach(types, id: \.self) { t in
@@ -238,6 +245,60 @@ struct SetEditorSheet: View {
             }
         }
         .padding(.vertical, theme.spacing[1])
+    }
+
+    /// Optional planned-weight target (BAK-235). Shows/edits in the user's unit
+    /// (BAK-239) and converts to canonical kg at the input boundary; an empty or
+    /// zero entry clears the target (the model stores nil, never 0).
+    @ViewBuilder
+    private func weightRow(item: BuilderExercise, idx: Int, set: SetSpec) -> some View {
+        HStack(spacing: theme.spacing[2]) {
+            StatLabel("WEIGHT · \(weightUnit.suffix.uppercased())")
+
+            TextField("—", text: Binding(
+                get: {
+                    focusedWeight == idx ? weightDraft : displayWeight(set.weight)
+                },
+                set: { newValue in
+                    let sanitized = Self.sanitizedWeightInput(newValue)
+                    weightDraft = sanitized
+                    model.updateSetWeight(itemID: item.id, index: idx,
+                                          weight: Double(sanitized).map { weightUnit.toKg($0) })
+                }))
+                .keyboardType(.decimalPad)
+                .multilineTextAlignment(.center)
+                .focused($focusedWeight, equals: idx)
+                .pulseStyle(.monoNumeral)
+                .foregroundStyle(set.weight == nil && focusedWeight != idx ? theme.inkSoft : theme.ink)
+                .frame(width: 72)
+                .accessibilityIdentifier("set-weight-\(idx)")
+                .onChange(of: focusedWeight) { _, new in
+                    if new == idx { weightDraft = displayWeight(set.weight) }   // seed on focus-in; commit happens live in `set`
+                }
+
+            Spacer()
+        }
+    }
+
+    /// Bare display-unit numeral for a stored kg target; "" when no target.
+    private func displayWeight(_ kg: Double?) -> String {
+        kg.map { weightUnit.numeral(fromKg: $0) } ?? ""
+    }
+
+    /// Digits plus at most one decimal separator ("," normalises to "."),
+    /// capped at 6 characters — mirrors the reps field's digit filter.
+    static func sanitizedWeightInput(_ raw: String) -> String {
+        var out = ""
+        var seenSeparator = false
+        for ch in raw where out.count < 6 {
+            if ch.isNumber {
+                out.append(ch)
+            } else if (ch == "." || ch == ",") && !seenSeparator {
+                seenSeparator = true
+                out.append(".")
+            }
+        }
+        return out
     }
 }
 

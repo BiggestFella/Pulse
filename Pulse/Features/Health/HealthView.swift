@@ -15,7 +15,7 @@ struct HealthView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: theme.spacing[5]) {
                 Text("Health.")
-                    .font(.system(size: 30, weight: .heavy))
+                    .pulseStyle(.h1)
                     .foregroundStyle(theme.ink)
                     .accessibilityIdentifier("health.h1")
                 content
@@ -125,7 +125,7 @@ struct HealthView: View {
     private var connectState: some View {
         VStack(spacing: theme.spacing[3]) {
             Text("Connect Apple Health")
-                .font(.system(size: 18, weight: .bold))
+                .pulseStyle(.sectionTitle)
                 .foregroundStyle(theme.ink)
             Text("Pull in your steps and bodyweight, and save workouts back to Health.")
                 .pulseStyle(.rowSub)
@@ -154,7 +154,7 @@ struct HealthView: View {
     private var errorState: some View {
         VStack(spacing: theme.spacing[2]) {
             Text("Couldn't read your Health data.")
-                .font(.system(size: 15))
+                .pulseStyle(.body)
                 .foregroundStyle(theme.ink)
             Button("Retry") { Task { await model.retry() } }
                 .foregroundStyle(theme.accent)

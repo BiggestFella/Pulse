@@ -9,6 +9,6 @@ protocol ProgramRepository {
     func saveProgram(_ program: Program) async throws -> Program
     func deleteProgram(id: Program.ID) async throws
     /// Make `id` the single active program (deactivates any other). A targeted
-    /// `is_active` flip — must NOT rewrite the workout graph like `saveProgram` does.
+    /// `is_active` flip — must NOT touch the workout graph like `saveProgram` does.
     func setActiveProgram(id: Program.ID) async throws
 }

@@ -37,17 +37,17 @@ struct PlanView: View {
             ScrollView { body(model) }
         }
         .pulseSheet(isPresented: sheetBinding(model),
-                    eyebrow: model.sheetEyebrow(for: model.scheduleSheetDay ?? 1),
-                    title: model.sheetTitle(for: model.scheduleSheetDay ?? 1)) {
-            if let day = model.scheduleSheetDay {
-                ScheduleSheet(model: model, day: day)
+                    eyebrow: model.sheetEyebrowText,
+                    title: model.sheetTitleText) {
+            if let date = model.scheduleSheetDate {
+                ScheduleSheet(model: model, date: date)
             }
         }
     }
 
     private func sheetBinding(_ model: PlanModel) -> Binding<Bool> {
-        Binding(get: { model.scheduleSheetDay != nil },
-                set: { if !$0 { model.scheduleSheetDay = nil } })
+        Binding(get: { model.scheduleSheetDate != nil },
+                set: { if !$0 { model.scheduleSheetDate = nil } })
     }
 
     @ViewBuilder

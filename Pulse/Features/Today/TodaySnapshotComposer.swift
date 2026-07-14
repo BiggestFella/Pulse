@@ -18,7 +18,7 @@ struct TodaySnapshotComposer {
     /// (avoids day-boundary drift between independent calendar copies).
     var calendar: Calendar = SampleData.calendar
 
-    func compose(now: Date) async throws -> TodaySnapshot {
+    func compose(now: Date, units: Units = .kg) async throws -> TodaySnapshot {
         let profile = try await user.currentProfile()
         // Pass `now` so the streak is computed against the same reference day as
         // the rest of the snapshot (consistent under the pinned mock/test clock).
@@ -42,7 +42,7 @@ struct TodaySnapshotComposer {
                                          sessions: history,
                                          allWorkouts: allWorkouts)
         let yesterday = composeRecap(completed.first, all: history,
-                                     workoutName: workoutName)
+                                     workoutName: workoutName, units: units)
 
         return TodaySnapshot(
             dateEyebrow: eyebrow(now),
@@ -76,9 +76,10 @@ struct TodaySnapshotComposer {
         } else { return nil }
         // Week/day are derived from how many sessions are already logged: the next
         // workout is "day N+1", and weeks advance every `workouts-per-week`.
+        // Shared with SessionDetailModel's receipt line (BAK-218).
         let perWeek = max(1, (try await programs.activeProgram())?.workouts.count ?? 1)
-        let day = completedCount + 1
-        let week = (day + perWeek - 1) / perWeek
+        let (week, day) = ProgramWeekDay.weekAndDay(sessionOrdinal: completedCount + 1,
+                                                    perWeek: perWeek)
         return TodayWorkoutCard(
             workoutID: workout.id,
             programLabel: profile.programLabel,
@@ -99,8 +100,8 @@ struct TodaySnapshotComposer {
         let offsetFromMonday = (weekday + 5) % 7                  // Mon→0 … Sun→6
         let monday = calendar.date(byAdding: .day, value: -offsetFromMonday, to: today)!
         let letters = ["M", "T", "W", "T", "F", "S", "S"]
-        let sessionWorkout = Dictionary(sessions.map { ($0.id, $0.workoutID) },
-                                        uniquingKeysWith: { first, _ in first })
+        let sessionByID = Dictionary(sessions.map { ($0.id, $0) },
+                                     uniquingKeysWith: { first, _ in first })
 
         var cells: [WeekDayCell] = []
         for i in 0..<7 {
@@ -114,7 +115,8 @@ struct TodaySnapshotComposer {
                                          workouts: allWorkouts, calendar: calendar) {
             case .done(let sessionID)?:
                 state = .done
-                label = sessionWorkout[sessionID].flatMap { workoutName[$0] } ?? "Done"
+                label = sessionByID[sessionID]
+                    .flatMap { Self.displayName(of: $0, workoutName: workoutName) } ?? "Done"
             case .workout(let id)?:
                 state = calendar.isDate(day, inSameDayAs: today) ? .today : .plan
                 label = workoutName[id] ?? "Workout"
@@ -131,19 +133,29 @@ struct TodaySnapshotComposer {
     // MARK: - Yesterday recap
 
     private func composeRecap(_ session: WorkoutSession?, all: [WorkoutSession],
-                              workoutName: [UUID: String]) -> SessionRecap? {
+                              workoutName: [UUID: String], units: Units) -> SessionRecap? {
         guard let session else { return nil }
         let minutes = session.endedAt.map {
             max(0, Int(($0.timeIntervalSince(session.startedAt) / 60).rounded()))
         } ?? 0
-        let compact = VolumeFormatter.compact(WorkoutAnalytics.sessionVolume(session))
-        let volumeText = compact.unit.isEmpty ? "\(compact.value) KG"
-                                              : "\(compact.value)\(compact.unit) KG"
+        // Session volume stays canonical kg; display-convert at the end (BAK-239).
+        let compact = VolumeFormatter.compact(WorkoutAnalytics.sessionVolume(session), unit: units)
+        let suffix = units.suffix.uppercased()
+        let volumeText = compact.unit.isEmpty ? "\(compact.value) \(suffix)"
+                                              : "\(compact.value)\(compact.unit) \(suffix)"
         let prs = SessionPRs.count(in: session, allSessions: all)
         return SessionRecap(
             sessionID: session.id,
-            name: workoutName[session.workoutID] ?? "Workout",
+            name: Self.displayName(of: session, workoutName: workoutName) ?? "Workout",
             subline: "\(minutes)M · \(volumeText) · +\(prs) PR")
+    }
+
+    /// The session's display name: the stored `workoutName` snapshot wins (it
+    /// survives template deletion/rename — BAK-211), then a live template
+    /// lookup; `nil` when neither resolves so callers pick their own fallback.
+    private static func displayName(of session: WorkoutSession,
+                                    workoutName: [UUID: String]) -> String? {
+        session.workoutName ?? session.workoutID.flatMap { workoutName[$0] }
     }
 
     // MARK: - Formatting

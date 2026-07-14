@@ -9,6 +9,22 @@ final class WorkoutModelsTests: XCTestCase {
         XCTAssertEqual(decoded, original)
     }
 
+    // BAK-235 — the planned weight target round-trips, and a legacy payload
+    // written before the field existed decodes to nil (no target).
+    func testSetSpecCodableRoundTripWithWeight() throws {
+        let original = SetSpec(reps: 8, rir: 2, type: .working, weight: 82.5)
+        let decoded = try JSONDecoder().decode(SetSpec.self, from: JSONEncoder().encode(original))
+        XCTAssertEqual(decoded, original)
+        XCTAssertEqual(decoded.weight, 82.5)
+    }
+
+    func testSetSpecDecodesLegacyPayloadWithoutWeight() throws {
+        let legacy = #"{"id":"11111111-1111-1111-1111-111111111111","reps":10,"rir":2,"type":"working"}"#
+        let decoded = try JSONDecoder().decode(SetSpec.self, from: legacy.data(using: .utf8)!)
+        XCTAssertNil(decoded.weight)
+        XCTAssertEqual(decoded.reps, 10)
+    }
+
     func testSetTypeHasAllFiveCases() {
         XCTAssertEqual(Set(SetType.allCases),
                        [.working, .warmup, .dropset, .failure, .amrap])

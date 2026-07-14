@@ -51,6 +51,51 @@ final class LibraryModelTests: XCTestCase {
         XCTAssertEqual(model.selectedFilter, .exercises)
     }
 
+    /// BAK-232: the Workouts/Folders/Programs chips actually filter which
+    /// sections render (previously they highlighted but changed nothing).
+    func testFilterChipsProjectOnlyMatchingSections() async {
+        let model = makeModel(store: MockStore(seeded: true))
+        await model.load()
+        XCTAssertFalse(model.folders.isEmpty)
+        XCTAssertFalse(model.topWorkouts.isEmpty)
+
+        model.select(.folders)
+        XCTAssertEqual(model.visibleFolders, model.folders)
+        XCTAssertTrue(model.visibleWorkouts.isEmpty)
+        XCTAssertTrue(model.visiblePrograms.isEmpty)
+        XCTAssertFalse(model.showsRecent)
+
+        model.select(.programs)
+        XCTAssertTrue(model.visibleFolders.isEmpty)
+        XCTAssertEqual(model.visiblePrograms, model.topPrograms)
+
+        model.select(.workouts)
+        XCTAssertTrue(model.visibleFolders.isEmpty)
+        XCTAssertTrue(model.visiblePrograms.isEmpty)
+        XCTAssertEqual(model.visibleWorkouts, model.topWorkouts)
+
+        model.select(.all)
+        XCTAssertEqual(model.visibleFolders, model.folders)
+        XCTAssertEqual(model.visibleWorkouts, model.topWorkouts)
+        XCTAssertEqual(model.visiblePrograms, model.topPrograms)
+        XCTAssertTrue(model.showsRecent)
+    }
+
+    func testIsFilteredEmptyWhenChipHasNoContent() async {
+        // A world with only a folder: the Workouts chip has nothing to show.
+        let store = MockStore(seeded: false)
+        _ = try! await InMemoryFolderRepository(store: store)
+            .createFolder(name: "Cardio", color: .pink, parentID: nil)
+        let model = makeModel(store: store)
+        await model.load()
+        model.select(.workouts)
+        XCTAssertTrue(model.isFilteredEmpty)
+        model.select(.folders)
+        XCTAssertFalse(model.isFilteredEmpty)
+        model.select(.all)
+        XCTAssertFalse(model.isFilteredEmpty)
+    }
+
     func testPresentAndDismissCreate() {
         let model = makeModel(store: MockStore(seeded: false))
         model.presentCreate()
@@ -88,14 +133,29 @@ final class LibraryModelTests: XCTestCase {
         let cal = SampleData.calendar
         let now = cal.date(from: DateComponents(year: 2026, month: 6, day: 11, hour: 12))!
         func day(_ d: Int) -> Date { cal.date(byAdding: .day, value: -d, to: now)! }
-        XCTAssertEqual(LibraryModel.relativeDay(day(0), now: now), "Today")
-        XCTAssertEqual(LibraryModel.relativeDay(day(1), now: now), "Yesterday")
-        XCTAssertEqual(LibraryModel.relativeDay(day(3), now: now), "3 days ago")
-        XCTAssertEqual(LibraryModel.relativeDay(day(6), now: now), "6 days ago")
-        XCTAssertFalse(LibraryModel.relativeDay(day(7), now: now).hasSuffix("ago"))
-        let old = LibraryModel.relativeDay(day(40), now: now)
+        XCTAssertEqual(LibraryModel.relativeDay(day(0), now: now, calendar: cal), "Today")
+        XCTAssertEqual(LibraryModel.relativeDay(day(1), now: now, calendar: cal), "Yesterday")
+        XCTAssertEqual(LibraryModel.relativeDay(day(3), now: now, calendar: cal), "3 days ago")
+        XCTAssertEqual(LibraryModel.relativeDay(day(6), now: now, calendar: cal), "6 days ago")
+        XCTAssertFalse(LibraryModel.relativeDay(day(7), now: now, calendar: cal).hasSuffix("ago"))
+        let old = LibraryModel.relativeDay(day(40), now: now, calendar: cal)
         XCTAssertFalse(old.isEmpty)
         XCTAssertFalse(old.hasSuffix("ago"))
+    }
+
+    /// BAK-216 regression: the label must respect the caller's calendar, not a
+    /// UTC-pinned one. 9am local today in AEST (UTC+10) is 11pm UTC *yesterday* —
+    /// the row must still say "Today".
+    func testRelativeDayUsesInjectedCalendarNotUTC() {
+        var aest = Calendar(identifier: .gregorian)
+        aest.timeZone = TimeZone(identifier: "Australia/Sydney")!
+        // 2026-06-11 09:00 AEST == 2026-06-10 23:00 UTC.
+        let started = aest.date(from: DateComponents(year: 2026, month: 6, day: 11, hour: 9))!
+        let now = aest.date(from: DateComponents(year: 2026, month: 6, day: 11, hour: 10))!
+        XCTAssertEqual(LibraryModel.relativeDay(started, now: now, calendar: aest), "Today")
+        // Sanity: the old UTC calendar would have said "Yesterday".
+        XCTAssertEqual(LibraryModel.relativeDay(started, now: now, calendar: SampleData.calendar),
+                       "Yesterday")
     }
 
     func testRecentSublineHasSetCountAndRelativeDay() {
@@ -107,7 +167,7 @@ final class LibraryModelTests: XCTestCase {
             id: UUID(), workoutID: wid,
             startedAt: cal.date(byAdding: .day, value: -1, to: now)!, endedAt: nil,
             sets: [SessionSet(exerciseID: UUID(), order: 0, reps: 5, weight: 100, type: .working)])
-        let rows = LibraryModel.recent([session], workouts: [workout], now: now)
+        let rows = LibraryModel.recent([session], workouts: [workout], now: now, calendar: cal)
         XCTAssertEqual(rows.first?.name, "Leg day")
         XCTAssertEqual(rows.first?.sub, "1 set · Yesterday")
     }
@@ -121,6 +181,23 @@ final class LibraryModelTests: XCTestCase {
         await model.requestDelete(LibraryModel.project(folder))
         XCTAssertNil(model.pendingDelete)
         XCTAssertFalse(store.folders.contains { $0.id == folder.id })
+    }
+
+    /// BAK-228: a failed folder delete must surface an error, not silently
+    /// leave the folder in place as if nothing was asked.
+    func testFailedFolderDeleteSurfacesError() async {
+        let store = MockStore(seeded: false)
+        let repo = InMemoryFolderRepository(store: store)
+        let folder = try! await repo.createFolder(name: "Empty", color: .blue, parentID: nil)
+        let model = makeModel(store: store)
+        await model.load()
+        store.forceError = true
+        await model.requestDelete(LibraryModel.project(folder))
+        guard case .error = model.saveState else {
+            return XCTFail("Expected saveState.error after a failed delete, got \(model.saveState)")
+        }
+        store.forceError = false
+        XCTAssertTrue(store.folders.contains { $0.id == folder.id }, "folder must still exist")
     }
 
     func testRequestDeleteNonEmptyFolderPromptsWithCount() async {

@@ -1,6 +1,7 @@
 import XCTest
 @testable import Pulse
 
+@MainActor
 final class RestCueFiringTests: XCTestCase {
 
     private let base = Date(timeIntervalSince1970: 1_000)
@@ -83,6 +84,17 @@ final class RestCueFiringTests: XCTestCase {
         _ = m.tick(now: base.addingTimeInterval(91))   // stray tick
         XCTAssertEqual(cue.endCount, 1)                // still one
         XCTAssertEqual(cue.teardownCount, 1)           // teardown not repeated
+    }
+
+    // BAK-230 — abandoning the session mid-rest (back button / save success)
+    // still hands the audio session back via the endWorkout safety net, so
+    // other apps' audio is never left ducked.
+    func testEndWorkoutTearsDownCue() {
+        let (m, cue) = make()
+        enterRest(m)
+        XCTAssertEqual(cue.teardownCount, 0)
+        m.endWorkout()
+        XCTAssertEqual(cue.teardownCount, 1)
     }
 
     // Sound off: no warn() / end(), but rest still progresses and advances the step.

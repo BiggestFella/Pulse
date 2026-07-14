@@ -44,13 +44,13 @@ struct LibraryView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 topBar(model)
-                Text("Library.").font(.system(size: 34, weight: .bold))
-                    .foregroundStyle(theme.ink).accessibilityIdentifier("library.h1").padding(.top, 4)
-                searchField.padding(.top, 10)
-                filterRow(model).padding(.top, 12)
-                bodyContent(model).padding(.top, 14)
+                Text("Library.").pulseStyle(.h1)
+                    .foregroundStyle(theme.ink).accessibilityIdentifier("library.h1").padding(.top, theme.spacing[0])
+                searchField.padding(.top, theme.spacing[2])
+                filterRow(model).padding(.top, theme.spacing[3])
+                bodyContent(model).padding(.top, theme.spacing[4])
             }
-            .padding(.horizontal, 18).padding(.top, 8)
+            .padding(.horizontal, theme.spacing[5]).padding(.top, theme.spacing[1])
         }
         .sheet(isPresented: Binding(get: { model.isCreateSheetPresented },
                                     set: { model.isCreateSheetPresented = $0 })) {
@@ -78,7 +78,7 @@ struct LibraryView: View {
             StatLabel("LIBRARY")
             Spacer()
             Button { createParentID = nil; model.presentCreate() } label: {
-                Image(systemName: "plus").font(.system(size: 16, weight: .bold))
+                Image(systemName: "plus").pulseStyle(.iconMedium)
                     .foregroundStyle(theme.ink).frame(width: 34, height: 34)
                     .overlay(Circle().strokeBorder(theme.inkFaint, lineWidth: 1.5))
             }
@@ -89,11 +89,11 @@ struct LibraryView: View {
     private var searchField: some View {
         HStack {
             Image(systemName: "magnifyingglass").foregroundStyle(theme.inkSoft)
-            Text("Search workouts, exercises…").font(.system(size: 13, weight: .medium))
+            Text("Search workouts, exercises…").pulseStyle(.captionEmphasis)
                 .foregroundStyle(theme.inkSoft)
             Spacer()
         }
-        .padding(.horizontal, 14).padding(.vertical, 10)
+        .padding(.horizontal, theme.spacing[4]).padding(.vertical, theme.spacing[2])
         .background(theme.surface, in: RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(theme.inkFaint, lineWidth: 1.5))
         .accessibilityIdentifier("library.search")
@@ -117,9 +117,9 @@ struct LibraryView: View {
                 .accessibilityIdentifier("library.loading")
         case .error:
             VStack(spacing: 12) {
-                Text("Couldn't load your library.").font(.system(size: 15)).foregroundStyle(theme.inkSoft)
+                Text("Couldn't load your library.").pulseStyle(.body).foregroundStyle(theme.inkSoft)
                 Button("Retry") { Task { await model.retry() } }
-                    .font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.accent)
+                    .pulseStyle(.captionEmphasis).foregroundStyle(theme.accent)
                     .accessibilityIdentifier("library.retry")
             }
             .frame(maxWidth: .infinity).padding(.top, 40).accessibilityIdentifier("library.error")
@@ -133,10 +133,20 @@ struct LibraryView: View {
         if model.isAllEmpty {
             emptyState("Nothing here yet. Tap + to build your first workout.")
                 .accessibilityIdentifier("library.empty")
+        } else if model.isFilteredEmpty {
+            // The active chip has no matching content (BAK-232).
+            emptyState("Nothing here for this filter yet.")
+                .accessibilityIdentifier("library.filterEmpty")
         } else {
             VStack(alignment: .leading, spacing: 6) {
+                if case let .error(msg) = model.saveState {
+                    Text(msg).foregroundStyle(theme.accent2)
+                        .accessibilityIdentifier("library.save-error")
+                }
+                // The Workouts/Folders/Programs chips filter which sections
+                // render — the model projects the visible subset (BAK-232).
                 FolderContentsSection(
-                    folders: model.folders, workouts: model.topWorkouts, programs: model.topPrograms,
+                    folders: model.visibleFolders, workouts: model.visibleWorkouts, programs: model.visiblePrograms,
                     onOpenFolder: { id in
                         let name = model.folders.first { $0.id == id }?.name ?? "Folder"
                         path.append(.folderDetail(folderID: id, name: name))
@@ -147,16 +157,18 @@ struct LibraryView: View {
                     onEdit: { folder in path.append(.folderEdit(folderID: folder.id, name: folder.name, colorToken: folder.color.rawValue)) },
                     onDelete: { folder in Task { await model.requestDelete(folder) } })
 
-                HStack {
-                    StatLabel("RECENT")
-                    Spacer()
-                    StatLabel("BROWSE EXERCISES →")
-                        .contentShape(Rectangle())
-                        .onTapGesture { model.select(.exercises) }
-                        .accessibilityIdentifier("library.browseExercises")
+                if model.showsRecent {
+                    HStack {
+                        StatLabel("RECENT")
+                        Spacer()
+                        StatLabel("BROWSE EXERCISES →")
+                            .contentShape(Rectangle())
+                            .onTapGesture { model.select(.exercises) }
+                            .accessibilityIdentifier("library.browseExercises")
+                    }
+                    .padding(.top, theme.spacing[1])
+                    ForEach(model.recentWorkouts) { RecentRow(workout: $0) }
                 }
-                .padding(.top, 8)
-                ForEach(model.recentWorkouts) { RecentRow(workout: $0) }
             }
         }
     }
@@ -167,7 +179,7 @@ struct LibraryView: View {
         } else {
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(model.catalog) { group in
-                    StatLabel("\(group.muscle) · \(group.items.count)").padding(.top, 8)
+                    StatLabel("\(group.muscle) · \(group.items.count)").padding(.top, theme.spacing[1])
                     ForEach(group.items) { ex in
                         CatalogRow(exercise: ex) { path.append(.exerciseDetail(id: ex.id)) }
                     }
@@ -177,7 +189,7 @@ struct LibraryView: View {
     }
 
     private func emptyState(_ text: String) -> some View {
-        Text(text).font(.system(size: 15)).foregroundStyle(theme.inkSoft)
+        Text(text).pulseStyle(.body).foregroundStyle(theme.inkSoft)
             .multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.top, 40)
     }
 
@@ -221,7 +233,8 @@ struct LibraryView: View {
         case .exerciseDetail(let id):
             if let uuid = UUID(uuidString: id) {
                 ExerciseDetailView(exerciseID: uuid, exerciseRepo: repos.exercises,
-                                   sessionRepo: repos.sessions, prRepo: repos.prs)
+                                   sessionRepo: repos.sessions, prRepo: repos.prs,
+                                   statsRepo: repos.stats)
             } else { routeStub(route) }
         case .workoutDetail(let id, let name):
             WorkoutDetailView(
@@ -241,7 +254,7 @@ struct LibraryView: View {
     }
 
     private func routeStub(_ route: LibraryRoute) -> some View {
-        Text(route.marker).font(.system(size: 15, weight: .semibold, design: .monospaced))
+        Text(route.marker).pulseStyle(.monoValueLG)
             .foregroundStyle(theme.ink).frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(theme.bg.ignoresSafeArea()).accessibilityIdentifier("route.\(route.marker)")
     }

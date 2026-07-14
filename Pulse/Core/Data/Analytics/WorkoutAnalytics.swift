@@ -46,6 +46,20 @@ enum WorkoutAnalytics {
         sets.reduce(0) { $0 + setVolume($1) }
     }
 
+    /// Start of a stats range window ending at `now` — `nil` for `.all` (no
+    /// window). The single home of range→date math; the Stats and PR repos
+    /// previously each carried a private copy (BAK-231).
+    static func windowStart(_ range: StatRange, now: Date = Date(),
+                            calendar: Calendar = .current) -> Date? {
+        switch range {
+        case .d7:   return calendar.date(byAdding: .day, value: -7, to: now)
+        case .d30:  return calendar.date(byAdding: .day, value: -30, to: now)
+        case .m3:   return calendar.date(byAdding: .month, value: -3, to: now)
+        case .year: return calendar.date(byAdding: .year, value: -1, to: now)
+        case .all:  return nil
+        }
+    }
+
     /// Consecutive honored scheduled days ending at `asOf`. A `.done` day already
     /// encodes a completed session, so it counts unconditionally; a scheduled
     /// `.workout` day counts only if a session completed that day (else the streak
@@ -70,6 +84,38 @@ enum WorkoutAnalytics {
             cursor = calendar.startOfDay(for: prev)
         }
         return streak
+    }
+
+    /// Per-session best estimated 1RM for one exercise, oldest → newest — the
+    /// e1RM trend series (BAK-240). One point per session that has at least one
+    /// counting set of the exercise; zero-weight (bodyweight) bests yield a 0
+    /// e1RM and are skipped so an all-bodyweight history reads as "no trend"
+    /// (mirrors the Personal Best card, which also hides for bodyweight).
+    static func e1rmPoints(for exerciseID: Exercise.ID,
+                           sessions: [WorkoutSession],
+                           calendar: Calendar = .current) -> [E1RMPoint] {
+        sessions.compactMap { session -> E1RMPoint? in
+            let sets = session.sets.filter { $0.exerciseID == exerciseID }
+            guard let best = bestSet(in: sets) else { return nil }
+            let e1rm = estimatedOneRepMax(best)
+            guard e1rm > 0 else { return nil }
+            return E1RMPoint(sessionID: session.id,
+                             date: session.startedAt,
+                             label: dayMonthLabel(for: session.startedAt, calendar: calendar),
+                             e1rm: e1rm)
+        }
+        .sorted { $0.date < $1.date }
+    }
+
+    /// "d/M" caption for per-session charts. Fixed locale (`en_US_POSIX`) so it
+    /// reads identically regardless of device language — the Stats repos'
+    /// exercise-history labels use this too (single source of truth).
+    static func dayMonthLabel(for date: Date, calendar: Calendar = .current) -> String {
+        let f = DateFormatter()
+        f.calendar = calendar
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "d/M"
+        return f.string(from: date)
     }
 
     /// Bucket a date into a label string for chart axes. Labels are fixed-locale

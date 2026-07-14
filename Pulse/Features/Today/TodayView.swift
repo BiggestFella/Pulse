@@ -58,10 +58,15 @@ struct TodayView: View {
                     DeloadBanner(suggestion: suggestion) { model.dismissDeload() }
                 }
                 greetingRow
-                if let store = pendingStore, store.pendingCount > 0 {
-                    PendingSyncBanner(count: store.pendingCount) {
+                if let store = pendingStore, store.pendingCount > 0 || store.quarantinedCount > 0 {
+                    PendingSyncBanner(count: store.pendingCount,
+                                      failedCount: store.quarantinedCount) {
                         await onFlushPending?()
                     }
+                }
+                // BAK-236: reads fell back to the offline cache — say so, quietly.
+                if repos.offlineReads.isShowingOfflineCopy {
+                    OfflineCopyBanner()
                 }
                 TodayHeroCard(card: model.today) { model.startTodaysWorkout() }
                 if !skeleton {
@@ -104,7 +109,7 @@ struct TodayView: View {
                     .pulseStyle(.statNumeral)
                     .foregroundStyle(theme.accent2)
                 Text("D")
-                    .font(.system(size: 11, weight: .semibold))
+                    .pulseStyle(.micro)
                     .foregroundStyle(theme.accent2.opacity(0.7))
             }
             .accessibilityIdentifier("today.streak")
@@ -114,7 +119,7 @@ struct TodayView: View {
     private var errorState: some View {
         VStack(spacing: theme.spacing[4]) {
             Text("Couldn't load Today.")
-                .font(.system(size: 18, weight: .bold))
+                .pulseStyle(.sectionTitle)
                 .foregroundStyle(theme.ink)
             Button("Retry") { Task { await model.load() } }
                 .buttonStyle(PressableButtonStyle(variant: .primary, size: .sm))

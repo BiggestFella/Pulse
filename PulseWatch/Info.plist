@@ -22,6 +22,18 @@
     <string>$(CURRENT_PROJECT_VERSION)</string>
     <key>WKApplication</key>
     <true/>
+    <!-- Watch-native workout session (BAK-238): HKWorkoutSession keeps the app
+         running in the background for the workout's duration. -->
+    <key>WKBackgroundModes</key>
+    <array>
+        <string>workout-processing</string>
+    </array>
+    <!-- HealthKit must be authorized on the watch itself; these strings back
+         the on-watch permission sheet. -->
+    <key>NSHealthShareUsageDescription</key>
+    <string>Pulse reads your heart rate and active energy during a workout to show live effort on your wrist.</string>
+    <key>NSHealthUpdateUsageDescription</key>
+    <string>Pulse saves your workout with its heart rate and calorie samples to Apple Health.</string>
     <key>WKCompanionAppBundleIdentifier</key>
     <string>au.com.codeheroes.pulse</string>
     <key>UISupportedInterfaceOrientations</key>

@@ -11,6 +11,9 @@ final class WorkoutSettingsModel {
     var folderID: Folder.ID?
     var folderOptions: [FolderOption] = []
     private(set) var deleted = false
+    /// Builders' save lifecycle: failed writes surface a one-line error instead
+    /// of being silently swallowed (BAK-228).
+    private(set) var saveState: SaveState = .idle
 
     let workoutID: Workout.ID
     /// The full hydrated workout (incl. exercises). Every persist overrides ONE field
@@ -57,7 +60,14 @@ final class WorkoutSettingsModel {
     private func persist(_ mutate: (inout Workout) -> Void) async {
         guard var w = workout else { return }
         mutate(&w)
-        do { _ = try await workoutRepo.saveWorkout(w); workout = w } catch { }
+        saveState = .saving
+        do {
+            _ = try await workoutRepo.saveWorkout(w)
+            workout = w
+            saveState = .saved
+        } catch {
+            saveState = .error("Couldn't save changes. Try again.")
+        }
     }
 
     func toggleWeekday(_ day: Int) async {
@@ -67,7 +77,13 @@ final class WorkoutSettingsModel {
     }
 
     func scheduleOnDate(_ date: Date) async {
-        try? await scheduleRepo.setPlan(.workout(workoutID), on: date)
+        saveState = .saving
+        do {
+            try await scheduleRepo.setPlan(.workout(workoutID), on: date)
+            saveState = .saved
+        } catch {
+            saveState = .error("Couldn't schedule that date. Try again.")
+        }
     }
 
     func toggleTarget(_ m: MuscleGroup) async {
@@ -93,11 +109,26 @@ final class WorkoutSettingsModel {
     }
 
     func setFolder(_ id: Folder.ID?) async {
+        let previous = folderID
         folderID = id
-        try? await folderRepo.moveWorkout(id: workoutID, toFolder: id)
+        saveState = .saving
+        do {
+            try await folderRepo.moveWorkout(id: workoutID, toFolder: id)
+            saveState = .saved
+        } catch {
+            folderID = previous   // the move didn't happen — don't lie in the UI
+            saveState = .error("Couldn't move to that folder. Try again.")
+        }
     }
 
     func delete() async {
-        do { try await workoutRepo.deleteWorkout(id: workoutID); deleted = true } catch { }
+        saveState = .saving
+        do {
+            try await workoutRepo.deleteWorkout(id: workoutID)
+            deleted = true
+            saveState = .saved
+        } catch {
+            saveState = .error("Couldn't delete this workout. Try again.")
+        }
     }
 }

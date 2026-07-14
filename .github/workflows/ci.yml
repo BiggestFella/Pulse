@@ -3,12 +3,54 @@ on:
   pull_request:
   push:
     branches: [main]
+
+# Least privilege (BAK-186): jobs here execute repo-controlled code on a
+# self-hosted Mac, so the workflow token must never be able to write.
+permissions:
+  contents: read
+
+# One run per ref: a superseded push cancels the stale run instead of queueing
+# on the single self-hosted Mac.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
+  migration-checks:
+    # SQL/migration gate (BAK-226): prove every migration + seed applies from
+    # scratch and that RLS actually isolates users. Runs on a GitHub-hosted
+    # runner (Docker for the Supabase stack; never the self-hosted Mac).
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Repo guard scripts
+        run: |
+          scripts/check-migration-versions.sh
+          scripts/check-design-tokens.sh
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+      - name: Start local Supabase stack
+        run: supabase start
+      - name: Apply all migrations + seed from scratch
+        run: supabase db reset
+      - name: RLS smoke test
+        run: scripts/ci-rls-smoke.sh
+
   build-test:
     # Self-hosted macOS runner (your Mac): bypasses GitHub-hosted macOS minutes and
     # the account spending limit. Uses the Mac's already-selected Xcode, so the
     # GitHub-image-specific setup-xcode action is intentionally dropped.
+    #
+    # Fork-PR gate (BAK-186): this repo is public and the job runs on a personal
+    # Mac, so it must never execute code from a fork. Only same-repo PR heads
+    # (and pushes to main, which have no fork head) reach the runner.
+    if: >-
+      github.event_name == 'push' ||
+      github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, macOS]
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - name: Show toolchain
@@ -32,29 +74,38 @@ jobs:
         run: '[ -f Secrets.xcconfig ] || cp Secrets.example.xcconfig Secrets.xcconfig'
       - name: Generate project
         run: xcodegen generate
-      - name: Build & test
+      - name: Select simulator
+        # Selection + pre-boot logic is shared with .agent-loop/checks.yml
+        # (BAK-227) so local checks and CI always test on the same device.
+        id: sim
+        run: echo "id=$(scripts/select-simulator.sh)" >> "$GITHUB_OUTPUT"
+      - name: Build for testing
         run: |
-          # Pick whatever iPhone simulator the runner image actually has,
-          # rather than pinning a model/OS that drifts between images.
-          DEVICE_ID=$(xcrun simctl list devices available \
-            | grep -E 'iPhone' | head -1 \
-            | grep -oE '[0-9A-Fa-f-]{36}')
-          echo "Using simulator: $DEVICE_ID"
-          # Pre-boot the simulator so the first XCUITest launch isn't paying for a
-          # cold boot (traces showed ~24s "setting up automation session" otherwise).
-          xcrun simctl boot "$DEVICE_ID" || true
-          xcrun simctl bootstatus "$DEVICE_ID" -b || true
-          # UI tests on shared CI runners are timing-sensitive under contention:
-          #  - one simulator (no parallel clones) to cut cross-process load,
-          #  - auto-retry only the tests that fail (≤3 attempts) so a transient
-          #    flake passes on retry while a genuine failure still fails,
-          #  - a per-test time allowance so one pathologically slow test fails
-          #    cleanly instead of hanging the whole job.
-          # Unit tests are unaffected.
           xcodebuild -project Pulse.xcodeproj -scheme Pulse \
-            -destination "platform=iOS Simulator,id=$DEVICE_ID" \
+            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.id }}" \
+            clean build-for-testing
+      - name: Unit tests (strict — no retry)
+        # BAK-227: a genuine 1-in-3 concurrency race in a unit test must fail
+        # the job, not pass on retry. The per-test time allowance stays so one
+        # pathologically slow test fails cleanly instead of hanging the job.
+        run: |
+          xcodebuild -project Pulse.xcodeproj -scheme Pulse \
+            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.id }}" \
+            -parallel-testing-enabled NO \
+            -test-timeouts-enabled YES \
+            -maximum-test-execution-time-allowance 300 \
+            test-without-building -only-testing:PulseTests
+      - name: UI tests (retry transient flakes, ≤3 attempts)
+        # UI tests on shared CI runners are timing-sensitive under contention:
+        #  - one simulator (no parallel clones) to cut cross-process load,
+        #  - auto-retry only the tests that fail (≤3 attempts) so a transient
+        #    flake passes on retry while a genuine failure still fails.
+        # Retry is scoped to PulseUITests only — unit tests above are strict.
+        run: |
+          xcodebuild -project Pulse.xcodeproj -scheme Pulse \
+            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.id }}" \
             -parallel-testing-enabled NO \
             -retry-tests-on-failure -test-iterations 3 \
             -test-timeouts-enabled YES \
             -maximum-test-execution-time-allowance 300 \
-            clean test
+            test-without-building -only-testing:PulseUITests

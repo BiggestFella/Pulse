@@ -10,7 +10,7 @@ struct SetTypePill: View {
 
     var body: some View {
         Text(label)
-            .font(.system(.caption2, design: .monospaced)).fontWeight(.semibold)
+            .pulseStyle(.monoLabelEmphasis)
             .tracking(2)
             .padding(.horizontal, theme.spacing[1])
             .padding(.vertical, 2)

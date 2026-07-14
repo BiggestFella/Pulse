@@ -19,7 +19,7 @@ struct RoutineBuilderView: View {
         ) {
             VStack(alignment: .leading, spacing: theme.spacing[4]) {
                 TextField("Routine name", text: $model.name)
-                    .font(.system(size: 30, weight: .bold)).foregroundStyle(theme.ink)
+                    .pulseStyle(.h1).foregroundStyle(theme.ink)
                     .accessibilityIdentifier("routine-name")
 
                 StatLabel("PROGRAM LENGTH")
@@ -47,7 +47,7 @@ struct RoutineBuilderView: View {
 
                 Button { model.pickerPresented = true } label: {
                     Text("+ ADD / CREATE WORKOUT")
-                        .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                        .pulseStyle(.monoValue)
                         .foregroundStyle(theme.accent)
                         .frame(maxWidth: .infinity).padding(theme.spacing[4])
                         .overlay(RoundedRectangle(cornerRadius: 14)
@@ -57,7 +57,7 @@ struct RoutineBuilderView: View {
 
                 Button { model.addRestDay() } label: {
                     Text("+ Add rest day")
-                        .font(.system(size: 14, weight: .semibold))
+                        .pulseStyle(.rowName)
                         .foregroundStyle(theme.inkSoft)
                         .frame(maxWidth: .infinity).padding(theme.spacing[3])
                         .overlay(RoundedRectangle(cornerRadius: 12)
@@ -100,8 +100,8 @@ struct RoutineBuilderView: View {
                 HStack(spacing: theme.spacing[2]) {
                     BuilderBadge(text: idx < dowLetters.count ? dowLetters[idx] : "D", tinted: false)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(day.name).foregroundStyle(theme.ink).font(.system(size: 16, weight: .semibold))
-                        Text("\(dow(idx)) · \(day.sub)").foregroundStyle(theme.inkSoft).font(.system(size: 13))
+                        Text(day.name).foregroundStyle(theme.ink).pulseStyle(.rowTitle)
+                        Text("\(dow(idx)) · \(day.sub)").foregroundStyle(theme.inkSoft).pulseStyle(.caption)
                     }
                     Spacer()
                     Button { model.removeDay(id: day.id) } label: { Image(systemName: "xmark") }
@@ -127,7 +127,8 @@ struct RoutineBuilderView: View {
     return NavigationStack {
         RoutineBuilderView(model: RoutineBuilderModel(
             routines: InMemoryProgramRepository(store: MockStore()),
-            workouts: InMemoryWorkoutRepository(store: MockStore())))
+            workouts: InMemoryWorkoutRepository(store: MockStore()),
+            days: BuilderSampleData.defaultRoutineDays))
     }
     .environment(theme)
 }

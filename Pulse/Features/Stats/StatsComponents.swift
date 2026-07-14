@@ -10,8 +10,7 @@ struct StatLabel: View {
     init(_ text: String, color: Color? = nil) { self.text = text; self.color = color }
     var body: some View {
         Text(text.uppercased())
-            .font(.system(size: 10, weight: .semibold, design: .monospaced))
-            .tracking(1.5)
+            .pulseStyle(.eyebrow)
             .foregroundStyle(color ?? theme.inkSoft)
     }
 }
@@ -25,7 +24,7 @@ struct FilterChip: View {
     var body: some View {
         Button(action: action) {
             Text(label)
-                .font(.system(size: 13, weight: .semibold))
+                .pulseStyle(.captionEmphasis)
                 .foregroundStyle(isOn ? theme.onAccent : theme.ink)
                 .padding(.horizontal, theme.spacing[4])
                 .padding(.vertical, theme.spacing[1])
@@ -70,11 +69,11 @@ struct SmallStatCard: View {
             StatLabel(label, color: labelColor)
             HStack(alignment: .firstTextBaseline, spacing: 1) {
                 Text(value)
-                    .font(.system(size: 32, weight: .bold))
+                    .pulseStyle(.numeralLG)
                     .foregroundStyle(valueColor ?? theme.ink)
                 if let unit {
                     Text(unit)
-                        .font(.system(size: 11, weight: .heavy))
+                        .pulseStyle(.microEmphasis)
                         .foregroundStyle(theme.ink.opacity(0.6))
                 }
             }
@@ -96,7 +95,7 @@ struct MuscleBarRow: View {
     var body: some View {
         HStack(spacing: theme.spacing[2]) {
             Text(muscle)
-                .font(.system(size: 13, weight: .semibold))
+                .pulseStyle(.captionEmphasis)
                 .foregroundStyle(theme.ink)
                 .frame(width: 72, alignment: .leading)
             GeometryReader { geo in
@@ -109,7 +108,7 @@ struct MuscleBarRow: View {
             }
             .frame(height: 18)
             Text(valueDisplay)
-                .font(.system(size: 16, weight: .bold))
+                .pulseStyle(.rowTitle)
                 .foregroundStyle(theme.ink)
                 .frame(width: 52, alignment: .trailing)
         }

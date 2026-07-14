@@ -8,17 +8,9 @@ struct SupabaseStatsRepository: StatsRepository {
     let client: SupabaseClient
     private var cal: Calendar { SampleData.calendar }
 
-    private func windowStart(_ range: StatRange, now: Date) -> Date? {
-        switch range {
-        case .d7:   return cal.date(byAdding: .day, value: -7, to: now)
-        case .d30:  return cal.date(byAdding: .day, value: -30, to: now)
-        case .m3:   return cal.date(byAdding: .month, value: -3, to: now)
-        case .year: return cal.date(byAdding: .year, value: -1, to: now)
-        case .all:  return nil
-        }
-    }
     private func sessionsInRange(_ sessions: [WorkoutSession], _ range: StatRange) -> [WorkoutSession] {
-        guard let start = windowStart(range, now: Date()) else { return sessions }
+        // Range→date math lives in WorkoutAnalytics (BAK-231).
+        guard let start = WorkoutAnalytics.windowStart(range, calendar: cal) else { return sessions }
         return sessions.filter { $0.startedAt > start }
     }
 
@@ -50,13 +42,27 @@ struct SupabaseStatsRepository: StatsRepository {
     }
 
     func summary(range: StatRange) async throws -> StatsSummary {
-        let sessions = sessionsInRange(try await allSessions(), range)
+        // One shared sessions fetch feeds the range counts, the PR derivation
+        // AND the streak — previously three separate full pulls of
+        // sessions + session_sets, all serial (BAK-213). The catalog and plan
+        // fetches fan out alongside it.
+        async let sessionsFetch = allSessions()
+        async let exercisesFetch = allExercises()
+        async let planFetch = SupabaseScheduleRepository(client: client).fullSchedule()
+        let (fetched, exercises, plan) = try await (sessionsFetch, exercisesFetch, planFetch)
+
+        let sessions = sessionsInRange(fetched, range)
         let durations = sessions.compactMap { s -> TimeInterval? in
             s.endedAt.map { $0.timeIntervalSince(s.startedAt) }
         }
         let avg = durations.isEmpty ? 0 : durations.reduce(0, +) / Double(durations.count)
-        let newPRs = try await SupabasePRRepository(client: client).newPRs(in: range).count
-        let streak = try await currentStreak()
+        let newPRs = SupabasePRRepository(client: client)
+            .newPRs(in: range, sessions: fetched, exercises: exercises).count
+        let completedDays = Set(fetched
+            .filter { $0.endedAt != nil }
+            .map { cal.startOfDay(for: $0.startedAt) })
+        let streak = WorkoutAnalytics.streak(plan: plan, completedDays: completedDays,
+                                             asOf: Date(), calendar: cal)
         return StatsSummary(sessions: sessions.count, newPRs: newPRs,
                             averageDuration: avg, streak: streak)
     }
@@ -95,16 +101,36 @@ struct SupabaseStatsRepository: StatsRepository {
             let vol = session.sets.filter { $0.exerciseID == exerciseID }
                                   .reduce(0) { $0 + WorkoutAnalytics.setVolume($1) }
             return VolumePoint(date: session.startedAt,
-                               label: dayMonthLabel(session.startedAt), volume: vol)
+                               label: WorkoutAnalytics.dayMonthLabel(for: session.startedAt, calendar: cal),
+                               volume: vol)
         }
     }
 
-    private func dayMonthLabel(_ date: Date) -> String {
-        let f = DateFormatter()
-        f.calendar = cal
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "d/M"
-        return f.string(from: date)
+    private struct SessionIDRow: Decodable { let id: UUID }
+
+    /// Fixed-format timestamp for PostgREST `timestamptz` filters.
+    private static let timestampFmt = ISO8601DateFormatter()
+
+    func e1rmSeries(exercise exerciseID: Exercise.ID, range: StatRange) async throws -> [E1RMPoint] {
+        // Both filters pushed server-side (the BAK-213 pattern shared with
+        // `SupabaseSessionRepository.lastSessions`): the `!inner` embed narrows
+        // to sessions containing this exercise, `gte(started_at)` applies the
+        // range window — no full-history pull as logging accumulates. Then
+        // hydrate just those sessions and reduce per-session best e1RM locally.
+        var idQuery = client.from("sessions")
+            .select("id,session_sets!inner(exercise_id)")
+            .eq("session_sets.exercise_id", value: exerciseID.uuidString)
+        if let start = WorkoutAnalytics.windowStart(range, calendar: cal) {
+            idQuery = idQuery.gte("started_at", value: Self.timestampFmt.string(from: start))
+        }
+        let idRows: [SessionIDRow] = try await idQuery.execute().value
+        guard !idRows.isEmpty else { return [] }
+        let rows: [SessionReadRow] = try await client
+            .from("sessions").select("*,session_sets(*)")
+            .in("id", values: idRows.map(\.id.uuidString))
+            .execute().value
+        return WorkoutAnalytics.e1rmPoints(for: exerciseID,
+                                           sessions: rows.map { $0.toModel() }, calendar: cal)
     }
 
     private func allSessions() async throws -> [WorkoutSession] {

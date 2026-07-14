@@ -15,7 +15,7 @@ struct PreWorkoutView: View {
             }
 
             Text("READY")
-                .font(.system(.caption, design: .monospaced))
+                .pulseStyle(.monoBody)
                 .foregroundStyle(theme.inkSoft)
             Text(model.workout.name + ".")
                 .font(.largeTitle.bold())
@@ -28,7 +28,7 @@ struct PreWorkoutView: View {
                             Text(ex.exercise.name).foregroundStyle(theme.ink)
                             Spacer()
                             Text("\(ex.sets.count) sets")
-                                .font(.system(.caption, design: .monospaced))
+                                .pulseStyle(.monoBody)
                                 .foregroundStyle(theme.inkSoft)
                         }
                         .padding(theme.spacing[2])

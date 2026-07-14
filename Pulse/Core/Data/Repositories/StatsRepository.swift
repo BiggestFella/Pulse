@@ -8,6 +8,9 @@ protocol StatsRepository {
     func volumeByMuscle(range: StatRange) async throws -> [MuscleVolume]
     func currentStreak(asOf now: Date) async throws -> Int
     func exerciseVolumeHistory(_ exerciseID: Exercise.ID, lastN: Int) async throws -> [VolumePoint]
+    /// Per-session best est-1RM for one exercise within the range, oldest →
+    /// newest (Exercise Detail's e1RM trend, BAK-240). Values are canonical kg.
+    func e1rmSeries(exercise: Exercise.ID, range: StatRange) async throws -> [E1RMPoint]
 }
 
 extension StatsRepository {

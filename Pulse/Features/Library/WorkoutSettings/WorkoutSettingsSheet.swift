@@ -27,6 +27,12 @@ struct WorkoutSettingsSheet: View {
                 notesSection
                 folderSection
                 deleteSection
+                // Failed writes surface here instead of being swallowed; the
+                // sheet stays open so the user can retry or cancel (BAK-228).
+                if case let .error(msg) = model.saveState {
+                    Text(msg).foregroundStyle(theme.accent2)
+                        .accessibilityIdentifier("settings.save-error")
+                }
             }
             .padding(.bottom, theme.spacing[6])
             .task { await model.load() }
@@ -51,7 +57,7 @@ struct WorkoutSettingsSheet: View {
             }
             Button { schedulePicked = Date(); showScheduleSheet = true } label: {
                 Text("Schedule on a date")
-                    .font(.system(size: 14, weight: .semibold)).foregroundStyle(theme.accent)
+                    .pulseStyle(.rowName).foregroundStyle(theme.accent)
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("settings.scheduleDate")
@@ -94,24 +100,24 @@ struct WorkoutSettingsSheet: View {
             StatLabel("REST TIMER")
             HStack(spacing: theme.spacing[3]) {
                 Button { Task { await model.setRestSeconds((model.restSeconds ?? 90) - 15) } } label: {
-                    Image(systemName: "minus.circle").font(.system(size: 22)).foregroundStyle(theme.accent)
+                    Image(systemName: "minus.circle").pulseStyle(.iconLarge).foregroundStyle(theme.accent)
                 }.buttonStyle(.plain).accessibilityIdentifier("settings.rest.stepper.dec")
                 Text(model.restSeconds.map { "\($0)s" } ?? "Default")
-                    .font(.system(size: 18, weight: .bold, design: .monospaced)).foregroundStyle(theme.ink)
+                    .pulseStyle(.monoNumeral).foregroundStyle(theme.ink)
                     .frame(minWidth: 80)
                     .accessibilityIdentifier("settings.rest.value")
                 Button { Task { await model.setRestSeconds((model.restSeconds ?? 90) + 15) } } label: {
-                    Image(systemName: "plus.circle").font(.system(size: 22)).foregroundStyle(theme.accent)
+                    Image(systemName: "plus.circle").pulseStyle(.iconLarge).foregroundStyle(theme.accent)
                 }.buttonStyle(.plain).accessibilityIdentifier("settings.rest.stepper.inc")
                 Spacer()
                 if model.restSeconds != nil {
                     Button { Task { await model.useDefaultRest() } } label: {
-                        Text("USE DEFAULT").font(.system(size: 11, weight: .bold, design: .monospaced)).foregroundStyle(theme.inkSoft)
+                        Text("USE DEFAULT").pulseStyle(.monoLabelEmphasis).foregroundStyle(theme.inkSoft)
                     }.buttonStyle(.plain).accessibilityIdentifier("settings.rest.useDefault")
                 }
             }
             Text(model.restSeconds == nil ? "Uses your global default rest timer." : "Overrides the global default for this workout.")
-                .font(.system(size: 12)).foregroundStyle(theme.inkSoft)
+                .pulseStyle(.footnote).foregroundStyle(theme.inkSoft)
         }
     }
 
@@ -120,13 +126,13 @@ struct WorkoutSettingsSheet: View {
             StatLabel("NOTES")
             TextField("Type anything…", text: Binding(get: { model.notes }, set: { model.notes = $0 }), axis: .vertical)
                 .lineLimit(2...6)
-                .font(.system(size: 15)).foregroundStyle(theme.ink)
+                .pulseStyle(.body).foregroundStyle(theme.ink)
                 .padding(theme.spacing[3])
                 .background(theme.surface, in: RoundedRectangle(cornerRadius: 12))
                 .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(theme.inkFaint, lineWidth: 1.5))
                 .accessibilityIdentifier("settings.notes")
             Button { Task { await model.setNotes(model.notes) } } label: {
-                Text("Save notes").font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.accent)
+                Text("Save notes").pulseStyle(.captionEmphasis).foregroundStyle(theme.accent)
             }.buttonStyle(.plain).accessibilityIdentifier("settings.notes.save")
         }
     }
@@ -142,7 +148,7 @@ struct WorkoutSettingsSheet: View {
                         Spacer()
                         if model.folderID == opt.id { Image(systemName: "checkmark").foregroundStyle(theme.accent) }
                     }
-                    .padding(.leading, CGFloat(opt.depth) * 16).padding(.vertical, 8).contentShape(Rectangle())
+                    .padding(.leading, CGFloat(opt.depth) * 16).padding(.vertical, theme.spacing[1]).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("settings.folder.\(opt.id?.uuidString ?? "root")")
@@ -152,14 +158,21 @@ struct WorkoutSettingsSheet: View {
 
     private var deleteSection: some View {
         Button(role: .destructive) { confirmDelete = true } label: {
-            HStack(spacing: 8) { Image(systemName: "trash"); Text("Delete workout").font(.system(size: 15, weight: .semibold)) }
+            HStack(spacing: 8) { Image(systemName: "trash"); Text("Delete workout").pulseStyle(.bodyEmphasis) }
                 .foregroundStyle(theme.accent2)
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("settings.delete")
         .alert("Delete this workout?", isPresented: $confirmDelete) {
             Button("Cancel", role: .cancel) {}
-            Button("Delete", role: .destructive) { Task { await model.delete(); dismiss(); onDeleted() } }
+            Button("Delete", role: .destructive) {
+                Task {
+                    await model.delete()
+                    // Only a successful delete dismisses; a failure keeps the
+                    // sheet open with the error line visible (BAK-228).
+                    if model.deleted { dismiss(); onDeleted() }
+                }
+            }
         } message: { Text("This can't be undone.") }
     }
 }

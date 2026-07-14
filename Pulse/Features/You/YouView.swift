@@ -8,6 +8,9 @@ import SwiftUI
 struct YouView: View {
     @Environment(Theme.self) private var theme
     @Environment(RepositoryContainer.self) private var repos
+    /// App-wide kg/lb mirror (BAK-239): the Units row writes it so every other
+    /// tab converts immediately; `load()` re-syncs it from persisted settings.
+    @Environment(UnitsStore.self) private var unitsStore
     @State private var model: YouModel?
     @State private var path = NavigationPath()
 
@@ -55,6 +58,13 @@ struct YouView: View {
         .task {
             if model == nil { model = Self.makeModel(repos: repos) }
             await model?.load()
+            // Re-sync the app-wide mirror with what actually loaded (e.g. the
+            // preference was changed on another device) — BAK-239. Only on a
+            // successful load: a failed load keeps default settings, which must
+            // not clobber the value AppShell already seeded.
+            if model?.phase == .loaded, let loaded = model?.settings.units {
+                unitsStore.unit = loaded
+            }
         }
     }
 
@@ -109,7 +119,7 @@ struct YouView: View {
 
     private var miniStatStrip: some View {
         let stats = model?.stats ?? .empty
-        let vol = VolumeFormatter.compact(stats.totalVolumeKg)
+        let vol = VolumeFormatter.compact(stats.totalVolumeKg, unit: unitsStore.unit)
         return HStack(spacing: theme.spacing[0]) {
             MiniStat(label: "STREAK", value: "\(stats.streakDays)", unit: "d", tint: .accent2)
             MiniStat(label: "SESSIONS", value: "\(stats.totalSessions)")
@@ -169,7 +179,18 @@ struct YouView: View {
         VStack(alignment: .leading, spacing: theme.spacing[2]) {
             Text("PREFERENCES").pulseStyle(.eyebrow).foregroundStyle(theme.inkSoft)
             VStack(spacing: 0) {
-                PreferenceValueRow(label: "Units", value: settings.units.displayLabel)
+                // Two options, so tapping cycles kg ⇄ lb (BAK-239). Optimistic:
+                // the shared store updates immediately so every tab converts;
+                // a failed save surfaces the model's non-fatal `saveError`.
+                Button {
+                    let next: Units = settings.units == .kg ? .lb : .kg
+                    unitsStore.unit = next
+                    Task { await model?.setUnits(next) }
+                } label: {
+                    PreferenceValueRow(label: "Units", value: settings.units.displayLabel)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("you.units")
                 PreferenceValueRow(label: "Default rest timer", value: settings.restTimerLabel)
                 PreferenceToggleRow(label: "Auto-progress weight", isOn: Binding(
                     get: { settings.autoProgressWeight },
@@ -189,7 +210,7 @@ struct YouView: View {
     /// Build identity (version · commit · date) so a running build is identifiable.
     private var buildStamp: some View {
         Text(BuildInfo.fromBundle().footerLabel)
-            .font(.system(size: 11, weight: .medium, design: .monospaced))
+            .pulseStyle(.monoLabel)
             .foregroundStyle(theme.inkFaint)
             .frame(maxWidth: .infinity, alignment: .center)
             .padding(.top, theme.spacing[2])
@@ -201,4 +222,5 @@ struct YouView: View {
     YouView()
         .environment(Theme())
         .environment(RepositoryContainer(useMock: true))
+        .environment(UnitsStore())
 }

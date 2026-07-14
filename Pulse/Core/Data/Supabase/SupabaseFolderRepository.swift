@@ -2,23 +2,33 @@ import Foundation
 import Supabase
 
 /// Live folder repository. The folder tree is owner-scoped by RLS (`own_folders`).
-/// `contents(of:)` reads the direct children of a folder; lightweight selects
-/// (no embeds) are used for workouts/programs since the Library only lists names.
+/// `contents(of:)` reads the direct children of a folder in parallel; list-view
+/// selects only — the Library lists names + exercise counts, so workouts skip
+/// the heavy variations/set_specs embeds and programs embed nothing (BAK-231).
 struct SupabaseFolderRepository: FolderRepository {
     let client: SupabaseClient
 
+    /// List-view select for workouts: the exercise rows + their parent exercise
+    /// (the rows show "N exercises"), WITHOUT the heavy `variations`/`set_specs`
+    /// embeds of `graphSelect` — detail screens re-fetch the full graph by id
+    /// (BAK-231). The parent embed stays because `WorkoutExerciseRow.toModel()`
+    /// drops entries whose parent exercise is missing.
+    private static let workoutListSelect = "*,workout_exercises(*,exercises(*))"
+
     func contents(of parentID: Folder.ID?) async throws -> FolderContents {
-        let folderRows: [FolderRecord] = try await childQuery("folders", column: "parent_folder_id", parentID)
+        // The three child queries are independent — fan out (BAK-231).
+        async let folderRows: [FolderRecord] = childQuery("folders", column: "parent_folder_id", parentID)
             .order("order").execute().value
-        let workoutRows: [WorkoutRow] = try await childQuery(
-            "workouts", column: "folder_id", parentID, select: SupabaseWorkoutRepository.graphSelect)
+        async let workoutRows: [WorkoutRow] = childQuery(
+            "workouts", column: "folder_id", parentID, select: Self.workoutListSelect)
             .order("order").execute().value
-        let programRows: [ProgramRow] = try await childQuery("programs", column: "folder_id", parentID)
+        async let programRows: [ProgramRow] = childQuery("programs", column: "folder_id", parentID)
             .order("created_at").execute().value
+        let (folders, workouts, programs) = try await (folderRows, workoutRows, programRows)
         return FolderContents(
-            folders: folderRows.map { $0.toModel() },
-            workouts: workoutRows.map { $0.toModel() },
-            programs: programRows.map { $0.toModel() })
+            folders: folders.map { $0.toModel() },
+            workouts: workouts.map { $0.toModel() },
+            programs: programs.map { $0.toModel() })
     }
 
     /// Filtered query on `table` for children of `parentID` — `is null` at the root.

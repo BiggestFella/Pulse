@@ -6,7 +6,7 @@ import Observation
 final class RoutineBuilderModel {
     var name: String = "New routine"
     var weeks: Int = 8
-    var days: [BuilderDay] = BuilderSampleData.defaultRoutineDays
+    var days: [BuilderDay]
     var pickerPresented = false
     var saveState: SaveState = .idle
 
@@ -18,9 +18,16 @@ final class RoutineBuilderModel {
     private let routineRepo: any ProgramRepository
     private let workoutRepo: any WorkoutRepository
 
-    init(routines: any ProgramRepository, workouts: any WorkoutRepository) {
+    /// `days` defaults to the prototype's sample split only on the `-uiMock`
+    /// path (UI tests assert the seeded 4-workouts/wk split); a real user's
+    /// builder opens empty so one accidental Save can't persist a program of
+    /// fictional days (BAK-206). Previews pass the sample explicitly.
+    init(routines: any ProgramRepository,
+         workouts: any WorkoutRepository,
+         days: [BuilderDay]? = nil) {
         self.routineRepo = routines
         self.workoutRepo = workouts
+        self.days = days ?? (RepositoryContainer.useMock() ? BuilderSampleData.defaultRoutineDays : [])
     }
 
     var workoutsPerWeek: Int { days.filter { !$0.isRest }.count }
@@ -49,10 +56,17 @@ final class RoutineBuilderModel {
 
     func save() async {
         saveState = .saving
-        let workouts = days.enumerated()
-            .filter { !$0.element.isRest }
-            .map { idx, day in
-                Workout(name: day.name, order: idx, exercises: [])
+        // Enumerate AFTER dropping rest days so persisted orders are contiguous
+        // (0,1,2,… — not 0,1,2,4 across a rest day), and copy the picked library
+        // workout's exercises so the routine keeps its content (BAK-206).
+        let workouts = days
+            .filter { !$0.isRest }
+            .enumerated()
+            .map { idx, day -> Workout in
+                let source = day.sourceWorkoutID
+                    .flatMap { id in savedWorkouts.first { $0.id == id } }
+                return Workout(name: day.name, order: idx,
+                               exercises: source.map(Self.clonedExercises(from:)) ?? [])
             }
         let draft = Program(name: name, weeks: weeks, workouts: workouts)
         do {
@@ -60,6 +74,22 @@ final class RoutineBuilderModel {
             saveState = .saved
         } catch {
             saveState = .error("Couldn't save routine.")
+        }
+    }
+
+    /// Deep-copies a library workout's exercises with fresh `WorkoutExercise` /
+    /// `SetSpec` ids — those ids are persisted primary keys, so reusing the
+    /// source workout's rows under a second parent would collide on insert.
+    private static func clonedExercises(from source: Workout) -> [WorkoutExercise] {
+        source.exercises.map { we in
+            var copy = we
+            copy.id = UUID()
+            copy.sets = we.sets.map { spec in
+                var s = spec
+                s.id = UUID()
+                return s
+            }
+            return copy
         }
     }
 }

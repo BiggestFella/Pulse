@@ -8,6 +8,14 @@ struct InMemoryScheduleRepository: ScheduleRepository {
     func plan(for date: Date) async throws -> DayPlan? {
         try await store.gate(); return store.schedule[cal.startOfDay(for: date)]
     }
+    func plans(on dates: [Date]) async throws -> [Date: DayPlan] {
+        try await store.gate()
+        var result: [Date: DayPlan] = [:]
+        for date in dates {
+            if let plan = store.schedule[cal.startOfDay(for: date)] { result[date] = plan }
+        }
+        return result
+    }
     func upcoming(from date: Date, days: Int) async throws -> [(date: Date, plan: DayPlan)] {
         try await store.gate()
         let start = cal.startOfDay(for: date)

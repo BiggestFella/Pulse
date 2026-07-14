@@ -106,4 +106,72 @@ final class WorkoutHistoryModelTests: XCTestCase {
         XCTAssertEqual(m.headerCount, 10)
         XCTAssertFalse(m.sinceLabel.isEmpty)
     }
+
+    // MARK: - BAK-211: history outlives template deletion
+
+    /// The stored `workoutName` snapshot wins over the live template name, so a
+    /// renamed (or later deleted) template can't rewrite past receipts.
+    func testItemPrefersStoredWorkoutNameOverTemplate() {
+        let template = Workout(name: "Renamed Later", order: 0, exercises: [])
+        let session = WorkoutSession(workoutID: template.id, workoutName: "Push Day",
+                                     startedAt: Date(), endedAt: Date(), sets: [])
+        let item = WorkoutHistoryModel.item(from: session, workout: template,
+                                            activeWorkoutIDs: [template.id],
+                                            hasPR: false, calendar: .current)
+        XCTAssertEqual(item.name, "Push Day")
+        XCTAssertTrue(item.isProgram)
+    }
+
+    /// A session whose template was deleted (workoutID nil, per the
+    /// `on delete set null` FK) still renders from its own snapshot and is
+    /// never counted as belonging to the active program.
+    func testItemToleratesDeletedTemplate() {
+        let orphan = WorkoutSession(workoutID: nil, workoutName: "Legs",
+                                    startedAt: Date(), endedAt: Date(), sets: [])
+        let item = WorkoutHistoryModel.item(from: orphan, workout: nil,
+                                            activeWorkoutIDs: [UUID()],
+                                            hasPR: false, calendar: .current)
+        XCTAssertEqual(item.name, "Legs")
+        XCTAssertFalse(item.isProgram)
+    }
+
+    /// Pre-migration rows carry no snapshot: fall back to the live template
+    /// name, then the neutral "Workout".
+    func testItemFallsBackToTemplateThenPlaceholder() {
+        let template = Workout(name: "Pull", order: 0, exercises: [])
+        let legacy = WorkoutSession(workoutID: template.id, workoutName: nil,
+                                    startedAt: Date(), endedAt: Date(), sets: [])
+        XCTAssertEqual(WorkoutHistoryModel.item(from: legacy, workout: template,
+                                                activeWorkoutIDs: [], hasPR: false,
+                                                calendar: .current).name, "Pull")
+        let bare = WorkoutSession(workoutID: nil, workoutName: nil,
+                                  startedAt: Date(), endedAt: Date(), sets: [])
+        XCTAssertEqual(WorkoutHistoryModel.item(from: bare, workout: nil,
+                                                activeWorkoutIDs: [], hasPR: false,
+                                                calendar: .current).name, "Workout")
+    }
+
+    /// BAK-232: the program chip shows the active program's abbreviated name,
+    /// not a hardcoded "PPL".
+    func testProgramChipLabelDerivesFromActiveProgram() async {
+        // Seeded active program is "Push / Pull / Legs" → "PPL".
+        let seeded = model(MockStore())
+        await seeded.load()
+        XCTAssertEqual(seeded.chipLabel(for: .program), "PPL")
+
+        // A differently-named active program abbreviates from its own name.
+        let store = MockStore(seeded: false)
+        let w = Workout(name: "A", order: 0, exercises: [])
+        store.programs = [Program(name: "Upper Lower", weeks: 4, isActive: true, workouts: [w])]
+        store.sessions = [WorkoutSession(workoutID: w.id, startedAt: Date(), endedAt: Date(), sets: [])]
+        let m = model(store)
+        await m.load()
+        XCTAssertEqual(m.chipLabel(for: .program), "UL")
+        XCTAssertEqual(m.chipLabel(for: .all), "All")
+
+        // No active program → neutral fallback.
+        let bare = model(MockStore(seeded: false))
+        await bare.load()
+        XCTAssertEqual(bare.chipLabel(for: .program), "Program")
+    }
 }

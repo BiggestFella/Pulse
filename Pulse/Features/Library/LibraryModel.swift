@@ -14,6 +14,9 @@ final class LibraryModel {
     private(set) var recentWorkouts: [WorkoutSummary] = []
     private(set) var catalog: [MuscleGroupCatalog] = []
     private(set) var pendingDelete: PendingFolderDelete?
+    /// Builders' save lifecycle: a failed folder delete surfaces a one-line
+    /// error instead of silently doing nothing (BAK-228).
+    private(set) var saveState: SaveState = .idle
     var isCreateSheetPresented = false
 
     private let folderRepo: any FolderRepository
@@ -38,6 +41,27 @@ final class LibraryModel {
         folders.isEmpty && topWorkouts.isEmpty && topPrograms.isEmpty && recentWorkouts.isEmpty
     }
     var isCatalogEmpty: Bool { catalog.allSatisfy(\.items.isEmpty) }
+
+    // MARK: - Filter chips (BAK-232)
+    // The Workouts/Folders/Programs chips filter which sections render;
+    // previously they highlighted but changed nothing.
+
+    var visibleFolders: [LibraryFolder] {
+        (selectedFilter == .all || selectedFilter == .folders) ? folders : []
+    }
+    var visibleWorkouts: [Workout] {
+        (selectedFilter == .all || selectedFilter == .workouts) ? topWorkouts : []
+    }
+    var visiblePrograms: [Program] {
+        (selectedFilter == .all || selectedFilter == .programs) ? topPrograms : []
+    }
+    /// The RECENT session strip only belongs to the unfiltered view.
+    var showsRecent: Bool { selectedFilter == .all }
+    /// Nothing to show under the current chip.
+    var isFilteredEmpty: Bool {
+        visibleFolders.isEmpty && visibleWorkouts.isEmpty && visiblePrograms.isEmpty
+            && (!showsRecent || recentWorkouts.isEmpty)
+    }
 
     func load() async {
         loadState = .loading
@@ -71,8 +95,7 @@ final class LibraryModel {
             $0.folders.count + $0.workouts.count + $0.programs.count
         } ?? 0
         if count == 0 {
-            try? await folderRepo.deleteFolder(id: folder.id)
-            await load()
+            await performDelete(folder.id)
         } else {
             pendingDelete = PendingFolderDelete(folder: folder, itemCount: count)
         }
@@ -81,11 +104,23 @@ final class LibraryModel {
     func confirmDelete() async {
         guard let pending = pendingDelete else { return }
         pendingDelete = nil
-        try? await folderRepo.deleteFolder(id: pending.folder.id)
-        await load()
+        await performDelete(pending.folder.id)
     }
 
     func cancelDelete() { pendingDelete = nil }
+
+    /// Deletes and reloads; a failure (network blip, FK-restricted subtree with
+    /// logged history) surfaces as `saveState.error` instead of silence (BAK-228).
+    private func performDelete(_ id: Folder.ID) async {
+        saveState = .saving
+        do {
+            try await folderRepo.deleteFolder(id: id)
+            saveState = .saved
+            await load()
+        } catch {
+            saveState = .error("Couldn't delete the folder. Try again.")
+        }
+    }
 
     // MARK: - Projections
 
@@ -94,20 +129,24 @@ final class LibraryModel {
     }
 
     /// Join logged sessions to their workout names, newest first.
-    static func recent(_ sessions: [WorkoutSession], workouts: [Workout], now: Date = Date()) -> [WorkoutSummary] {
+    static func recent(_ sessions: [WorkoutSession], workouts: [Workout],
+                       now: Date = Date(), calendar: Calendar = .current) -> [WorkoutSummary] {
         let nameByID = Dictionary(workouts.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
         return sessions.map { s in
             let setCount = s.sets.count
             return WorkoutSummary(
                 id: s.id.uuidString,
-                name: nameByID[s.workoutID] ?? "Workout",
-                sub: "\(setCount) set\(setCount == 1 ? "" : "s") · \(relativeDay(s.startedAt, now: now))")
+                // Stored snapshot first (survives template deletion, BAK-211).
+                name: s.workoutName ?? s.workoutID.flatMap { nameByID[$0] } ?? "Workout",
+                sub: "\(setCount) set\(setCount == 1 ? "" : "s") · \(relativeDay(s.startedAt, now: now, calendar: calendar))")
         }
     }
 
     /// Relative day label: Today / Yesterday / "N days ago" (2–6) / "d MMM" (7+).
-    static func relativeDay(_ date: Date, now: Date) -> String {
-        let cal = SampleData.calendar
+    /// The calendar is injectable so tests/previews can pin `SampleData.calendar`;
+    /// production uses the device calendar, not UTC (BAK-216).
+    static func relativeDay(_ date: Date, now: Date, calendar: Calendar = .current) -> String {
+        let cal = calendar
         let days = cal.dateComponents([.day], from: cal.startOfDay(for: date),
                                       to: cal.startOfDay(for: now)).day ?? 0
         switch days {
