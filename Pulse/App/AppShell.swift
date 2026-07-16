@@ -20,6 +20,13 @@ struct AppShell: View {
     private let unitsStore: UnitsStore
     /// Mirrors the Today snapshot to the widget App Group (BAK-19).
     private let widgetWriter: WidgetSnapshotWriter
+    /// Durable store for the in-progress session (BAK-265). Held here so launch
+    /// can load a session left behind by a background termination and the resume
+    /// banner can discard it; the same instance is injected into `session`.
+    private let activeSessionStore: ActiveSessionPersisting
+    /// A session recovered from `activeSessionStore` at launch, offered as a
+    /// "Resume workout?" banner until the user resumes or discards it (BAK-265).
+    @State private var resumable: ActiveSessionSnapshot?
     init(container: RepositoryContainer, unitsStore: UnitsStore = UnitsStore()) {
         self.unitsStore = unitsStore
         self.container = container
@@ -34,6 +41,14 @@ struct AppShell: View {
         let history: HistoryRepository = useMock
             ? MockHistoryRepository()
             : SessionHistory(sessions: container.sessions)
+        // BAK-265: the live path persists the in-progress session to Application
+        // Support so a background termination can be resumed. Gated out of the
+        // `-uiMock` UI-test path (like the Live Activity / rest cues) so the suite
+        // never resumes a session left behind by a previous run.
+        let sessionStore: ActiveSessionPersisting = useMock
+            ? NoopActiveSessionStore()
+            : FileActiveSessionStore()
+        self.activeSessionStore = sessionStore
         let session = ActiveWorkoutModel(
             exerciseRepo: swaps,
             historyRepo: history,
@@ -47,6 +62,7 @@ struct AppShell: View {
             restNotifier: useMock
                 ? NoopRestEndNotificationScheduler()
                 : UNRestEndNotificationScheduler(),
+            store: sessionStore,
             autoProgress: UserSettings.default.autoProgressWeight)
         _session = State(initialValue: session)
 
@@ -125,6 +141,17 @@ struct AppShell: View {
         .task {
             await container.bootstrap()
             await container.flushPending()   // BAK-32: drain any buffered session at launch
+            // BAK-265: recover a session left behind by a background termination
+            // and offer it as a resume prompt (not an auto-takeover). A session
+            // that's gone stale — started longer ago than we'd sensibly resume —
+            // is dropped rather than surfaced.
+            if !session.isActive, let saved = activeSessionStore.load() {
+                if Date().timeIntervalSince(saved.startedAt) <= Self.resumeMaxAge {
+                    resumable = saved
+                } else {
+                    activeSessionStore.clear()
+                }
+            }
             // BAK-63/BAK-44: apply the user's persisted preferences here on appear —
             // settings load async but the session is built synchronously (per-workout
             // rest overrides still come from the workout itself).
@@ -149,6 +176,13 @@ struct AppShell: View {
         .onChange(of: scenePhase) { _, phase in
             // Returning to the foreground is a good moment to retry a pending sync.
             if phase == .active { Task { await container.flushPending() } }
+        }
+        // Starting (or resuming) any workout supersedes the recovered session, so
+        // drop the resume prompt once a session is running — otherwise finishing
+        // that workout would leave the stale banner pointing at the old snapshot
+        // (BAK-265).
+        .onChange(of: session.isActive) { _, active in
+            if active { resumable = nil }
         }
         // Re-skin the widget when the user switches palette (BAK-19) — inert under
         // the UI-test mock path (see init).
@@ -183,9 +217,34 @@ struct AppShell: View {
             ActiveWorkoutFlowView(model: session)
                 .accessibilityIdentifier("activeFlow.root")
         } else {
+            // A recovered session (BAK-265) rides above the tabs as a resume
+            // prompt; resuming flips `session.isActive` and takes over full-screen.
             tabs
+                .safeAreaInset(edge: .top) {
+                    if let saved = resumable {
+                        ResumeWorkoutBanner(
+                            workoutName: saved.workout.name,
+                            startedAt: saved.startedAt,
+                            loggedSetCount: saved.loggedSets.count,
+                            onResume: {
+                                session.restore(from: saved)
+                                resumable = nil
+                            },
+                            onDiscard: {
+                                activeSessionStore.clear()
+                                resumable = nil
+                            })
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                    }
+                }
+                .animation(.easeOut(duration: 0.28), value: resumable)
         }
     }
+
+    /// A recovered session older than this is treated as abandoned and dropped
+    /// rather than offered for resume — a day is well past any real workout while
+    /// still covering an overnight background kill.
+    private static let resumeMaxAge: TimeInterval = 24 * 60 * 60
 
     private var tabs: some View {
         TabView(selection: $selectedTab) {

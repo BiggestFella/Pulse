@@ -3,7 +3,9 @@ import Observation
 
 /// A session-only swap override for one exercise slot: which exercise is shown
 /// and which variation of it. Session-only — never edits the saved workout.
-struct ExerciseSelection: Equatable {
+/// `Codable` so an in-progress session (with its swaps) survives being written
+/// to disk and rehydrated after the app is terminated in the background (BAK-265).
+struct ExerciseSelection: Equatable, Codable {
     var exercise: Exercise
     var variationID: Variation.ID?
 }
@@ -15,7 +17,9 @@ struct ExerciseSelection: Equatable {
 @MainActor
 @Observable
 final class ActiveWorkoutModel {
-    enum Phase { case pre, active, rest, summary }
+    /// `String`-backed + `Codable` so the current phase can be snapshotted to
+    /// disk and restored after a background termination (BAK-265).
+    enum Phase: String, Codable { case pre, active, rest, summary }
     enum ActiveSheet: Identifiable { case swap, history, jump; var id: Self { self } }
 
     /// Persisting the finished session (BAK-31). The summary drives the Done
@@ -31,6 +35,9 @@ final class ActiveWorkoutModel {
     private let sessionWriter: SessionWriter
     private let restCue: RestCuePlaying
     private let restNotifier: RestEndNotificationScheduling
+    /// Durable snapshot of the in-progress session so a background termination
+    /// doesn't lose it (BAK-265). No-op on the test/preview/`-uiMock` path.
+    private let store: ActiveSessionPersisting
 
     // session state
     /// Empty placeholder until `startWorkout` provides the real workout —
@@ -110,6 +117,7 @@ final class ActiveWorkoutModel {
          sessionWriter: SessionWriter,
          restCue: RestCuePlaying = NoopRestCueService(),
          restNotifier: RestEndNotificationScheduling = NoopRestEndNotificationScheduler(),
+         store: ActiveSessionPersisting = NoopActiveSessionStore(),
          soundOnRestEnd: Bool = true,
          autoProgress: Bool = true) {
         self.exerciseRepo = exerciseRepo
@@ -117,6 +125,7 @@ final class ActiveWorkoutModel {
         self.sessionWriter = sessionWriter
         self.restCue = restCue
         self.restNotifier = restNotifier
+        self.store = store
         self.soundOnRestEnd = soundOnRestEnd
         self.autoProgress = autoProgress
     }
@@ -147,14 +156,67 @@ final class ActiveWorkoutModel {
         suggestionTask = nil
         currentSuggestion = nil
         lastWorkingWeights = [:]
+        persist()
     }
 
-    func beginSets() { phase = .active }
+    func beginSets() { phase = .active; persist() }
+
+    /// Rehydrate a session persisted before a background termination (BAK-265),
+    /// dropping the user straight back into the flow via `isActive`. Steps are
+    /// rebuilt from the stored workout (never persisted — they're derived), and
+    /// the same guard as `startWorkout` rejects a snapshot that no longer yields
+    /// runnable steps. History-derived state (PR baselines, the current
+    /// suggestion) reloads from the repositories: `ActiveWorkoutFlowView`'s
+    /// `.task`/`onAppear` calls `loadPRBaselines()` and the suggestion reload
+    /// fires here for the restored step.
+    func restore(from snapshot: ActiveSessionSnapshot) {
+        let builtSteps = buildSteps(snapshot.workout)
+        guard !snapshot.workout.exercises.isEmpty, !builtSteps.isEmpty else {
+            store.clear(); return
+        }
+        workout = snapshot.workout
+        steps = builtSteps
+        phase = snapshot.phase
+        stepIdx = min(max(snapshot.stepIdx, 0), builtSteps.count - 1)
+        doneSteps = snapshot.doneSteps
+        swaps = snapshot.swaps
+        loggedSets = snapshot.loggedSets
+        startedAt = snapshot.startedAt
+        restEndsAt = snapshot.restEndsAt
+        isActive = true
+        activeSheet = nil
+        saveState = .idle
+        pendingSession = nil
+        lastWorkingWeights = [:]
+        reloadSuggestion()
+        // Re-arm the background rest-end cue for a rest we resumed into (a stray
+        // request from the previous run is replaced; a past end just fires/clears).
+        if phase == .rest, soundOnRestEnd { restNotifier.schedule(restEndsAt: restEndsAt, now: .now) }
+        persist()   // rewrite so the resumed session is what's stored from here on
+    }
+
+    /// The current in-progress session as a durable snapshot (BAK-265).
+    var snapshot: ActiveSessionSnapshot {
+        ActiveSessionSnapshot(workout: workout, phase: phase, stepIdx: stepIdx,
+                              doneSteps: doneSteps, swaps: swaps, loggedSets: loggedSets,
+                              startedAt: startedAt, restEndsAt: restEndsAt)
+    }
+
+    /// Persist the running session after a state change. Guarded on `isActive` so
+    /// teardown transitions (which flip it false first) never re-write a session
+    /// that `endWorkout` is about to clear.
+    private func persist() {
+        guard isActive else { return }
+        store.save(snapshot)
+    }
 
     func endWorkout() {
         isActive = false
         phase = .pre
         activeSheet = nil
+        // The session is finished, saved, or abandoned — drop the durable snapshot
+        // so it can't resurface as a resume prompt on the next launch (BAK-265).
+        store.clear()
         suggestionTask?.cancel()
         // Safety net: abandoning mid-rest (back button, save success during
         // rest) must still hand the audio session back so other apps' audio
@@ -227,6 +289,7 @@ final class ActiveWorkoutModel {
             phase = .active
             reloadSuggestion()
         }
+        persist()
     }
 
     /// Rest finished (auto at 0) or "Skip rest" — advance, clamp, back to active.
@@ -246,6 +309,7 @@ final class ActiveWorkoutModel {
         restEndsAt = nil
         phase = .active
         reloadSuggestion()
+        persist()
     }
 
     /// Skip the current set without logging it. On the final step there is
@@ -257,11 +321,13 @@ final class ActiveWorkoutModel {
         guard !steps.isEmpty else { return }
         if stepIdx == steps.count - 1 {
             phase = .summary
+            persist()
             return
         }
         stepIdx += 1
         phase = .active
         reloadSuggestion()
+        persist()
     }
 
     private func startRest(now: Date) {
@@ -306,6 +372,7 @@ final class ActiveWorkoutModel {
         // Keep the background notification aligned with the adjusted end
         // (BAK-237) — schedule() replaces the pending request wholesale.
         if soundOnRestEnd { restNotifier.schedule(restEndsAt: restEndsAt, now: now) }
+        persist()   // the resumed rest must count down to the adjusted end (BAK-265)
     }
 
     func remainingRest(now: Date = .now) -> TimeInterval {
@@ -321,6 +388,7 @@ final class ActiveWorkoutModel {
         phase = .active
         activeSheet = nil
         reloadSuggestion()
+        persist()
     }
 
     func swap(exerciseIndex exIdx: Int, to alt: Exercise, variationID: Variation.ID? = nil) {
@@ -328,6 +396,7 @@ final class ActiveWorkoutModel {
                                          variationID: variationID ?? alt.defaultVariationID)
         activeSheet = nil
         reloadSuggestion()   // the displayed exercise (and its history) changed
+        persist()
     }
 
     /// Swap to a catalog exercise chosen in the picker. Resolves the id against the
