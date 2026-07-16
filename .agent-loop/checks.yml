@@ -5,14 +5,16 @@
 # .github/workflows/ci.yml uses (BAK-227), so local checks and CI test on the same
 # device. Retry (≤3, transient-flake cover on shared runners) is scoped to UI tests
 # only; unit tests are strict so a 1-in-3 concurrency race still fails (BAK-227).
+# Both test steps carry the same per-test time allowance as CI so a pathologically
+# slow test fails cleanly here too, not just in CI (BAK-264).
 checks:
   required:
     - name: "build"
       command: "xcodegen generate && xcodebuild -project Pulse.xcodeproj -scheme Pulse -destination \"platform=iOS Simulator,id=$(scripts/select-simulator.sh)\" build-for-testing"
     - name: "unit-test"
-      command: "xcodebuild -project Pulse.xcodeproj -scheme Pulse -destination \"platform=iOS Simulator,id=$(scripts/select-simulator.sh)\" -parallel-testing-enabled NO test-without-building -only-testing:PulseTests"
+      command: "xcodebuild -project Pulse.xcodeproj -scheme Pulse -destination \"platform=iOS Simulator,id=$(scripts/select-simulator.sh)\" -parallel-testing-enabled NO -test-timeouts-enabled YES -maximum-test-execution-time-allowance 300 test-without-building -only-testing:PulseTests"
     - name: "ui-test"
-      command: "xcodebuild -project Pulse.xcodeproj -scheme Pulse -destination \"platform=iOS Simulator,id=$(scripts/select-simulator.sh)\" -parallel-testing-enabled NO -retry-tests-on-failure -test-iterations 3 test-without-building -only-testing:PulseUITests"
+      command: "xcodebuild -project Pulse.xcodeproj -scheme Pulse -destination \"platform=iOS Simulator,id=$(scripts/select-simulator.sh)\" -parallel-testing-enabled NO -retry-tests-on-failure -test-iterations 3 -test-timeouts-enabled YES -maximum-test-execution-time-allowance 300 test-without-building -only-testing:PulseUITests"
     # Mirrors the migration-checks job in .github/workflows/ci.yml (BAK-226).
     # NOTE: `supabase db reset` wipes and re-seeds the LOCAL stack's data.
     - name: "migrations"

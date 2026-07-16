@@ -38,10 +38,12 @@ struct AppShell: View {
             exerciseRepo: swaps,
             historyRepo: history,
             sessionWriter: container.sessionWriter,
-            restCue: RestCueService(),
-            // Cross-process work stays inert under the mock path: the real
-            // scheduler raises the system notification-permission alert on the
-            // first rest, which would wedge UI tests (BAK-237).
+            // Cross-process / audio work stays inert under the mock path
+            // (BAK-264): RestCueService drives a real AVAudioSession (ducking
+            // other apps, playing cues), and the rest-end scheduler raises the
+            // system notification-permission alert on the first rest — both
+            // would wedge UI tests (BAK-237).
+            restCue: useMock ? NoopRestCueService() : RestCueService(),
             restNotifier: useMock
                 ? NoopRestEndNotificationScheduler()
                 : UNRestEndNotificationScheduler(),

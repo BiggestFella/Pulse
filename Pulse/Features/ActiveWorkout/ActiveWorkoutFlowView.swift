@@ -50,12 +50,16 @@ struct ActiveWorkoutFlowView: View {
         // so re-pushing on each change covers all engine transitions — logSet,
         // afterRest, skipSet, jump, swap, rest-adjust — plus theme switching.
         .onAppear {
-            if liveActivity == nil { liveActivity = WorkoutLiveActivityController(model: model) }
-            // Skip the watch bridge under the UI-test mock world: activating
-            // WCSession and pushing applicationContext on every engine transition
-            // adds nondeterministic cross-process load to the UI suite (the same
-            // reason the widget snapshot is gated in AppShell). Production is
-            // unaffected — real launches still mirror to the watch.
+            // Both projections are gated out of the UI-test mock world (BAK-264):
+            // the Live Activity controller's sync() calls Activity.request, and
+            // the watch bridge activates WCSession + pushes applicationContext on
+            // every engine transition — both add nondeterministic cross-process
+            // load to the UI suite (the same reason the widget snapshot is gated
+            // in AppShell). Production is unaffected. The `liveActivity?`/
+            // `watchBridge?` optional-chained sync calls below no-op while nil.
+            if liveActivity == nil, !RepositoryContainer.useMock() {
+                liveActivity = WorkoutLiveActivityController(model: model)
+            }
             if watchBridge == nil, !RepositoryContainer.useMock() {
                 watchBridge = WatchSyncBridge(
                     model: model,
