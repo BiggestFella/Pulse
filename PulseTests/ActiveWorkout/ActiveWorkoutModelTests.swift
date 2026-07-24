@@ -288,6 +288,62 @@ final class ActiveWorkoutModelTests: XCTestCase {
         XCTAssertEqual(m.loggedSets[0]?.variationID, v2.id)
     }
 
+    // History-sheet pills list the displayed exercise's variations when
+    // there's a real choice (2+); the default pill is the workout-selected one.
+    func testHistoryVariationsListDisplayedExerciseVariations() {
+        let m = started()
+        let v1 = Variation(name: "45°", equipment: nil)
+        let v2 = Variation(name: "Horizontal", equipment: nil)
+        let legPress = Exercise(name: "Leg Press", muscleGroup: "Legs",
+                                variations: [v1, v2], defaultVariationID: v1.id)
+        m.swap(exerciseIndex: 0, to: legPress, variationID: v2.id)
+        XCTAssertEqual(m.historyVariations(forExercise: 0).map(\.id), [v1.id, v2.id])
+        // The sheet seeds its default pill from displayedVariationID — the
+        // variation selected for the workout.
+        XCTAssertEqual(m.displayedVariationID(forExercise: 0), v2.id)
+    }
+
+    // A bare or single-variation exercise offers no pills (nothing to
+    // pick), so the sheet shows its history unfiltered.
+    func testHistoryVariationsEmptyForSingleOrNoVariation() {
+        let m = started()
+        // Sample slot 0 (bench) carries a single variation; slot 1 (incline) none.
+        XCTAssertEqual(m.workout.exercises[0].exercise.variations.count, 1)
+        XCTAssertTrue(m.workout.exercises[1].exercise.variations.isEmpty)
+        XCTAssertTrue(m.historyVariations(forExercise: 0).isEmpty)
+        XCTAssertTrue(m.historyVariations(forExercise: 1).isEmpty)
+    }
+
+    // Pills follow a swap: swapping in a multi-variation exercise
+    // surfaces that exercise's variations, not the planned slot's.
+    func testHistoryVariationsFollowSwap() {
+        let m = started()
+        XCTAssertTrue(m.historyVariations(forExercise: 0).isEmpty)   // planned bench: 1 variation
+        let v1 = Variation(name: "A", equipment: nil)
+        let v2 = Variation(name: "B", equipment: nil)
+        let alt = Exercise(name: "Cable Fly", muscleGroup: "Chest",
+                           variations: [v1, v2], defaultVariationID: v1.id)
+        m.swap(exerciseIndex: 0, to: alt, variationID: v1.id)
+        XCTAssertEqual(m.historyVariations(forExercise: 0).map(\.name), ["A", "B"])
+    }
+
+    // Filtering a fetched slice keeps only the selected variation's
+    // sets; a nil selection matches untagged (legacy / bare) sets.
+    func testHistorySetsFilterByVariation() {
+        let m = started()
+        let a = UUID(), b = UUID()
+        let ex = UUID()
+        let sets = [
+            SessionSet(exerciseID: ex, variationID: a, order: 0, reps: 10, weight: 40, type: .working),
+            SessionSet(exerciseID: ex, variationID: b, order: 1, reps: 8,  weight: 50, type: .working),
+            SessionSet(exerciseID: ex, variationID: a, order: 2, reps: 6,  weight: 55, type: .working),
+            SessionSet(exerciseID: ex, variationID: nil, order: 3, reps: 12, weight: 30, type: .working),
+        ]
+        XCTAssertEqual(m.historySets(sets, forVariation: a).map(\.order), [0, 2])
+        XCTAssertEqual(m.historySets(sets, forVariation: b).map(\.order), [1])
+        XCTAssertEqual(m.historySets(sets, forVariation: nil).map(\.order), [3])
+    }
+
     // AC13 — set-type labels cover all five
     func testSetTypeLabelMapCoversAllFiveCases() {
         let m = makeModel()
