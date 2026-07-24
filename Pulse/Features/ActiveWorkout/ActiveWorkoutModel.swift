@@ -442,6 +442,27 @@ final class ActiveWorkoutModel {
             exerciseID: displayedExercise(forExercise: exIdx).id)) ?? []
     }
 
+    /// Variations offered as History-sheet pills for a slot: the *displayed*
+    /// (swapped-in, else planned) exercise's own variations, but only when
+    /// there's a real choice (2+). A bare or single-variation exercise returns
+    /// empty, so the sheet shows its history unfiltered — there's nothing to
+    /// pick. The default pill is the workout-selected variation
+    /// (`displayedVariationID(forExercise:)`), so the sheet opens on the history
+    /// for the variation you're actually about to perform.
+    func historyVariations(forExercise exIdx: Int) -> [Variation] {
+        let variations = displayedExercise(forExercise: exIdx).variations
+        return variations.count > 1 ? variations : []
+    }
+
+    /// The subset of a fetched recent-history slice logged under one variation —
+    /// the unit the History sheet's pills select. `nil` matches sets logged
+    /// without a variation (legacy rows / bare exercises). Pure so the sheet
+    /// fetches the slice once (`history(for:)`) and re-filters as the pills
+    /// change, never re-hitting the repository.
+    func historySets(_ sets: [SessionSet], forVariation variationID: Variation.ID?) -> [SessionSet] {
+        sets.filter { $0.variationID == variationID }
+    }
+
     /// Seed per-exercise PR baselines (best prior est-1RM) from history so the
     /// summary's PR count reflects real bests, not "everything is a PR". Called
     /// when the flow appears.
