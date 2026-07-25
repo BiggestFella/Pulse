@@ -74,4 +74,45 @@ final class WorkoutModelsTests: XCTestCase {
         XCTAssertNil(decoded.tempo)
         XCTAssertEqual(decoded, original)
     }
+
+    // MARK: - Custom exercise fields (tolerant decoding)
+
+    func testExerciseDecodesLegacyPayloadWithoutCustomFields() throws {
+        // A snapshot written by a build that predates custom exercises.
+        let json = """
+        {"id":"11111111-1111-1111-1111-111111111111","name":"Bench Press",
+         "muscleGroup":"Chest","variations":[]}
+        """.data(using: .utf8)!
+        let ex = try JSONDecoder().decode(Exercise.self, from: json)
+        XCTAssertEqual(ex.name, "Bench Press")
+        XCTAssertFalse(ex.isCustom)
+        XCTAssertNil(ex.archivedAt)
+        XCTAssertNil(ex.notes)
+    }
+
+    func testVariationDecodesLegacyPayloadWithoutCustomFields() throws {
+        let json = """
+        {"id":"22222222-2222-2222-2222-222222222222","name":"Barbell"}
+        """.data(using: .utf8)!
+        let v = try JSONDecoder().decode(Variation.self, from: json)
+        XCTAssertEqual(v.name, "Barbell")
+        XCTAssertFalse(v.isCustom)
+        XCTAssertNil(v.archivedAt)
+    }
+
+    func testExerciseRoundTripsCustomFields() throws {
+        let archived = Date(timeIntervalSince1970: 1_700_000_000)
+        let original = Exercise(name: "Hammer Row", muscleGroup: "Back",
+                                variations: [Variation(name: "Neutral", equipment: "Machine",
+                                                       isCustom: true)],
+                                defaultVariationID: nil,
+                                isCustom: true, archivedAt: archived, notes: "seat pin 4")
+        let decoded = try JSONDecoder().decode(
+            Exercise.self, from: try JSONEncoder().encode(original))
+        XCTAssertEqual(decoded, original)
+        XCTAssertTrue(decoded.isCustom)
+        XCTAssertEqual(decoded.notes, "seat pin 4")
+        XCTAssertEqual(decoded.archivedAt, archived)
+        XCTAssertTrue(decoded.variations[0].isCustom)
+    }
 }
