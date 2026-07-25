@@ -136,8 +136,9 @@ comment on column exercises.archived_at is
   'Set when the user archives a custom exercise. Archived rows are hidden from pick lists but still referenced by existing workouts and logged sets.';
 
 -- Indexes for the select-policy predicate and the archived filter.
-create index if not exists exercises_user_id_idx on exercises (user_id);
-create index if not exists variations_user_id_idx on variations (user_id);
+-- Naming follows 0017: idx_<table>_<column>, used by all 12 indexes there.
+create index if not exists idx_exercises_user_id on exercises (user_id);
+create index if not exists idx_variations_user_id on variations (user_id);
 
 -- ── 2. Per-user notes on ANY exercise (curated included) ────────────────────
 -- Notes cannot live on `exercises` because a user may not write a curated row.
