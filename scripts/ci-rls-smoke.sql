@@ -114,6 +114,121 @@ begin
   end if;
 end $$;
 
+-- ── Custom exercises & variations (0022) ─────────────────────────────────────
+-- Fixtures must be inserted as postgres (RLS-free), so drop back to superuser.
+reset role;
+
+insert into exercises (id, user_id, name, muscle_group) values
+  ('aaaaaaaa-0000-0000-0000-0000000000e0', 'aaaaaaaa-0000-0000-0000-000000000001', 'A custom lift', 'Chest'),
+  ('bbbbbbbb-0000-0000-0000-0000000000e0', 'bbbbbbbb-0000-0000-0000-000000000001', 'B custom lift', 'Chest');
+
+insert into variations (id, exercise_id, user_id, name) values
+  ('aaaaaaaa-0000-0000-0000-0000000000e1', 'aaaaaaaa-0000-0000-0000-0000000000e0',
+   'aaaaaaaa-0000-0000-0000-000000000001', 'A custom variation'),
+  ('bbbbbbbb-0000-0000-0000-0000000000e1', 'bbbbbbbb-0000-0000-0000-0000000000e0',
+   'bbbbbbbb-0000-0000-0000-000000000001', 'B custom variation');
+
+insert into exercise_notes (user_id, exercise_id, text) values
+  ('bbbbbbbb-0000-0000-0000-000000000001', 'bbbbbbbb-0000-0000-0000-0000000000e0', 'B private note');
+
+-- Become user A again.
+set local role authenticated;
+do $$ begin
+  perform set_config('request.jwt.claims',
+    '{"sub":"aaaaaaaa-0000-0000-0000-000000000001","role":"authenticated"}', true);
+end $$;
+
+do $$
+begin
+  -- A sees curated rows + their own, never B's.
+  if exists (select 1 from exercises where user_id = 'bbbbbbbb-0000-0000-0000-000000000001') then
+    raise exception 'RLS leak: user A can read user B''s custom exercises';
+  end if;
+  if not exists (select 1 from exercises where id = 'aaaaaaaa-0000-0000-0000-0000000000e0') then
+    raise exception 'RLS regression: user A cannot read their own custom exercise';
+  end if;
+  if not exists (select 1 from exercises where user_id is null) then
+    raise exception 'RLS regression: curated catalog is no longer readable';
+  end if;
+  if exists (select 1 from variations where user_id = 'bbbbbbbb-0000-0000-0000-000000000001') then
+    raise exception 'RLS leak: user A can read user B''s custom variations';
+  end if;
+  if exists (select 1 from exercise_notes where user_id = 'bbbbbbbb-0000-0000-0000-000000000001') then
+    raise exception 'RLS leak: user A can read user B''s exercise notes';
+  end if;
+end $$;
+
+do $$
+declare curated_id uuid;
+begin
+  select id into curated_id from exercises where user_id is null limit 1;
+
+  -- A must not create an exercise owned by B.
+  begin
+    insert into exercises (user_id, name, muscle_group)
+      values ('bbbbbbbb-0000-0000-0000-000000000001', 'smuggled', 'Chest');
+    raise exception 'RLS hole: user A inserted an exercise owned by user B';
+  exception when insufficient_privilege then null; -- expected
+  end;
+
+  -- A must not create a curated (unowned) exercise.
+  begin
+    insert into exercises (user_id, name, muscle_group) values (null, 'fake curated', 'Chest');
+    raise exception 'RLS hole: user A inserted a curated exercise';
+  exception when insufficient_privilege then null; -- expected
+  end;
+
+  -- A must not edit or archive a curated exercise.
+  begin
+    update exercises set name = 'defaced' where id = curated_id;
+    if found then
+      raise exception 'RLS hole: user A updated a curated exercise';
+    end if;
+  exception when insufficient_privilege then null; -- also acceptable
+  end;
+
+  -- A must not edit B's custom exercise.
+  begin
+    update exercises set archived_at = now() where id = 'bbbbbbbb-0000-0000-0000-0000000000e0';
+    if found then
+      raise exception 'RLS hole: user A archived user B''s custom exercise';
+    end if;
+  exception when insufficient_privilege then null; -- also acceptable
+  end;
+
+  -- A MAY attach their own variation to a curated exercise: the whole point.
+  insert into variations (exercise_id, user_id, name)
+    values (curated_id, 'aaaaaaaa-0000-0000-0000-000000000001', 'A on curated');
+
+  -- A must not attach a variation owned by B, even to their own exercise.
+  begin
+    insert into variations (exercise_id, user_id, name)
+      values ('aaaaaaaa-0000-0000-0000-0000000000e0',
+              'bbbbbbbb-0000-0000-0000-000000000001', 'smuggled');
+    raise exception 'RLS hole: user A inserted a variation owned by user B';
+  exception when insufficient_privilege then null; -- expected
+  end;
+
+  -- A must not attach a variation to B's exercise (invisible parent).
+  begin
+    insert into variations (exercise_id, user_id, name)
+      values ('bbbbbbbb-0000-0000-0000-0000000000e0',
+              'aaaaaaaa-0000-0000-0000-000000000001', 'smuggled');
+    raise exception 'RLS hole: user A attached a variation to user B''s exercise';
+  exception when insufficient_privilege then null; -- expected
+  end;
+
+  -- A MAY note a curated exercise; A must not write a note as B.
+  insert into exercise_notes (user_id, exercise_id, text)
+    values ('aaaaaaaa-0000-0000-0000-000000000001', curated_id, 'A private note');
+  begin
+    insert into exercise_notes (user_id, exercise_id, text)
+      values ('bbbbbbbb-0000-0000-0000-000000000001', curated_id, 'smuggled');
+    raise exception 'RLS hole: user A wrote an exercise note owned by user B';
+  exception when insufficient_privilege then null; -- expected
+  end;
+end $$;
+
 rollback;
 
 \echo ok: RLS smoke checks passed (all fixtures rolled back)
