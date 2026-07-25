@@ -153,6 +153,12 @@ begin
   if exists (select 1 from variations where user_id = 'bbbbbbbb-0000-0000-0000-000000000001') then
     raise exception 'RLS leak: user A can read user B''s custom variations';
   end if;
+  if not exists (select 1 from variations where id = 'aaaaaaaa-0000-0000-0000-0000000000e1') then
+    raise exception 'RLS regression: user A cannot read their own custom variation';
+  end if;
+  if not exists (select 1 from variations where user_id is null) then
+    raise exception 'RLS regression: curated variation catalog is no longer readable';
+  end if;
   if exists (select 1 from exercise_notes where user_id = 'bbbbbbbb-0000-0000-0000-000000000001') then
     raise exception 'RLS leak: user A can read user B''s exercise notes';
   end if;
@@ -196,6 +202,45 @@ begin
   exception when insufficient_privilege then null; -- also acceptable
   end;
 
+  -- A must not claim curated exercises as their own. This isolates a
+  -- USING-only hole (e.g. `using (true) with check (user_id = ...)`) that the
+  -- name/archived_at cases above cannot: those are also blocked by WITH CHECK,
+  -- but reassigning user_id on an unowned row is filtered only by USING.
+  begin
+    update exercises set user_id = 'aaaaaaaa-0000-0000-0000-000000000001'
+      where user_id is null;
+    if found then
+      raise exception 'RLS hole: user A claimed curated exercises';
+    end if;
+  exception when insufficient_privilege then null; -- also acceptable
+  end;
+
+  -- A must not update or delete B's custom variation.
+  begin
+    update variations set name = 'defaced' where id = 'bbbbbbbb-0000-0000-0000-0000000000e1';
+    if found then
+      raise exception 'RLS hole: user A updated user B''s custom variation';
+    end if;
+  exception when insufficient_privilege then null; -- also acceptable
+  end;
+
+  begin
+    delete from variations where id = 'bbbbbbbb-0000-0000-0000-0000000000e1';
+    if found then
+      raise exception 'RLS hole: user A deleted user B''s custom variation';
+    end if;
+  exception when insufficient_privilege then null; -- also acceptable
+  end;
+
+  -- A must not delete B's exercise note.
+  begin
+    delete from exercise_notes where user_id = 'bbbbbbbb-0000-0000-0000-000000000001';
+    if found then
+      raise exception 'RLS hole: user A deleted user B''s exercise note';
+    end if;
+  exception when insufficient_privilege then null; -- also acceptable
+  end;
+
   -- A MAY attach their own variation to a curated exercise: the whole point.
   insert into variations (exercise_id, user_id, name)
     values (curated_id, 'aaaaaaaa-0000-0000-0000-000000000001', 'A on curated');
@@ -221,6 +266,17 @@ begin
   -- A MAY note a curated exercise; A must not write a note as B.
   insert into exercise_notes (user_id, exercise_id, text)
     values ('aaaaaaaa-0000-0000-0000-000000000001', curated_id, 'A private note');
+
+  -- INSERT only consults WITH CHECK, so read the note back to also exercise
+  -- USING on the `for all` own_exercise_notes policy (e.g. `using (false)`
+  -- would pass the insert above but must not pass this).
+  if not exists (
+    select 1 from exercise_notes
+    where user_id = 'aaaaaaaa-0000-0000-0000-000000000001' and exercise_id = curated_id
+  ) then
+    raise exception 'RLS regression: user A cannot read back their own exercise note';
+  end if;
+
   begin
     insert into exercise_notes (user_id, exercise_id, text)
       values ('bbbbbbbb-0000-0000-0000-000000000001', curated_id, 'smuggled');
