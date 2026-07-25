@@ -46,4 +46,13 @@ struct SupabaseExerciseRepository: ExerciseRepository {
         // Catalog is curated server-side for v1; not written from the app.
         throw RepositoryError.notImplemented
     }
+
+    func archiveExercise(id: Exercise.ID) async throws { throw RepositoryError.notImplemented }
+    func saveVariation(_ variation: Variation, exerciseID: Exercise.ID) async throws -> Variation {
+        throw RepositoryError.notImplemented
+    }
+    func archiveVariation(id: Variation.ID) async throws { throw RepositoryError.notImplemented }
+    func saveNotes(_ text: String, for exerciseID: Exercise.ID) async throws {
+        throw RepositoryError.notImplemented
+    }
 }
