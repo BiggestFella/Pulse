@@ -100,4 +100,22 @@ final class InMemoryExerciseRepositoryTests: XCTestCase {
             XCTAssertEqual(error as? RepositoryError, .forced)
         }
     }
+
+    func testArchiveExerciseThrowsNotFoundForUnknownID() async throws {
+        do {
+            try await repo.archiveExercise(id: UUID())
+            XCTFail("expected RepositoryError.notFound")
+        } catch {
+            XCTAssertEqual(error as? RepositoryError, .notFound)
+        }
+    }
+
+    func testArchiveVariationThrowsNotFoundForUnknownID() async throws {
+        do {
+            try await repo.archiveVariation(id: UUID())
+            XCTFail("expected RepositoryError.notFound")
+        } catch {
+            XCTAssertEqual(error as? RepositoryError, .notFound)
+        }
+    }
 }
