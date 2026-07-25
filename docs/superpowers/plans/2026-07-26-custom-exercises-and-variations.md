@@ -63,6 +63,18 @@ Read these first — they carry decisions this plan depends on:
 
 **`project.yml` needs no edit.** Its targets glob whole directories (`- path: Pulse`, `sources: [PulseTests]`, `sources: [PulseUITests]`), so a new folder is picked up automatically — but you still must run `xcodegen generate` for the new files to enter the project.
 
+### Local environment constraint: no Docker
+
+**`supabase start` / `supabase db reset` / `scripts/ci-rls-smoke.sh` cannot run on this machine** — the `supabase` CLI is installed but Docker is not. Do not try to install Docker and do not treat this as a task blocker.
+
+What this means per task:
+
+- **Task 1**: run `scripts/check-migration-versions.sh` and `scripts/check-design-tokens.sh` locally (both work — no Docker). Write the migration and the smoke-test cases, then **stop there**; the SQL itself is verified by CI.
+- **Task 11**: the `migrations` required check is verified by CI, not locally. Record in `verification.md` that it was deferred to CI and why — do not claim a local pass you did not observe.
+- CI's `migration-checks` job runs on `ubuntu-latest` (`.github/workflows/ci.yml:23`) and does run `supabase start`, `supabase db reset` and `scripts/ci-rls-smoke.sh`. The RLS policies and the new smoke cases are therefore genuinely enforced — on the PR, not on this laptop.
+
+Everything else (build, unit tests, UI tests) runs locally and must pass locally.
+
 ### Commands you will use
 
 Run these from the repo root. Simulator selection matches CI.
@@ -223,13 +235,13 @@ create policy "own_exercise_notes" on exercise_notes
   );
 ```
 
-- [ ] **Step 2: Verify the migration applies and the version check passes**
+- [ ] **Step 2: Verify the version check passes**
 
 ```bash
-scripts/check-migration-versions.sh && supabase start && supabase db reset
+scripts/check-migration-versions.sh
 ```
 
-Expected: `check-migration-versions.sh` passes (sequential numbering, no gap/duplicate) and `db reset` replays all 22 migrations with no error. If `supabase start` fails because Docker isn't running, start Docker Desktop first.
+Expected: PASS (sequential numbering, no gap or duplicate). **Do not run `supabase start` / `supabase db reset`** — no Docker on this machine (see "Local environment constraint" above). CI replays all 22 migrations from scratch.
 
 - [ ] **Step 3: Write the failing RLS smoke cases**
 
@@ -358,27 +370,26 @@ end $$;
 > real hole pass. The `exception` handler stays because a `WITH CHECK` violation
 > *does* raise.
 
-- [ ] **Step 4: Run the smoke test against the pre-migration schema to watch it fail**
+- [ ] **Step 4: Verify the SQL by inspection, not execution**
+
+No Docker, so the smoke test cannot be executed here — and per the repo memory on stash risk, **do not stash-juggle** to simulate a pre-migration run.
+
+Instead, re-read your two files against this checklist and confirm each line:
+
+1. Every new policy names `(select auth.uid())`, never bare `auth.uid()` (0017's per-statement evaluation).
+2. Every write policy on `exercises` requires `user_id = (select auth.uid())` — so a curated row (`user_id is null`) can never be written.
+3. `insert_own_variations` / `update_own_variations` also require the parent `exercise_id` to be visible to the caller.
+4. The smoke test's two UPDATE cases assert `if found then raise` — RLS filters an UPDATE's `USING` clause **silently** (0 rows, no error), so asserting only on `insufficient_privilege` would let a real hole pass.
+5. `reset role;` appears before the new fixtures are inserted, and `set local role authenticated;` + `set_config('request.jwt.claims', ...)` before the assertions.
+6. Every statement is idempotent (`add column if not exists`, `create table if not exists`, `drop policy if exists` before each `create policy`).
+
+- [ ] **Step 5: Run the two checks that do work locally**
 
 ```bash
-git stash push supabase/migrations/0022_custom_exercises.sql && supabase db reset && scripts/ci-rls-smoke.sh
+scripts/check-migration-versions.sh && scripts/check-design-tokens.sh
 ```
 
-Expected: FAIL — `column "user_id" of relation "exercises" does not exist`. This proves the new cases actually exercise the new schema.
-
-Restore it:
-
-```bash
-git stash pop
-```
-
-- [ ] **Step 5: Run the full migration check and watch it pass**
-
-```bash
-scripts/check-migration-versions.sh && scripts/check-design-tokens.sh && supabase db reset && scripts/ci-rls-smoke.sh
-```
-
-Expected: PASS, no output from the smoke script (it is silent on success).
+Expected: both PASS. The `supabase db reset` + `ci-rls-smoke.sh` half of the `migrations` check runs on CI's ubuntu job — flag in your report that it is unverified locally.
 
 - [ ] **Step 6: Commit**
 
@@ -2600,10 +2611,12 @@ xcodebuild -project Pulse.xcodeproj -scheme Pulse -destination "platform=iOS Sim
 ```
 
 ```bash
-scripts/check-migration-versions.sh && scripts/check-design-tokens.sh && supabase start && supabase db reset && scripts/ci-rls-smoke.sh
+scripts/check-migration-versions.sh && scripts/check-design-tokens.sh
 ```
 
-Expected: all four green. Record the actual output in `verification.md` — do not paraphrase, and do not claim a pass you have not seen.
+Expected: the build, unit-test, UI-test and these two guard scripts all green **locally**. The `supabase start && supabase db reset && scripts/ci-rls-smoke.sh` half of the `migrations` check cannot run here (no Docker) and is verified by CI's `migration-checks` job.
+
+Record the actual output in `verification.md` — do not paraphrase, and do not claim a pass you have not seen. State explicitly that the Supabase half of the migrations check was deferred to CI.
 
 - [ ] **Step 2: Re-check `main` and rebase if it moved**
 
