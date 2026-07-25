@@ -21,6 +21,8 @@ Read these first — they carry decisions this plan depends on:
 - `supabase/migrations/0019_value_constraints_and_catalog_integrity.sql` — the composite FK `exercises.(default_variation_id, id) → variations(id, exercise_id)`. This is why creating an exercise with a default variation is a three-statement sequence, not one insert.
 - `Pulse/Features/ActiveWorkout/ActiveSessionSnapshot.swift` — persisted to disk and versioned. Task 2 explains why we make decoding tolerant instead of bumping the version.
 
+**XCTest and `await` do not mix inside assertions.** `XCTAssertTrue`/`XCTAssertEqual`/`XCTAssertNil` take non-`async` `@autoclosure` parameters, so `XCTAssertTrue(try await repo.fetchCatalog().contains { ... })` fails to compile with *"'async' call in an autoclosure that does not support concurrency"*. Hoist every `await` into a `let` first, then assert on the binding. Some test code in this plan still has the inline shape — fix it as you go rather than fighting the compiler.
+
 **Two facts that will bite you if you miss them:**
 
 1. **`Exercise` and `Variation` are `Codable` and persisted to disk**, inside `ActiveSessionSnapshot` (resume-after-kill, read back by `FileActiveSessionStore`). Adding a non-optional stored property to a `Codable` struct makes the *synthesized* decoder throw on any older payload that lacks the key — which would silently kill in-progress-workout resume across an app update. Task 2 adds explicit tolerant decoders.
@@ -413,7 +415,7 @@ git commit -m "feat(db): user-owned exercises, variations and notes with RLS"
 
 Apply `decodeIfPresent` **only to the genuinely new keys** (`isCustom`, `archivedAt`, `notes`). Leave `variations` as a required `decode`: Swift's synthesized `Decodable` never falls back to a property's default for a non-Optional property, so every historical payload already carries the key — and widening it would defeat `FileActiveSessionStore.load()`, which deliberately discards a snapshot on any decode throw. A truncated file should fail loudly, not decode into an exercise with silently empty variations.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Append to `PulseTests/WorkoutModelsTests.swift`:
 
@@ -460,7 +462,7 @@ func testExerciseRoundTripsCustomFields() throws {
 }
 ```
 
-- [ ] **Step 2: Run to verify it fails**
+- [x] **Step 2: Run to verify it fails**
 
 ```bash
 xcodebuild -project Pulse.xcodeproj -scheme Pulse -destination "platform=iOS Simulator,id=$(scripts/select-simulator.sh)" -parallel-testing-enabled NO test-without-building -only-testing:PulseTests/WorkoutModelsTests
@@ -468,7 +470,7 @@ xcodebuild -project Pulse.xcodeproj -scheme Pulse -destination "platform=iOS Sim
 
 Expected: compile failure — `Exercise` has no member `isCustom`.
 
-- [ ] **Step 3: Add the fields and decoders**
+- [x] **Step 3: Add the fields and decoders**
 
 Replace `Pulse/Core/Models/WorkoutModels.swift:19-31` with:
 
@@ -551,7 +553,7 @@ struct Exercise: Codable, Equatable, Identifiable {
 
 Explicit memberwise inits are required here: writing any `init(from:)` suppresses the synthesized memberwise init, and existing call sites (`SampleData.ex`, `ExerciseRow.toModel`, tests) depend on it.
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 ```bash
 xcodebuild -project Pulse.xcodeproj -scheme Pulse -destination "platform=iOS Simulator,id=$(scripts/select-simulator.sh)" -parallel-testing-enabled NO test-without-building -only-testing:PulseTests/WorkoutModelsTests
@@ -559,7 +561,7 @@ xcodebuild -project Pulse.xcodeproj -scheme Pulse -destination "platform=iOS Sim
 
 Expected: PASS, including the three new tests.
 
-- [ ] **Step 5: Build the whole app to catch call sites**
+- [x] **Step 5: Build the whole app to catch call sites**
 
 ```bash
 xcodegen generate && xcodebuild -project Pulse.xcodeproj -scheme Pulse -destination "platform=iOS Simulator,id=$(scripts/select-simulator.sh)" build-for-testing
@@ -567,7 +569,7 @@ xcodegen generate && xcodebuild -project Pulse.xcodeproj -scheme Pulse -destinat
 
 Expected: BUILD SUCCEEDED. The default arguments mean no existing call site needs changing; if one errors, add the argument rather than removing a default.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add Pulse/Core/Models/WorkoutModels.swift PulseTests/WorkoutModelsTests.swift
@@ -585,7 +587,7 @@ git commit -m "feat(models): isCustom, archivedAt and notes on Exercise and Vari
 
 Only two types conform to `ExerciseRepository` (`InMemoryExerciseRepository`, `SupabaseExerciseRepository`), so growing the protocol is cheap. This task does the protocol + mock; Task 4 does Supabase.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Create `PulseTests/Data/InMemoryExerciseRepositoryTests.swift`:
 
@@ -687,7 +689,7 @@ final class InMemoryExerciseRepositoryTests: XCTestCase {
 }
 ```
 
-- [ ] **Step 2: Run to verify it fails**
+- [x] **Step 2: Run to verify it fails**
 
 ```bash
 xcodegen generate && xcodebuild -project Pulse.xcodeproj -scheme Pulse -destination "platform=iOS Simulator,id=$(scripts/select-simulator.sh)" build-for-testing
@@ -695,7 +697,7 @@ xcodegen generate && xcodebuild -project Pulse.xcodeproj -scheme Pulse -destinat
 
 Expected: compile failure — no `archiveExercise`, `saveVariation`, `archiveVariation` or `saveNotes` member.
 
-- [ ] **Step 3: Extend the protocol**
+- [x] **Step 3: Extend the protocol**
 
 Replace `Pulse/Core/Data/Repositories/ExerciseRepository.swift` with:
 
@@ -730,7 +732,7 @@ protocol ExerciseRepository {
 }
 ```
 
-- [ ] **Step 4: Implement in the in-memory repository**
+- [x] **Step 4: Implement in the in-memory repository**
 
 Replace `Pulse/Core/Data/Mock/InMemoryExerciseRepository.swift` with:
 
@@ -821,7 +823,7 @@ struct InMemoryExerciseRepository: ExerciseRepository {
 }
 ```
 
-- [ ] **Step 5: Stub the Supabase conformance so the app still builds**
+- [x] **Step 5: Stub the Supabase conformance so the app still builds**
 
 Task 4 fills these in. For now add to `SupabaseExerciseRepository` so the protocol is satisfied:
 
@@ -836,15 +838,15 @@ Task 4 fills these in. For now add to `SupabaseExerciseRepository` so the protoc
     }
 ```
 
-- [ ] **Step 6: Run tests to verify they pass**
+- [x] **Step 6: Run tests to verify they pass**
 
 ```bash
 xcodegen generate && xcodebuild -project Pulse.xcodeproj -scheme Pulse -destination "platform=iOS Simulator,id=$(scripts/select-simulator.sh)" build-for-testing && xcodebuild -project Pulse.xcodeproj -scheme Pulse -destination "platform=iOS Simulator,id=$(scripts/select-simulator.sh)" -parallel-testing-enabled NO test-without-building -only-testing:PulseTests/InMemoryExerciseRepositoryTests
 ```
 
-Expected: PASS, 7 tests.
+Expected: PASS, 6 tests.
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add Pulse/Core/Data/Repositories/ExerciseRepository.swift Pulse/Core/Data/Mock/InMemoryExerciseRepository.swift Pulse/Core/Data/Supabase/SupabaseExerciseRepository.swift PulseTests/Data/InMemoryExerciseRepositoryTests.swift
@@ -1467,15 +1469,18 @@ final class ExerciseEditorModelTests: XCTestCase {
         m.notes = "pronated grip"
         m.variations = [ExerciseEditorModel.VariationDraft(name: "Wide")]
         _ = try await m.save()
-        XCTAssertEqual(try await repo.fetchExercise(id: curated.id)?.notes, "pronated grip")
+        let reloaded = try await repo.fetchExercise(id: curated.id)
+        XCTAssertEqual(reloaded?.notes, "pronated grip")
     }
 
     func testArchive() async throws {
         let existing = store.exercises.first { $0.isCustom }!
         let m = model(.edit(existing))
         try await m.archive()
-        XCTAssertNotNil(try await repo.fetchExercise(id: existing.id)?.archivedAt)
-        XCTAssertFalse(try await repo.fetchCatalog().contains { $0.id == existing.id })
+        let reloaded = try await repo.fetchExercise(id: existing.id)
+        XCTAssertNotNil(reloaded?.archivedAt)
+        let catalog = try await repo.fetchCatalog()
+        XCTAssertFalse(catalog.contains { $0.id == existing.id })
     }
 
     // MARK: Failure
