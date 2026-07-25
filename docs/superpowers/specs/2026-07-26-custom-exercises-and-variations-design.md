@@ -98,7 +98,10 @@ reach the Watch.
 
 ## Data model
 
-### Migration `0021_custom_exercises.sql`
+### Migration `0022_custom_exercises.sql`
+
+(`0021` is taken by `0021_leg_curl_seated_lying.sql`, merged in
+[#79](https://github.com/BAKERSLCB/Pulse/pull/79).)
 
 ```sql
 alter table exercises
@@ -207,7 +210,12 @@ func saveNotes(_ text: String, for exerciseID: Exercise.ID) async throws
   `ExerciseEditorModel`: `saveExercise` first (to obtain the exercise id), then
   one `saveVariation` per row, then — only if a default was chosen — a second
   `saveExercise` carrying `defaultVariationID`, which needs the persisted
-  variation id. A failure part-way leaves a valid exercise with fewer variations
+  variation id. The two-step is not merely convenient — it is **required** by
+  `0019_value_constraints_and_catalog_integrity.sql`, which constrains
+  `exercises.(default_variation_id, id)` as an FK against
+  `variations(id, exercise_id)`, so a default can only ever be set to a variation
+  that already exists on that same exercise. A failure part-way leaves a valid
+  exercise with fewer variations
   than intended; the editor reports it and the user can retry from the detail
   screen. No client-side transaction is available through PostgREST and the
   partial state is harmless, so this is accepted rather than worked around.
