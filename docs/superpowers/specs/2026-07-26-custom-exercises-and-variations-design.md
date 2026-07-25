@@ -280,8 +280,14 @@ tappable as the default; notes as a multi-line field. All spacing and colour fro
 **Validation:** name must be non-empty after trimming; save is disabled
 otherwise. On a near-duplicate name — case- and whitespace-insensitive match
 against the loaded catalog — the editor shows an inline warning ("Bench Press
-already exists") with a tap-through to that exercise, but still allows the save,
-since a genuinely different machine can legitimately share a name.
+already exists") but still allows the save, since a genuinely different machine
+can legitimately share a name. The warning is text only — a tap-through to the
+matched exercise would mean navigating out of a modal sheet, which is
+disproportionate to confirming a name the user can already read.
+
+A failed save surfaces inline in the editor and the **Save button is the retry**;
+input is never discarded. (This differs from the picker's separate `picker-retry`
+control, which retries a *load* — there is nothing to preserve there.)
 
 **Entry points:**
 
@@ -309,9 +315,14 @@ returns them.
 
 ## Error handling
 
-- Save failures surface inline in the editor with a Retry, matching the
-  picker's existing `errorText` + `picker-retry` pattern. The sheet stays open
-  with the user's input intact — a failed write never discards typing.
+- Save failures surface inline in the editor and the Save button doubles as the
+  retry. The sheet stays open with the user's input intact — a failed write never
+  discards typing.
+- Creating an exercise with variations is a multi-statement sequence (see the
+  repository section), and PostgREST offers no client-side transaction. A failure
+  part-way leaves a valid exercise with fewer variations than intended; the editor
+  reports it and the user can finish from the detail screen. The partial state is
+  harmless, so this is accepted rather than worked around.
 - The editor writes through the repository only; no view or model touches
   Supabase directly.
 - A duplicate-name warning is never an error — it does not block save.
