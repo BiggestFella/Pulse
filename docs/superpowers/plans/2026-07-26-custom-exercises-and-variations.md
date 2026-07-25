@@ -23,7 +23,9 @@ Read these first — they carry decisions this plan depends on:
 
 **Two facts that will bite you if you miss them:**
 
-1. **`Exercise` and `Variation` are `Codable` and persisted to disk**, inside `ActiveSessionSnapshot` (resume-after-kill) and sent over WCSession to the Watch. Adding a non-optional stored property to a `Codable` struct makes the *synthesized* decoder throw on any older payload that lacks the key — which would silently kill in-progress-workout resume across an app update. Task 2 adds explicit tolerant decoders.
+1. **`Exercise` and `Variation` are `Codable` and persisted to disk**, inside `ActiveSessionSnapshot` (resume-after-kill, read back by `FileActiveSessionStore`). Adding a non-optional stored property to a `Codable` struct makes the *synthesized* decoder throw on any older payload that lacks the key — which would silently kill in-progress-workout resume across an app update. Task 2 adds explicit tolerant decoders.
+
+   They do **not** cross WCSession, despite what an earlier draft of this plan said: `project.yml`'s `PulseWatch` target does not compile `WorkoutModels.swift`, the outbound channel encodes only `WorkoutSyncSnapshot` (which carries `exerciseName: String`), and the inbound one decodes a payload-free `WorkoutCommand` enum. Disk persistence is the only reason tolerant decoding is needed.
 2. **Run `xcodegen generate` after adding any new `.swift` file** (app or test target). The build can deceptively pass until the first reference to the new file.
 
 ### File structure
@@ -407,7 +409,9 @@ git commit -m "feat(db): user-owned exercises, variations and notes with RLS"
 - Modify: `Pulse/Core/Models/WorkoutModels.swift:19-31`
 - Test: `PulseTests/WorkoutModelsTests.swift`
 
-`Exercise` and `Variation` are `Codable` and get persisted inside `ActiveSessionSnapshot` and sent over WCSession. The synthesized decoder throws when a key is absent, so new non-optional properties would break resume-after-kill for anyone who updates mid-workout. Explicit `decodeIfPresent` decoders avoid that **and** avoid bumping `ActiveSessionSnapshot.currentVersion` (which would discard those snapshots outright).
+`Exercise` and `Variation` are `Codable` and get persisted to disk inside `ActiveSessionSnapshot`. The synthesized decoder throws when a key is absent, so new non-optional properties would break resume-after-kill for anyone who updates mid-workout. Explicit `decodeIfPresent` decoders avoid that **and** avoid bumping `ActiveSessionSnapshot.currentVersion` (which would discard those snapshots outright).
+
+Apply `decodeIfPresent` **only to the genuinely new keys** (`isCustom`, `archivedAt`, `notes`). Leave `variations` as a required `decode`: Swift's synthesized `Decodable` never falls back to a property's default for a non-Optional property, so every historical payload already carries the key — and widening it would defeat `FileActiveSessionStore.load()`, which deliberately discards a snapshot on any decode throw. A truncated file should fail loudly, not decode into an exercise with silently empty variations.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -488,9 +492,9 @@ struct Variation: Codable, Equatable, Identifiable {
         self.isCustom = isCustom; self.archivedAt = archivedAt
     }
 
-    /// Hand-written so payloads persisted before custom variations existed
-    /// (`ActiveSessionSnapshot` on disk, WCSession messages from an older Watch
-    /// build) still decode instead of throwing on the missing keys.
+    /// Hand-written so an `ActiveSessionSnapshot` persisted to disk by a build
+    /// that predates custom variations still decodes through
+    /// `FileActiveSessionStore` instead of throwing on the missing keys.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id)
@@ -533,7 +537,10 @@ struct Exercise: Codable, Equatable, Identifiable {
         id = try c.decode(UUID.self, forKey: .id)
         name = try c.decode(String.self, forKey: .name)
         muscleGroup = try c.decode(String.self, forKey: .muscleGroup)
-        variations = try c.decodeIfPresent([Variation].self, forKey: .variations) ?? []
+        // Required, not decodeIfPresent: every historical payload carries it
+        // (a non-Optional property never falls back to its default on decode),
+        // and a snapshot missing it should be discarded, not silently emptied.
+        variations = try c.decode([Variation].self, forKey: .variations)
         defaultVariationID = try c.decodeIfPresent(UUID.self, forKey: .defaultVariationID)
         isCustom = try c.decodeIfPresent(Bool.self, forKey: .isCustom) ?? false
         archivedAt = try c.decodeIfPresent(Date.self, forKey: .archivedAt)
