@@ -35,9 +35,9 @@ struct Variation: Codable, Equatable, Identifiable {
         self.isCustom = isCustom; self.archivedAt = archivedAt
     }
 
-    /// Hand-written so payloads persisted before custom variations existed
-    /// (`ActiveSessionSnapshot` on disk, WCSession messages from an older Watch
-    /// build) still decode instead of throwing on the missing keys.
+    /// Hand-written so an `ActiveSessionSnapshot` written to disk by an older
+    /// build of this app (before custom variations existed) still decodes via
+    /// `FileActiveSessionStore` instead of throwing on the missing keys.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id)
@@ -73,14 +73,18 @@ struct Exercise: Codable, Equatable, Identifiable {
         self.isCustom = isCustom; self.archivedAt = archivedAt; self.notes = notes
     }
 
-    /// See `Variation.init(from:)` — tolerant of payloads written before these
-    /// three keys existed, so an in-progress workout survives an app update.
+    /// See `Variation.init(from:)` — tolerant of an `ActiveSessionSnapshot`
+    /// written before these three keys existed, so an in-progress workout
+    /// survives an app update via `FileActiveSessionStore`. `variations` stays
+    /// required: every historical writer emitted it, and treating a genuinely
+    /// truncated payload as "no variations" instead of letting decode throw
+    /// would defeat `FileActiveSessionStore.load()`'s corrupt-file discard.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id)
         name = try c.decode(String.self, forKey: .name)
         muscleGroup = try c.decode(String.self, forKey: .muscleGroup)
-        variations = try c.decodeIfPresent([Variation].self, forKey: .variations) ?? []
+        variations = try c.decode([Variation].self, forKey: .variations)
         defaultVariationID = try c.decodeIfPresent(UUID.self, forKey: .defaultVariationID)
         isCustom = try c.decodeIfPresent(Bool.self, forKey: .isCustom) ?? false
         archivedAt = try c.decodeIfPresent(Date.self, forKey: .archivedAt)
