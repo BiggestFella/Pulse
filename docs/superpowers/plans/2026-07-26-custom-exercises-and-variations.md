@@ -103,7 +103,7 @@ xcodebuild -project Pulse.xcodeproj -scheme Pulse -destination "platform=iOS Sim
 
 `0021` is taken by `0021_leg_curl_seated_lying.sql`. Everything here is additive and idempotent so it can be pasted into the Supabase dashboard SQL editor — migrations do **not** auto-apply to the live project.
 
-- [ ] **Step 1: Write the migration**
+- [x] **Step 1: Write the migration**
 
 Create `supabase/migrations/0022_custom_exercises.sql`:
 
@@ -236,7 +236,7 @@ create policy "own_exercise_notes" on exercise_notes
   );
 ```
 
-- [ ] **Step 2: Verify the version check passes**
+- [x] **Step 2: Verify the version check passes**
 
 ```bash
 scripts/check-migration-versions.sh
@@ -244,7 +244,7 @@ scripts/check-migration-versions.sh
 
 Expected: PASS (sequential numbering, no gap or duplicate). **Do not run `supabase start` / `supabase db reset`** — no Docker on this machine (see "Local environment constraint" above). CI replays all 22 migrations from scratch.
 
-- [ ] **Step 3: Write the failing RLS smoke cases**
+- [x] **Step 3: Write the failing RLS smoke cases**
 
 The fixtures for users A and B already exist near the top of `scripts/ci-rls-smoke.sql`. Append this block immediately **before** the closing `rollback;`:
 
@@ -371,7 +371,7 @@ end $$;
 > real hole pass. The `exception` handler stays because a `WITH CHECK` violation
 > *does* raise.
 
-- [ ] **Step 4: Verify the SQL by inspection, not execution**
+- [x] **Step 4: Verify the SQL by inspection, not execution**
 
 No Docker, so the smoke test cannot be executed here — and per the repo memory on stash risk, **do not stash-juggle** to simulate a pre-migration run.
 
@@ -384,7 +384,7 @@ Instead, re-read your two files against this checklist and confirm each line:
 5. `reset role;` appears before the new fixtures are inserted, and `set local role authenticated;` + `set_config('request.jwt.claims', ...)` before the assertions.
 6. Every statement is idempotent (`add column if not exists`, `create table if not exists`, `drop policy if exists` before each `create policy`).
 
-- [ ] **Step 5: Run the two checks that do work locally**
+- [x] **Step 5: Run the two checks that do work locally**
 
 ```bash
 scripts/check-migration-versions.sh && scripts/check-design-tokens.sh
@@ -392,7 +392,7 @@ scripts/check-migration-versions.sh && scripts/check-design-tokens.sh
 
 Expected: both PASS. The `supabase db reset` + `ci-rls-smoke.sh` half of the `migrations` check runs on CI's ubuntu job — flag in your report that it is unverified locally.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add supabase/migrations/0022_custom_exercises.sql scripts/ci-rls-smoke.sql
