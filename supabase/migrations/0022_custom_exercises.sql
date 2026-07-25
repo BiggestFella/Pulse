@@ -10,6 +10,7 @@
 --
 -- Additive + idempotent. Existing rows get user_id = null / archived_at = null
 -- and behave exactly as before, so this is safe to apply to the live project.
+-- Migration file only — applying to the live project is a manual, human-gated step.
 
 -- ── 1. Ownership + archive columns ──────────────────────────────────────────
 alter table exercises
@@ -26,8 +27,8 @@ comment on column exercises.archived_at is
   'Set when the user archives a custom exercise. Archived rows are hidden from pick lists but still referenced by existing workouts and logged sets.';
 
 -- Indexes for the select-policy predicate and the archived filter.
-create index if not exists exercises_user_id_idx on exercises (user_id);
-create index if not exists variations_user_id_idx on variations (user_id);
+create index if not exists idx_exercises_user_id on exercises (user_id);
+create index if not exists idx_variations_user_id on variations (user_id);
 
 -- ── 2. Per-user notes on ANY exercise (curated included) ────────────────────
 -- Notes cannot live on `exercises` because a user may not write a curated row.
@@ -49,13 +50,13 @@ drop policy if exists "read_exercises" on exercises;
 create policy "read_exercises" on exercises
   for select
   to authenticated
-  using (user_id is null or user_id = (select auth.uid()));
+  using (user_id is null or (select auth.uid()) = user_id);
 
 drop policy if exists "insert_own_exercises" on exercises;
 create policy "insert_own_exercises" on exercises
   for insert
   to authenticated
-  with check (user_id = (select auth.uid()));
+  with check ((select auth.uid()) = user_id);
 
 -- USING and WITH CHECK both required: a row can neither be updated out of
 -- ownership nor a curated row updated into it.
@@ -63,14 +64,14 @@ drop policy if exists "update_own_exercises" on exercises;
 create policy "update_own_exercises" on exercises
   for update
   to authenticated
-  using (user_id = (select auth.uid()))
-  with check (user_id = (select auth.uid()));
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);
 
 drop policy if exists "delete_own_exercises" on exercises;
 create policy "delete_own_exercises" on exercises
   for delete
   to authenticated
-  using (user_id = (select auth.uid()));
+  using ((select auth.uid()) = user_id);
 
 -- ── 4. variations RLS ───────────────────────────────────────────────────────
 -- Writes additionally require exercise_id to point at an exercise the caller
@@ -80,14 +81,14 @@ drop policy if exists "read_variations" on variations;
 create policy "read_variations" on variations
   for select
   to authenticated
-  using (user_id is null or user_id = (select auth.uid()));
+  using (user_id is null or (select auth.uid()) = user_id);
 
 drop policy if exists "insert_own_variations" on variations;
 create policy "insert_own_variations" on variations
   for insert
   to authenticated
   with check (
-    user_id = (select auth.uid())
+    (select auth.uid()) = user_id
     and exists (select 1 from exercises e
                 where e.id = exercise_id
                   and (e.user_id is null or e.user_id = (select auth.uid())))
@@ -97,9 +98,9 @@ drop policy if exists "update_own_variations" on variations;
 create policy "update_own_variations" on variations
   for update
   to authenticated
-  using (user_id = (select auth.uid()))
+  using ((select auth.uid()) = user_id)
   with check (
-    user_id = (select auth.uid())
+    (select auth.uid()) = user_id
     and exists (select 1 from exercises e
                 where e.id = exercise_id
                   and (e.user_id is null or e.user_id = (select auth.uid())))
@@ -109,9 +110,15 @@ drop policy if exists "delete_own_variations" on variations;
 create policy "delete_own_variations" on variations
   for delete
   to authenticated
-  using (user_id = (select auth.uid()));
+  using ((select auth.uid()) = user_id);
 
 -- ── 5. exercise_notes RLS ───────────────────────────────────────────────────
+-- WITH CHECK needs the same visible-parent `exists` clause as the variations
+-- policies above: a note is keyed to an exercise_id, and without this check a
+-- user could note (or, via the shared for-all policy, silently overwrite) an
+-- exercise_id belonging to another user's private exercise, which the
+-- exercise_id FK's existence check alone would not prevent (FK checks run as
+-- table owner and bypass RLS, same 0016 rationale).
 drop policy if exists "own_exercise_notes" on exercise_notes;
 create policy "own_exercise_notes" on exercise_notes
   for all

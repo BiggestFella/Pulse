@@ -193,6 +193,14 @@ begin
   exception when insufficient_privilege then null; -- also acceptable
   end;
 
+  begin
+    update exercises set archived_at = now() where id = curated_id;
+    if found then
+      raise exception 'RLS hole: user A archived a curated exercise';
+    end if;
+  exception when insufficient_privilege then null; -- also acceptable
+  end;
+
   -- A must not edit B's custom exercise.
   begin
     update exercises set archived_at = now() where id = 'bbbbbbbb-0000-0000-0000-0000000000e0';
@@ -211,6 +219,18 @@ begin
       where user_id is null;
     if found then
       raise exception 'RLS hole: user A claimed curated exercises';
+    end if;
+  exception when insufficient_privilege then null; -- also acceptable
+  end;
+
+  -- A must not claim curated variations as their own (mirrors the exercises
+  -- ownership-hijack case above; update_own_variations has the identical
+  -- USING/WITH-CHECK shape and is exposed to the same using(true) bug class).
+  begin
+    update variations set user_id = 'aaaaaaaa-0000-0000-0000-000000000001'
+      where user_id is null;
+    if found then
+      raise exception 'RLS hole: user A claimed curated variations';
     end if;
   exception when insufficient_privilege then null; -- also acceptable
   end;
