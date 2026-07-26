@@ -61,3 +61,42 @@ The tests conceal it: `testNotesOnlyEditOnACuratedExercise` adds a variation, an
 ## Sequencing
 
 `0022` has never been applied to the live project, so all SQL fixes go into `0022` itself rather than a second hand-applied migration.
+
+---
+
+# Round 2 — panel re-run on the fixes
+
+**Panel verdict: PASS.** All three lenses cleared independently.
+
+| Reviewer | Verdict | Basis |
+|---|---|---|
+| spec-faithfulness | clear | read-only |
+| security / risk | clear | read-only + 4 passing CI `migration-checks` runs against real Postgres |
+| correctness | clear | read-only (see limitation below) |
+
+## Security — eleven attack paths ruled out
+
+Squatting is closed on INSERT and UPDATE for both tables. Paths tried and defeated: plain INSERT at a derivable curated id; INSERT with `user_id = null` to dodge the mint condition (rejected by the insert policy's `WITH CHECK`); INSERT impersonating a victim's `user_id`; `ON CONFLICT DO UPDATE` reusing an owned id (updates in place, no fork); `ignoreDuplicates` (arbitration runs against the post-mint id); a multi-row batch using an earlier row as an anchor; UPDATE relocation (raises); two-step disown-then-relocate (first step rejected); re-parenting a variation or note onto another user's exercise; referencing another user's exercise from `workout_exercises`/`session_sets`.
+
+The destructive step of the original chain is moot: deleting an owned exercise no longer touches curated variations, asserted in the smoke test.
+
+All four new trigger functions are `SECURITY INVOKER` with `set search_path = ''`; being trigger-typed they cannot be invoked directly regardless of grants. The `own_workout_exercises` / `own_session_sets` `USING` clauses are byte-identical to the originals in `0017`, with reference checks appended to `WITH CHECK` only.
+
+## Correctness — one non-blocking regression found, worth a follow-up
+
+**Lost-ack retry can duplicate a row on first insert.** The retry design assumes a failed write means nothing committed. If a first-ever INSERT commits server-side but the client never sees the response (timeout after commit, not a clean error), `adopt()` never fires, so a user-initiated retry resends the same client id — which no longer matches any row the caller owns, because the real row carries a server-minted id. The trigger mints again and a second row is inserted.
+
+Before this PR, client-minted ids made that retry idempotent. This is inherent to closing S1 without an idempotency key. Impact: one duplicate custom exercise, user-correctable by archiving; no data loss, no security exposure; only ever on a row's first insert, since every subsequent write targets an adopted id. **File as a backlog issue.**
+
+## Correction to an earlier claim in this report
+
+Round 1 recorded that "no mock-backed unit test could ever have caught C1". That is **too broad**. `InMemoryExerciseRepository.fetchCatalog()` *does* filter `archivedAt == nil`, matching the live repository, so the two **model-level** readers (`SessionDetailModel`, `PersonalRecordsModel`) are testable against the mock — and the new tests do catch a revert there.
+
+The asymmetry is real but narrower: `InMemoryStatsRepository` and `InMemoryPRRepository` read `store.exercises` directly and never called `fetchCatalog()`, so they never had the bug and cannot validate the Supabase-side fix either way. **`SupabaseStatsRepository.volumeByMuscle` and `SupabasePRRepository.loadInputs` therefore have zero automated coverage** — their correctness rests on reading a four-line change, not on execution.
+
+## Known coverage gaps, accepted
+
+- The `WorkoutBuilderView` and `SetEditorSheet` variation-choice wiring is verified by reading only — no ViewInspector or snapshot harness exists, and no UI test drives those menus post-archive. The shared `ExercisePickerLogic` helper *is* tested.
+- `testSupersetTitleKeepsBothMembersAfterOneIsArchived` does not isolate the `compactMap`→`map` change: with `fetchExercises(ids:)` resolving every id, reverting to `compactMap` would leave it passing. The defensive fallback is untested.
+- `FlakyExerciseRepository.mintsServerIDs` models the INSERT mint but not UPDATE-time id immutability. Inert today — no call site sends a changed id — but it would silently permit a future relocation the live DB rejects.
+- Round 2 was conducted read-only to stop starving the CI runner, so no reviewer mutation-tested. The implementer did, and reported which mutations killed which tests.
