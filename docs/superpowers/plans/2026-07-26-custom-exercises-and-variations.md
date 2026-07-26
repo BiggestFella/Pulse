@@ -1749,7 +1749,7 @@ git commit -m "feat(exercises): editor model for creating and editing exercises"
 
 Theme tokens only — `scripts/check-design-tokens.sh` runs in the required checks and fails on hardcoded colors or spacing. Copy the sheet chrome (grabber capsule, `StatLabel` eyebrow, `UnevenRoundedRectangle` stroke, `theme.radiusSheet`) from `ExercisePickerSheet.swift:56-92`.
 
-- [ ] **Step 1: Write the view**
+- [x] **Step 1: Write the view**
 
 Create `Pulse/Features/ExerciseEditor/ExerciseEditorView.swift`:
 
@@ -1967,7 +1967,7 @@ struct ExerciseEditorView: View {
 }
 ```
 
-- [ ] **Step 2: Regenerate the project and build**
+- [x] **Step 2: Regenerate the project and build**
 
 ```bash
 xcodegen generate && xcodebuild -project Pulse.xcodeproj -scheme Pulse -destination "platform=iOS Simulator,id=$(scripts/select-simulator.sh)" build-for-testing
@@ -1975,7 +1975,7 @@ xcodegen generate && xcodebuild -project Pulse.xcodeproj -scheme Pulse -destinat
 
 Expected: BUILD SUCCEEDED. If `PillChip`, `StatLabel`, `PressableButtonStyle` or `pulseStyle` variants differ from what is used above, match the real API in `Pulse/Core/DesignSystem` rather than inventing tokens.
 
-- [ ] **Step 3: Verify no hardcoded design values**
+- [x] **Step 3: Verify no hardcoded design values**
 
 ```bash
 scripts/check-design-tokens.sh
@@ -1983,7 +1983,7 @@ scripts/check-design-tokens.sh
 
 Expected: PASS.
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```bash
 git add Pulse/Features/ExerciseEditor/ExerciseEditorView.swift
