@@ -165,7 +165,8 @@ struct ExerciseEditorView: View {
                     Text(variation.name).pulseStyle(.rowName).foregroundStyle(theme.inkSoft)
                     Spacer()
                     if let equipment = variation.equipment {
-                        Text(equipment).pulseStyle(.rowSub).foregroundStyle(theme.inkFaint)
+                        // Same style as the editable row's equipment field.
+                        Text(equipment).pulseStyle(.caption).foregroundStyle(theme.inkFaint)
                     }
                 }
                 .padding(theme.spacing[3])
