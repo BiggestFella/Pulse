@@ -63,6 +63,7 @@ struct CatalogRow: View {
                 // `.monoBadge` — the scale's style for "PR/NEW pills", matching
                 // the picker's marker for the same exercise.
                 Text("CUSTOM").pulseStyle(.monoBadge).foregroundStyle(theme.inkSoft)
+                    .accessibilityIdentifier("library.custom.\(exercise.name)")
             }
             if exercise.hasPR { PrTag() }
         })

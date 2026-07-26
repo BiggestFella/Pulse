@@ -166,7 +166,10 @@ struct ExercisePickerSheet: View {
     @ViewBuilder private var createRow: some View {
         if let onCreate {
             Button {
-                onCreate(search, active.count == 1 ? active.first : nil)
+                // Trimmed, to match the label below: a whitespace-only search
+                // reads "Create exercise" but would otherwise prefill " " —
+                // a name field that looks filled with Save disabled.
+                onCreate(searchTerm, active.count == 1 ? active.first : nil)
             } label: {
                 HStack(spacing: theme.spacing[2]) {
                     Image(systemName: "plus.circle").pulseStyle(.iconMedium)

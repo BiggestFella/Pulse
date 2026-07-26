@@ -104,19 +104,20 @@ struct WorkoutBuilderView: View {
                     editorIntent = nil
                     let replacing = editorReplacesItemID
                     editorReplacesItemID = nil
-                    Task {
-                        // The catalog has to carry the new row before the builder
-                        // can resolve it — both add and replace look it up there.
-                        await model.loadCatalog()
-                        let pick = PickedExercise(id: saved.id,
-                                                  variationID: saved.defaultVariationID)
-                        if let replacing {
-                            model.replaceExercise(itemID: replacing, with: pick)
-                        } else {
-                            model.addExercises([pick])
-                            model.isReordering = false
-                        }
+                    // Applied by value, and before any reload: `loadCatalog()`
+                    // swallows a failure into `catalogError`, and the picker that
+                    // would surface it is already gone — resolving `saved` through
+                    // the catalog would turn a transient reload failure into a save
+                    // that silently did nothing.
+                    if let replacing {
+                        model.replaceExercise(itemID: replacing, with: saved,
+                                              variationID: saved.defaultVariationID)
+                    } else {
+                        model.addExercise(saved, variationID: saved.defaultVariationID)
+                        model.isReordering = false
                     }
+                    // Refresh anyway, so the next picker open lists the new row.
+                    Task { await model.loadCatalog() }
                 },
                 onArchived: { editorIntent = nil; editorReplacesItemID = nil },
                 onCancel: { editorIntent = nil; editorReplacesItemID = nil })

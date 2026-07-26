@@ -181,6 +181,13 @@ final class CustomExerciseFlowUITests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 8),
                       "a Library-created exercise belongs in its muscle group")
         XCTAssertTrue(scrollTo(app, row), "the new row should be reachable in BROWSE EXERCISES")
+        // AC2's "with a Custom marker": the badge itself, and the fact that it is
+        // announced as part of the row (these `.plain` row Buttons keep their
+        // child text addressable as well as folding it into the row's label).
+        XCTAssertTrue(app.staticTexts["library.custom.Chest Press Machine"].exists,
+                      "a user-created exercise is marked CUSTOM in browse")
+        XCTAssertTrue(row.label.contains("CUSTOM"),
+                      "the marker should be announced with the row")
     }
 
     // MARK: - AC3 — a custom variation on a CURATED exercise
@@ -188,6 +195,15 @@ final class CustomExerciseFlowUITests: XCTestCase {
     func testAddVariationToCuratedExerciseShowsAsAVariationPill() {
         let app = launch()
         openExercise(app, "Bench Press")   // curated, 3 variations
+
+        // Cancel first: the editor's footer buttons were both reported as
+        // `exercise-editor` until the accessibility-container fix, and Cancel is
+        // the half of that regression nothing else exercises.
+        tapDetailMenu(app, id: "exdetail.addVariation", label: "Add variation")
+        waitForEditor(app)
+        app.buttons["exercise-editor-cancel"].tap()
+        XCTAssertTrue(app.staticTexts["exdetail.title"].waitForExistence(timeout: 8),
+                      "Cancel should dismiss the editor back to the detail screen")
 
         tapDetailMenu(app, id: "exdetail.addVariation", label: "Add variation")
         waitForEditor(app)
@@ -201,6 +217,66 @@ final class CustomExerciseFlowUITests: XCTestCase {
         // The detail screen re-reads and renders the new variation as a pill.
         XCTAssertTrue(app.buttons["exdetail.pill.Floor"].waitForExistence(timeout: 10),
                       "a variation added to a curated exercise should show for it")
+
+        // …and, the surface the spec actually names, in the picker's variation
+        // menu — which is what `selectableVariations` feeds. A fresh workout,
+        // because the sample "Push" already contains Bench Press and the picker
+        // disables rows that are already added.
+        app.buttons["exdetail.back"].tap()
+        XCTAssertTrue(app.staticTexts["library.h1"].waitForExistence(timeout: 8))
+        createWorkout(app, named: "Variation WO", target: "Chest")
+        openPicker(app)
+        searchPicker(app, "Bench Press")
+        let benchRow = app.buttons["picker-row-Bench Press"]
+        XCTAssertTrue(benchRow.waitForExistence(timeout: 8))
+        benchRow.tap()                                   // selects; reveals the variation menu
+        let varMenu = app.buttons["picker-variation-Bench Press"]
+        XCTAssertTrue(varMenu.waitForExistence(timeout: 8))
+        varMenu.tap()
+        XCTAssertTrue(app.buttons["Floor"].waitForExistence(timeout: 8),
+                      "the new variation should be selectable in the picker's menu")
+    }
+
+    // MARK: - Spec entry point 4 — create from the live workout's Swap sheet
+
+    /// The only two-deep modal stack in the feature: the editor presents on top
+    /// of the Swap sheet, and saving brings both down. Asserting that the live
+    /// controls come back is the point — a stuck modal here blocks an
+    /// in-progress workout.
+    func testCreateFromSwapSheetSwapsToTheNewExercise() {
+        let app = XCUIApplication()
+        app.launchArguments += ["-uiMock"]
+        app.launch()
+        XCTAssertTrue(app.buttons["today.hero.start"].waitForExistence(timeout: 8))
+        app.buttons["today.hero.start"].tap()
+        XCTAssertTrue(app.buttons["pre.begin"].waitForExistence(timeout: 8))
+        app.buttons["pre.begin"].tap()
+        XCTAssertTrue(app.buttons["active.log"].waitForExistence(timeout: 8))
+
+        app.buttons["active.chip.swap"].tap()
+        // A name the mock swap catalog doesn't hold, so this is independent of
+        // which workout "today" resolves to.
+        searchPicker(app, "Trap Bar Deadlift")
+        let createRow = app.buttons["picker-create-exercise"]
+        XCTAssertTrue(createRow.waitForExistence(timeout: 8))
+        createRow.tap()
+
+        waitForEditor(app)
+        XCTAssertEqual(app.textFields["exercise-editor-name"].value as? String,
+                       "Trap Bar Deadlift", "the search text prefills the name")
+        app.buttons["exercise-editor-save"].tap()
+
+        // Both levels come down and the swap applies by value — the swap catalog
+        // is a read-only seam that never sees the editor's write.
+        let name = app.staticTexts["active.exerciseName"]
+        XCTAssertTrue(name.waitForExistence(timeout: 10))
+        let swapped = expectation(for: NSPredicate(format: "label == %@", "Trap Bar Deadlift."),
+                                  evaluatedWith: name)
+        wait(for: [swapped], timeout: 10)
+        // Nothing is stuck behind a half-dismissed sheet.
+        XCTAssertTrue(app.buttons["active.log"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["active.log"].isHittable,
+                      "the live workout must be interactive again after both sheets dismiss")
     }
 
     // MARK: - AC4 — notes on a curated exercise persist and re-read
@@ -276,6 +352,11 @@ final class CustomExerciseFlowUITests: XCTestCase {
         searchPicker(app, "Belt Squat")
         let row = app.buttons["picker-row-Belt Squat"]
         XCTAssertTrue(row.waitForExistence(timeout: 8))
+        // The picker's twin of the Library marker.
+        XCTAssertTrue(app.staticTexts["picker-custom-Belt Squat"].exists,
+                      "the picker marks a user-created exercise")
+        XCTAssertTrue(row.label.contains("CUSTOM"),
+                      "the marker should be announced with the row")
         row.tap()
         app.buttons["picker-confirm"].tap()
         XCTAssertTrue(app.buttons["exercise-row-Belt Squat"].waitForExistence(timeout: 8))
