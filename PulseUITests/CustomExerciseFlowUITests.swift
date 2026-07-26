@@ -288,22 +288,32 @@ final class CustomExerciseFlowUITests: XCTestCase {
         tapDetailMenu(app, id: "exdetail.addVariation", label: "Add variation")
         waitForEditor(app)
 
-        // `.addVariation` can only save with a named variation, so give it one.
-        let variation = app.textFields["exercise-editor-variation-name-0"]
-        XCTAssertTrue(variation.waitForExistence(timeout: 8))
-        variation.tap(); variation.typeText("Wide")
-
+        // Deliberately notes-only: nothing is typed into the variation fields.
+        // Spec decision 3 is notes on any exercise, curated included, and
+        // `.addVariation` is the only intent a curated exercise can reach — so if
+        // Save needs a variation name here, annotating a built-in movement forces
+        // the user to invent a variation that then pollutes every pick list for it.
+        // This test used to type "Wide" first and so proved nothing about decision 3.
         var notes = notesField(app)
         if !notes.isHittable { app.swipeUp(); notes = notesField(app) }
         XCTAssertTrue(notes.waitForExistence(timeout: 8))
         notes.tap(); notes.typeText("elbows tucked")
 
-        app.buttons["exercise-editor-save"].tap()
+        let save = app.buttons["exercise-editor-save"]
+        XCTAssertTrue(save.waitForExistence(timeout: 8))
+        XCTAssertTrue(save.isEnabled,
+                      "a changed note must be saveable on a curated exercise with no variation")
+        save.tap()
 
         let rendered = app.staticTexts["exdetail.notes"]
         XCTAssertTrue(rendered.waitForExistence(timeout: 10),
                       "a note saved on a curated exercise should re-read on its detail")
         XCTAssertEqual(rendered.label, "elbows tucked")
+
+        // …and no variation was invented on the way: Bench Press keeps exactly its
+        // three curated pills (plus "All"), with no "Wide" among them.
+        XCTAssertFalse(app.buttons["exdetail.pill.Wide"].exists,
+                       "a notes-only save must not add a variation")
     }
 
     // MARK: - AC5 — archiving removes it from pick lists…

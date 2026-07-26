@@ -218,14 +218,54 @@ final class ExerciseEditorModelTests: XCTestCase {
         XCTAssertEqual(saved.variations.count, existing.variations.count)
     }
 
+    /// Spec decision 3: "notes on any exercise, curated included". `.addVariation`
+    /// is the only intent a curated exercise can reach (`.edit` stays gated on
+    /// `isCustom`), so a genuinely notes-only save has to be possible through it —
+    /// no variation draft at all. This test used to add a `VariationDraft(name:
+    /// "Wide")`, which meant it passed while the requirement was broken: `canSave`
+    /// required a non-blank variation, so annotating a built-in movement forced the
+    /// user to invent a variation that then polluted every pick list for it.
     func testNotesOnlyEditOnACuratedExercise() async throws {
         let curated = store.exercises.first { !$0.isCustom }!
+        let variationsBefore = curated.variations.count
         let m = model(.addVariation(to: curated))
+        XCTAssertFalse(m.canSave, "an untouched sheet has nothing to save")
+
         m.notes = "pronated grip"
-        m.variations = [ExerciseEditorModel.VariationDraft(name: "Wide")]
+        XCTAssertTrue(m.canSave, "a changed note is enough on its own")
+        XCTAssertTrue(m.variations.isEmpty, "precondition: no variation draft")
+
         _ = try await m.save()
         let reloaded = try await repo.fetchExercise(id: curated.id)
         XCTAssertEqual(reloaded?.notes, "pronated grip")
+        XCTAssertEqual(reloaded?.variations.count, variationsBefore,
+                       "a notes-only save must not invent a variation")
+    }
+
+    /// The other half of the same rule: a variation on its own still saves with no
+    /// note, and clearing a note is a change too.
+    func testCuratedExerciseStillSavesAVariationWithoutANote() async throws {
+        let curated = store.exercises.first { !$0.isCustom && $0.notes == nil }!
+        let m = model(.addVariation(to: curated))
+        m.variations = [ExerciseEditorModel.VariationDraft(name: "Wide")]
+        XCTAssertTrue(m.canSave)
+        XCTAssertFalse(m.notesChanged)
+        _ = try await m.save()
+        let reloaded = try await repo.fetchExercise(id: curated.id)
+        XCTAssertTrue(reloaded?.variations.contains { $0.name == "Wide" } ?? false)
+        XCTAssertNil(reloaded?.notes)
+    }
+
+    /// Clearing an existing note is a notes-only change as much as adding one.
+    func testClearingTheNoteOnACustomExerciseIsSaveableWithNoVariationDraft() async throws {
+        let noted = store.exercises.first { $0.notes?.isEmpty == false }!
+        let m = model(.addVariation(to: noted))
+        XCTAssertFalse(m.canSave)
+        m.notes = ""
+        XCTAssertTrue(m.canSave)
+        _ = try await m.save()
+        let reloaded = try await repo.fetchExercise(id: noted.id)
+        XCTAssertNil(reloaded?.notes)
     }
 
     func testArchive() async throws {

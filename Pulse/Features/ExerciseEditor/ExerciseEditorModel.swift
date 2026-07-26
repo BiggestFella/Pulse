@@ -161,11 +161,25 @@ final class ExerciseEditorModel {
         variations.contains { $0.existing != nil && $0.isBlank }
     }
 
+    /// Whether the note differs from what the editor loaded — the exact
+    /// comparison `saveNotesIfChanged` makes, hoisted so `canSave` can ask it.
+    var notesChanged: Bool {
+        notes.trimmingCharacters(in: .whitespacesAndNewlines)
+            != initialNotes.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     var canSave: Bool {
         if saving { return false }
         if hasBlankedExistingVariation { return false }
         switch intent {
-        case .addVariation: return !usableDrafts.isEmpty
+        // A changed note is enough on its own. `.addVariation` is the *only*
+        // reachable intent for a curated exercise (`.edit` stays gated on
+        // `isCustom`), and spec decision 3 is notes on any exercise, curated
+        // included — so requiring a variation here meant annotating a built-in
+        // movement forced the user to invent a variation that then polluted every
+        // pick list for it. `save()` already handles the no-draft case: it writes
+        // no exercise row, no variations, no default, and archives nothing.
+        case .addVariation: return !usableDrafts.isEmpty || notesChanged
         case .create, .edit: return !trimmedName.isEmpty
         }
     }
@@ -384,8 +398,7 @@ final class ExerciseEditorModel {
     /// `initialNotes`: an unconditional write would clear a note the editor was
     /// never given.
     private func saveNotesIfChanged(exerciseID: Exercise.ID) async throws {
-        let trimmed = notes.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed != initialNotes.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
+        guard notesChanged else { return }
         try await repo.saveNotes(notes, for: exerciseID)
     }
 
