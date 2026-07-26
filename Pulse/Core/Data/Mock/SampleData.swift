@@ -18,12 +18,23 @@ enum SampleData {
         calendar.startOfDay(for: calendar.date(byAdding: .day, value: -n, to: Date())!)
     }
 
-    // MARK: Exercise catalog (20 exercises, grouped by muscle)
+    // MARK: Exercise catalog (21 exercises, grouped by muscle)
     private static func ex(_ name: String, _ muscle: String,
                            _ variationNames: [String]) -> Exercise {
         let vars = variationNames.map { Variation(name: $0, equipment: nil) }
         return Exercise(name: name, muscleGroup: muscle,
                         variations: vars, defaultVariationID: vars.first?.id)
+    }
+
+    /// A user-created exercise: `isCustom` on the exercise and every variation,
+    /// plus a note, so previews and tests cover the custom path end to end.
+    private static func customEx(_ name: String, _ muscle: String,
+                                 _ variationNames: [String],
+                                 notes: String? = nil) -> Exercise {
+        let vars = variationNames.map { Variation(name: $0, equipment: nil, isCustom: true) }
+        return Exercise(name: name, muscleGroup: muscle,
+                        variations: vars, defaultVariationID: vars.first?.id,
+                        isCustom: true, notes: notes)
     }
 
     static let exercises: [Exercise] = [
@@ -53,6 +64,9 @@ enum SampleData {
         // falls back to .other and leaves the real picker sections empty).
         ex("Barbell Curl", "Biceps", ["Straight", "EZ-Bar"]),
         ex("Triceps Pushdown", "Triceps", ["Rope", "Bar"]),
+        // A user-created exercise, so the custom path is exercised in previews,
+        // unit tests and UI tests (Custom marker, edit/archive actions).
+        customEx("Belt Squat", "Legs", ["Machine"], notes: "seat pin 4"),
     ]
 
     private static func byName(_ name: String) -> Exercise {
