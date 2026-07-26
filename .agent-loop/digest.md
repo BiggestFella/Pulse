@@ -65,3 +65,56 @@ Append-only log of merges and holds. Most recent first.
      all outside collaborators in repo Actions settings.
 - **Revert:** the branch merges as one PR — `git revert -m 1 <merge-commit>` after merge,
   or close PR #76 unmerged; migrations are unapplied until step 2, so DB state is safe.
+
+## 2026-07-26 — MERGED: custom exercises, variations and notes
+
+**PR:** [#81](https://github.com/BAKERSLCB/Pulse/pull/81) · **squash:** `b22d1e3` · **risk:** high (`supabase/`, `pulse/core/data/`)
+
+```bash
+git revert b22d1e3
+```
+
+Users can create their own exercises, attach their own variations to any exercise
+(curated catalog ones included), keep private per-user notes on any exercise, and
+archive their custom exercises. Four entry points: builders' picker, Library create
+chooser, exercise detail menu, active-workout swap sheet.
+
+**Checks:** `build-test` pass, `migration-checks` pass (824 unit / 87 UI).
+**Deep-review panel:** round 1 FAIL (6 blocking findings) → fixed → round 2 PASS,
+all three lenses clear. Report: `.agent-loop/runs/20260726-custom-exercises/`.
+
+### ⚠️ OUTSTANDING: migration 0022 is NOT applied to the live project
+
+`apply_supabase_migration` is an `always_confirm` outward action. Leon chose
+merge-first, apply-after. **Until `supabase/migrations/0022_custom_exercises.sql`
+is pasted into the Supabase dashboard SQL editor, every catalog read fails** with
+PostgREST's "Could not find column ... in the schema cache" — the exercise picker,
+Library browse, swap sheet and exercise detail all fail to load. Additive and
+idempotent; safe to re-run.
+
+### What the panel caught that CI and eleven per-task reviews did not
+
+- **Curated-catalog id squatting (critical).** Insert policies constrained `user_id`
+  but not `id`, and the client sent `id` explicitly, while curated ids are publicly
+  derivable (`uuid5(OID_NS, "pulse:exercise:<name>")`). Squat a future curated id →
+  a hand-applied catalog migration silently skips it (`on conflict (id) do nothing`)
+  → its variations attach to the attacker's private row → `on delete cascade`
+  destroys curated rows for every user, bypassing RLS. Closed by BEFORE INSERT +
+  BEFORE UPDATE triggers forcing server-generated, immutable ids on user-owned rows.
+- **Archiving destroyed exercise names** in history, PRs *and* stats volume buckets.
+- **Notes on curated exercises were unreachable**, and two tests encoded the bug.
+- `workout_exercises`/`session_sets` never validated `exercise_id` ownership.
+
+### Follow-ups to file
+
+1. **No unarchive UI** — archiving is permanent; bites when an archived variation is
+   a workout's only remaining choice.
+2. **Lost-ack retry can duplicate a row.** Server-minted ids mean a retry after a
+   commit whose response was lost inserts a second row. One archivable duplicate;
+   inherent to closing the squatting hole without an idempotency key.
+3. **`InMemoryStatsRepository`/`InMemoryPRRepository` read `store.exercises` directly**
+   while the Supabase versions filter archived rows, so those two fixes have zero
+   automated coverage.
+4. **`build-test` is an unreliable gate.** Four consecutive failures were the
+   self-hosted runner losing communication or wedging under load, never a test
+   failure. Three runners share one Mac; the 19-minute UI job is the first casualty.
