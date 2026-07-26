@@ -277,6 +277,22 @@ enum ExerciseEditorIntent {
 }
 ```
 
+**Removing a variation archives it.** Trashing a variation row that already exists
+server-side must call `archiveVariation` — dropping it from the draft list is not
+enough, since `saveExercise` deliberately does not diff nested variations. The save
+order is: exercise row → `saveVariation` per remaining draft → the default →
+`archiveVariation` for every loaded variation no longer in the list. Archiving last,
+and after the default is written, means a removed variation that *was* the default
+gets repointed (or the default explicitly cleared) while it is still unarchived. An
+archive can never violate the `0019` FK (it deletes nothing), but a default pointing
+at an archived variation resolves to nothing in the picker.
+
+**Clearing a default must persist.** Un-setting the default — tapping the filled
+star, or removing the row that held it — writes `default_variation_id = null`, which
+is exactly why that column is force-nulled in the write row rather than omitted. A
+model that treats "no default chosen" identically to "nothing persisted yet" cannot
+express this; it needs a third state.
+
 **Fields:** name (`TextField`); muscle group as the existing 7 `PillChip`s;
 a variations list where each row is name + optional equipment, with one row
 tappable as the default; notes as a multi-line field. All spacing and colour from
