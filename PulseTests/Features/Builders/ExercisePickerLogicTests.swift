@@ -39,6 +39,44 @@ final class ExercisePickerLogicTests: XCTestCase {
         XCTAssertEqual(ExercisePickerLogic.selectableVariations(ex).map(\.name), ["Barbell"])
     }
 
+    /// The gate the builder row menu and the set editor share. It used to be
+    /// `exercise.variations.count > 1` inline in each view, which offered archived
+    /// variations as choices (spec decision 4: they leave every pick list).
+    func testOffersVariationChoiceIgnoresArchivedVariations() {
+        let live = Variation(name: "Barbell")
+        let archived = Variation(name: "Retired", isCustom: true,
+                                 archivedAt: Date(timeIntervalSince1970: 1))
+        let onlyOneLeft = Exercise(name: "Bench Press", muscleGroup: "Chest",
+                                   variations: [live, archived], defaultVariationID: live.id)
+        XCTAssertFalse(ExercisePickerLogic.offersVariationChoice(onlyOneLeft))
+        XCTAssertEqual(ExercisePickerLogic.selectableVariations(onlyOneLeft).map(\.name),
+                       ["Barbell"])
+
+        let second = Variation(name: "Dumbbell")
+        let twoLeft = Exercise(name: "Bench Press", muscleGroup: "Chest",
+                               variations: [live, second, archived],
+                               defaultVariationID: live.id)
+        XCTAssertTrue(ExercisePickerLogic.offersVariationChoice(twoLeft))
+        XCTAssertEqual(ExercisePickerLogic.selectableVariations(twoLeft).map(\.name),
+                       ["Barbell", "Dumbbell"])
+
+        let single = Exercise(name: "Push-Up", muscleGroup: "Chest", variations: [live])
+        XCTAssertFalse(ExercisePickerLogic.offersVariationChoice(single))
+    }
+
+    /// A row that already prescribes a since-archived variation must still be able
+    /// to display its name — which is why the repository keeps archived variations
+    /// in the embed and the filtering happens at this layer.
+    func testArchivedVariationIsStillResolvableByIDForDisplay() {
+        let live = Variation(name: "Barbell")
+        let archived = Variation(name: "Retired", isCustom: true,
+                                 archivedAt: Date(timeIntervalSince1970: 1))
+        let ex = Exercise(name: "Bench Press", muscleGroup: "Chest",
+                          variations: [live, archived], defaultVariationID: live.id)
+        XCTAssertEqual(ex.variations.first { $0.id == archived.id }?.name, "Retired")
+        XCTAssertFalse(ExercisePickerLogic.selectableVariations(ex).contains { $0.id == archived.id })
+    }
+
     func testSelectableVariationsKeepsOrder() {
         let a = Variation(name: "A"), b = Variation(name: "B")
         let ex = Exercise(name: "X", muscleGroup: "Chest", variations: [a, b])

@@ -130,6 +130,12 @@ final class ExerciseDetailModel {
                 return
             }
             self.exercise = ex
+            // Deliberately NOT `ExercisePickerLogic.selectableVariations(ex)`.
+            // These pills filter *history*, they don't prescribe anything: a
+            // variation the user trained and has since archived is still a
+            // meaningful lens on their own logged sets, and hiding it would make
+            // that history unreachable. Spec decision 4's "disappears from pick
+            // lists and Library browse" is about places you *choose* a variation.
             self.variations = [VariationOption(label: "All", variationID: nil)]
                 + ex.variations.map { VariationOption(label: $0.name, variationID: $0.id) }
             self.selectedVariationIndex = ex.variations.isEmpty ? 0 : 1

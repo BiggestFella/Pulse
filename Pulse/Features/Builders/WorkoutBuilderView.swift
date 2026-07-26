@@ -295,9 +295,14 @@ struct WorkoutBuilderView: View {
             }
             Menu {
                 Button { startReplace(item.id) } label: { Label("Replace exercise", systemImage: "arrow.left.arrow.right") }
-                if item.exercise.variations.count > 1 {
+                // Archived variations are filtered at this layer, not in the
+                // query: `item.subLine` still has to render the name of an
+                // archived variation this row already prescribes, but the user
+                // must not be offered it as a new choice (spec decision 4).
+                let selectable = ExercisePickerLogic.selectableVariations(item.exercise)
+                if ExercisePickerLogic.offersVariationChoice(item.exercise) {
                     Menu("Change variation") {
-                        ForEach(item.exercise.variations) { v in
+                        ForEach(selectable) { v in
                             Button {
                                 model.updateVariation(itemID: item.id, variationID: v.id)
                             } label: {

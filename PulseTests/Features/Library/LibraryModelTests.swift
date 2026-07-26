@@ -214,4 +214,25 @@ final class LibraryModelTests: XCTestCase {
         XCTAssertNil(model.pendingDelete)
         XCTAssertFalse(store.folders.contains { $0.id == parent.id })
     }
+
+    /// Spec decision 4 names Library browse by hand: an archived variation
+    /// "disappears from pick lists and Library browse". The catalog row counted
+    /// the raw embed, so it still read "3 variations" right after the user
+    /// archived one of them.
+    func testArchivedVariationLeavesTheLibraryVariationCount() async {
+        let store = MockStore(seeded: true)
+        let multi = store.exercises.first { $0.variations.count > 2 }!
+        let model = makeModel(store: store)
+        await model.load()
+        let row = { model.catalog.flatMap(\.items).first { $0.id == multi.id.uuidString } }
+        XCTAssertEqual(row()?.variationCount, multi.variations.count)
+
+        try? await InMemoryExerciseRepository(store: store)
+            .archiveVariation(id: multi.variations[0].id)
+        await model.load()
+        XCTAssertEqual(row()?.variationCount, multi.variations.count - 1)
+        // The equipment label reads the same list, so it must not describe the
+        // archived variation either.
+        XCTAssertEqual(row()?.equipment, multi.variations[1].equipment ?? "")
+    }
 }

@@ -35,6 +35,18 @@ enum ExercisePickerLogic {
         exercise.variations.filter { $0.archivedAt == nil }
     }
 
+    /// Whether a "change variation" control is worth offering: only when there is
+    /// more than one variation the user may still pick. Archived ones don't count
+    /// towards that, so an exercise whose second variation has been archived stops
+    /// offering the choice — the gate the builder row menu and the set editor share.
+    ///
+    /// It exists as a named helper rather than `selectableVariations(_:).count > 1`
+    /// inline in each view because a `View` body is where this rule kept getting
+    /// re-derived from the unfiltered `exercise.variations`; here it is testable.
+    static func offersVariationChoice(_ exercise: Exercise) -> Bool {
+        selectableVariations(exercise).count > 1
+    }
+
     /// Distinct uppercase first letters present in `list`, ascending — drives the
     /// A–Z scrubber.
     static func letterIndex(_ list: [Exercise]) -> [String] {

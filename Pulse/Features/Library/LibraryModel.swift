@@ -171,11 +171,17 @@ final class LibraryModel {
         var byMuscle: [String: [CatalogExercise]] = [:]
         for ex in exercises {
             if !order.contains(ex.muscleGroup) { order.append(ex.muscleGroup) }
+            // Library browse is one of the two surfaces spec decision 4 names by
+            // hand: an archived variation must disappear from it, so the "N
+            // variations" count and the equipment label both read the selectable
+            // list. Counting the raw embed left a row saying "3 variations" right
+            // after the user archived one of them.
+            let selectable = ExercisePickerLogic.selectableVariations(ex)
             byMuscle[ex.muscleGroup, default: []].append(
                 CatalogExercise(id: ex.id.uuidString,
                                 name: ex.name,
-                                equipment: ex.variations.first?.equipment ?? "",
-                                variationCount: ex.variations.count,
+                                equipment: selectable.first?.equipment ?? "",
+                                variationCount: selectable.count,
                                 hasPR: prIDs.contains(ex.id),
                                 isCustom: ex.isCustom))
         }
