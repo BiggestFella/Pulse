@@ -112,6 +112,78 @@ create policy "delete_own_variations" on variations
   to authenticated
   using ((select auth.uid()) = user_id);
 
+-- ── 4b. The server, not the client, picks the id of a user-owned row ────────
+-- Before this migration neither table had an INSERT policy, so no client could
+-- place a row at a primary key of its choosing. The policies above constrain
+-- `user_id` but say nothing about `id`, and the client sends `id` explicitly —
+-- which re-opens exactly that door, and the curated id space is publicly
+-- derivable (`uuid5(OID_NAMESPACE, 'pulse:exercise:<name>')`, see 0005).
+--
+-- The attack: squat a plausible *future* curated id. Every catalog seed in this
+-- repo is `on conflict (id) do nothing`, so the later curated migration silently
+-- skips the squatted row; its variations then attach to the attacker's private
+-- exercise, and because `variations.exercise_id` is ON DELETE CASCADE and the
+-- owner may delete their own exercise — with the cascade running as table owner,
+-- bypassing RLS — curated rows are destroyed for every user. The shorter variant
+-- needs no exercise at all: plant a variation at a future curated variation id
+-- under a curated parent and that curated variation can never be seeded.
+--
+-- So a user-owned row gets a server-generated id, which is what the spec
+-- specified in the first place. Two details matter:
+--
+--   * The mint is skipped when the supplied id already identifies a row owned by
+--     the same user. PostgREST upserts as `insert ... on conflict (id) do
+--     update`, and a BEFORE INSERT trigger fires *before* conflict arbitration —
+--     an unconditional `new.id := gen_random_uuid()` would therefore make every
+--     upsert arbitrate against a brand-new id, never conflict, and insert a
+--     duplicate row instead of updating. Editing a custom exercise would fork it.
+--   * Curated rows (`user_id is null`) are untouched, so the seed migrations and
+--     any future hand-applied catalog SQL keep their deterministic ids.
+--
+-- SECURITY INVOKER (the default): the ownership probe runs under the caller's
+-- RLS, so "a row owned by the same user" means one they can actually see. A row
+-- someone else owns is invisible, the id is minted, and the insert is then
+-- rejected by `insert_own_*` anyway.
+create or replace function public.exercises_server_generated_id()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if new.user_id is not null
+     and not exists (select 1 from public.exercises e
+                     where e.id = new.id and e.user_id = new.user_id) then
+    new.id := gen_random_uuid();
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists exercises_server_generated_id on exercises;
+create trigger exercises_server_generated_id
+  before insert on exercises
+  for each row execute function public.exercises_server_generated_id();
+
+create or replace function public.variations_server_generated_id()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if new.user_id is not null
+     and not exists (select 1 from public.variations v
+                     where v.id = new.id and v.user_id = new.user_id) then
+    new.id := gen_random_uuid();
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists variations_server_generated_id on variations;
+create trigger variations_server_generated_id
+  before insert on variations
+  for each row execute function public.variations_server_generated_id();
+
 -- ── 5. exercise_notes RLS ───────────────────────────────────────────────────
 -- WITH CHECK needs the same visible-parent `exists` clause as the variations
 -- policies above: a note is keyed to an exercise_id, and without this check a
@@ -129,4 +201,62 @@ create policy "own_exercise_notes" on exercise_notes
     and exists (select 1 from exercises e
                 where e.id = exercise_id
                   and (e.user_id is null or e.user_id = (select auth.uid())))
+  );
+
+-- ── 6. exercise_id / variation_id become cross-tenant columns ───────────────
+-- `own_workout_exercises` (0017) and `own_session_sets` (0002/0017) validate
+-- only the parent workout / session. That was complete while the catalog was
+-- global — every exercise_id was a row everybody could see. This migration ends
+-- that: a private exercise now belongs to exactly one user, so those columns
+-- join the list 0016 was written for.
+--
+-- Unchecked, a user can point their own workout row (or a logged set) at another
+-- user's private exercise. Both FKs are NO ACTION, and FK checks run as table
+-- owner and bypass RLS, so the reference is invisible to the victim and
+-- permanently blocks the delete of their exercise — and, through the
+-- `on delete cascade` from auth.users, of their account.
+--
+-- USING keeps the existing parent-ownership semantics verbatim; WITH CHECK gains
+-- the 0016 reference-ownership clauses ("you may only reference a row you can
+-- see"). No `to` clause, matching the policies being replaced.
+drop policy if exists "own_workout_exercises" on workout_exercises;
+create policy "own_workout_exercises" on workout_exercises
+  for all
+  using (
+    exists (
+      select 1 from workouts w join programs p on p.id = w.program_id
+      where w.id = workout_id and p.user_id = (select auth.uid()))
+  )
+  with check (
+    exists (
+      select 1 from workouts w join programs p on p.id = w.program_id
+      where w.id = workout_id and p.user_id = (select auth.uid()))
+    and exists (
+      select 1 from exercises e
+      where e.id = exercise_id
+        and (e.user_id is null or e.user_id = (select auth.uid())))
+    and (variation_id is null or exists (
+      select 1 from variations v
+      where v.id = variation_id
+        and (v.user_id is null or v.user_id = (select auth.uid()))))
+  );
+
+drop policy if exists "own_session_sets" on session_sets;
+create policy "own_session_sets" on session_sets
+  for all
+  using (
+    exists (select 1 from sessions s
+            where s.id = session_id and s.user_id = (select auth.uid()))
+  )
+  with check (
+    exists (select 1 from sessions s
+            where s.id = session_id and s.user_id = (select auth.uid()))
+    and exists (
+      select 1 from exercises e
+      where e.id = exercise_id
+        and (e.user_id is null or e.user_id = (select auth.uid())))
+    and (variation_id is null or exists (
+      select 1 from variations v
+      where v.id = variation_id
+        and (v.user_id is null or v.user_id = (select auth.uid()))))
   );

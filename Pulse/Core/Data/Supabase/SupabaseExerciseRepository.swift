@@ -72,6 +72,11 @@ struct SupabaseExerciseRepository: ExerciseRepository {
     /// select is ordered like every other graph read: a create round-trips
     /// straight back to the caller, so this is exactly the case the ordering
     /// requirement exists for.
+    ///
+    /// The returned exercise's `id` may differ from the one passed in: 0022's
+    /// BEFORE INSERT trigger mints the id of a row the server has not seen (see
+    /// `ExerciseWriteRow`). Callers must adopt what comes back — an insert under
+    /// a discarded id, retried, would create a second row.
     func saveExercise(_ exercise: Exercise) async throws -> Exercise {
         let userID = try await client.auth.session.user.id
         let row = ExerciseWriteRow(
@@ -103,6 +108,10 @@ struct SupabaseExerciseRepository: ExerciseRepository {
 
     /// Also valid against a curated exercise — the `insert_own_variations`
     /// policy only requires the parent to be one the caller can see.
+    ///
+    /// Like `saveExercise`, the returned row carries the authoritative `id`:
+    /// 0022 mints it server-side on insert. The default-variation write needs a
+    /// persisted id (0019's composite FK), so the caller has to adopt this one.
     func saveVariation(_ variation: Variation, exerciseID: Exercise.ID) async throws -> Variation {
         let userID = try await client.auth.session.user.id
         let row = VariationWriteRow(

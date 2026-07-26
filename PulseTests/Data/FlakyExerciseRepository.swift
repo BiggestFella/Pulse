@@ -16,6 +16,25 @@ final class FlakyExerciseRepository: ExerciseRepository {
     var failNextVariationArchive = false
     var failNextNotesSave = false
 
+    /// Fail the Nth `saveExercise` call of this repository's lifetime (1-based).
+    /// The other flags fire once and clear; this one is an ordinal because a
+    /// single `save()` calls `saveExercise` twice — call 1 is the exercise row,
+    /// call 2 the default-variation write — and the two failures land the
+    /// sequence in different states.
+    var failExerciseSaveOnAttempt: Int?
+    private(set) var exerciseSaveAttempts = 0
+
+    /// Mirrors `0022_custom_exercises.sql`: the server mints the id of a
+    /// user-owned catalog row it has not seen before, so a client-chosen id is
+    /// only a suggestion. The in-memory repository honours whatever id it is
+    /// handed, which would let the editor's retry logic look correct while
+    /// silently depending on client-minted ids that production discards.
+    ///
+    /// An id that already identifies a stored row is kept, exactly as the
+    /// trigger does — otherwise every upsert would fork the row it means to
+    /// update.
+    var mintsServerIDs = false
+
     private(set) var exerciseSaves = 0
     private(set) var variationSaves = 0
     private(set) var variationArchives = 0
@@ -38,8 +57,20 @@ final class FlakyExerciseRepository: ExerciseRepository {
     }
 
     func saveExercise(_ exercise: Exercise) async throws -> Exercise {
+        exerciseSaveAttempts += 1
+        if failExerciseSaveOnAttempt == exerciseSaveAttempts { throw RepositoryError.forced }
         exerciseSaves += 1
-        return try await inner.saveExercise(exercise)
+        var row = exercise
+        if mintsServerIDs, !storedExerciseIDs.contains(exercise.id) { row.id = UUID() }
+        return try await inner.saveExercise(row)
+    }
+
+    private var storedExerciseIDs: Set<Exercise.ID> {
+        Set(inner.store.exercises.map(\.id))
+    }
+
+    private var storedVariationIDs: Set<Variation.ID> {
+        Set(inner.store.exercises.flatMap { $0.variations }.map(\.id))
     }
 
     func archiveExercise(id: Exercise.ID) async throws { try await inner.archiveExercise(id: id) }
@@ -50,7 +81,9 @@ final class FlakyExerciseRepository: ExerciseRepository {
             throw RepositoryError.forced
         }
         variationSaves += 1
-        return try await inner.saveVariation(variation, exerciseID: exerciseID)
+        var row = variation
+        if mintsServerIDs, !storedVariationIDs.contains(variation.id) { row.id = UUID() }
+        return try await inner.saveVariation(row, exerciseID: exerciseID)
     }
 
     func archiveVariation(id: Variation.ID) async throws {

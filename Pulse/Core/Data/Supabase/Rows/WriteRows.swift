@@ -203,6 +203,13 @@ struct WorkoutGraphWriter {
 /// `user_id` is always the signed-in user: RLS rejects any other value, so it is
 /// stamped in the repository rather than carried on the domain model.
 ///
+/// `id` is a **suggestion, not an instruction**. `0022_custom_exercises.sql`
+/// mints the id of every user-owned catalog row in a BEFORE INSERT trigger —
+/// curated ids are publicly derivable, so a client that could choose its own id
+/// could squat a future catalog row. It is still sent because it is what makes
+/// `upsert(onConflict: "id")` update rather than insert once the row exists; the
+/// row these writes *return* is the authority on what the id actually is.
+///
 /// `defaultVariationId` / `equipment` are encoded **explicitly** (as `null`,
 /// never omitted) — clearing a default variation or clearing equipment is a
 /// real user edit, so omitting the key (Swift's synthesized `Encodable` uses

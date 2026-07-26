@@ -308,6 +308,13 @@ final class ExerciseEditorModelTests: XCTestCase {
         // never runs: only the sequence's FIRST write touched the row. Asserted
         // on the row count as well as the value, so this still fails if a retry
         // sidesteps the whole question by inserting a second exercise.
+        //
+        // The retry needs a variation write to fail at, and "Machine" no longer
+        // provides one: it was persisted and adopted by the first attempt, so
+        // `needsWrite` correctly skips it. A fresh draft supplies one. (Same
+        // technique as `testARetryDoesNotResurrectADefaultThisSaveAlreadyCleared`.)
+        m.addVariationDraft()
+        m.variations[1].name = "Belt"
         flaky.failNextVariationSave = true
         do {
             _ = try await m.save()
@@ -317,6 +324,84 @@ final class ExerciseEditorModelTests: XCTestCase {
         XCTAssertEqual(after.count, 1)
         XCTAssertEqual(after[0].defaultVariationID, m.variations[0].id,
                        "a re-save must not clear a default that is already stored")
+    }
+
+    // MARK: Server-generated ids (0022's BEFORE INSERT trigger)
+
+    /// Curated catalog ids are publicly derivable, so `0022_custom_exercises.sql`
+    /// takes id selection away from the client: a user-owned row lands at an id
+    /// the server mints. Everything the editor does after the first write has to
+    /// address that id, not the one it suggested.
+    func testTheEditorAdoptsTheIDsTheServerMintsForItsRows() async throws {
+        let flaky = FlakyExerciseRepository(inner: repo)
+        flaky.mintsServerIDs = true
+        let m = ExerciseEditorModel(
+            intent: .create(prefillName: "Pendulum Squat", prefillMuscle: .legs),
+            repo: flaky, catalog: store.exercises)
+        m.variations = [ExerciseEditorModel.VariationDraft(name: "Machine")]
+        let suggestedVariationID = m.variations[0].id
+        m.defaultVariationDraftID = suggestedVariationID
+
+        let saved = try await m.save()
+
+        XCTAssertNotEqual(saved.variations[0].id, suggestedVariationID,
+                          "the server, not the client, chose the id")
+        XCTAssertEqual(m.variations[0].id, saved.variations[0].id,
+                       "the draft adopts the id its write returned")
+        XCTAssertEqual(m.defaultVariationDraftID, saved.variations[0].id,
+                       "and so does the default the user starred before the save")
+        XCTAssertEqual(saved.defaultVariationID, saved.variations[0].id,
+                       "the stored default must be a PERSISTED variation id (0019 composite FK)")
+    }
+
+    /// One `save()` is five writes with no transaction around them, and with the
+    /// server minting ids a client-chosen id is no longer a usable retry key: only
+    /// adopting what each write returned keeps the retry on the same rows. Whichever
+    /// step fails first, the second Save must converge on exactly one exercise
+    /// carrying exactly the intended variations — never a second, orphaned row.
+    func testARetryConvergesOnOneExerciseWhicheverStepFailedFirst() async throws {
+        enum FailingStep: String, CaseIterable {
+            case exerciseRow, variationWrite, defaultWrite, noteWrite
+        }
+
+        for step in FailingStep.allCases {
+            let store = MockStore()
+            let repo = InMemoryExerciseRepository(store: store)
+            let flaky = FlakyExerciseRepository(inner: repo)
+            flaky.mintsServerIDs = true
+            switch step {
+            case .exerciseRow:    flaky.failExerciseSaveOnAttempt = 1
+            case .variationWrite: flaky.failNextVariationSave = true
+            case .defaultWrite:   flaky.failExerciseSaveOnAttempt = 2
+            case .noteWrite:      flaky.failNextNotesSave = true
+            }
+
+            let m = ExerciseEditorModel(
+                intent: .create(prefillName: "Pendulum Squat", prefillMuscle: .legs),
+                repo: flaky, catalog: store.exercises)
+            m.notes = "seat pin 4"
+            m.variations = [
+                ExerciseEditorModel.VariationDraft(name: "Machine"),
+                ExerciseEditorModel.VariationDraft(name: "Landmine"),
+            ]
+            m.defaultVariationDraftID = m.variations[0].id
+
+            do {
+                _ = try await m.save()
+                XCTFail("expected the \(step.rawValue) step to fail")
+            } catch {}
+
+            let saved = try await m.save()
+
+            XCTAssertEqual(store.exercises.filter { $0.name == "Pendulum Squat" }.count, 1,
+                           "\(step.rawValue): the retry must not orphan the first attempt's row")
+            XCTAssertEqual(saved.variations.filter { $0.archivedAt == nil }.map(\.name),
+                           ["Machine", "Landmine"], "\(step.rawValue)")
+            XCTAssertEqual(saved.defaultVariationID,
+                           saved.variations.first { $0.name == "Machine" }?.id,
+                           "\(step.rawValue)")
+            XCTAssertEqual(saved.notes, "seat pin 4", "\(step.rawValue)")
+        }
     }
 
     // MARK: Removing variations (delete means archive)
@@ -404,6 +489,63 @@ final class ExerciseEditorModelTests: XCTestCase {
         let saved = try await m.save()
         XCTAssertNil(saved.defaultVariationID)
         XCTAssertNotNil(saved.variations.first { $0.name == "Machine" }?.archivedAt)
+    }
+
+    /// The removal diff has to cover what this editor *persisted*, not only what
+    /// it loaded — and a `.create` loads nothing. Repro: create with two
+    /// variations, fail at the note step (both variations already written), trash
+    /// both, Save. Before the fix the retry reported success and left both rows
+    /// live in every pick list.
+    func testAPartFailedCreateArchivesTheVariationsTheUserThenTrashed() async throws {
+        let flaky = FlakyExerciseRepository(inner: repo)
+        flaky.mintsServerIDs = true
+        flaky.failNextNotesSave = true
+        let m = ExerciseEditorModel(
+            intent: .create(prefillName: "Pendulum Squat", prefillMuscle: .legs),
+            repo: flaky, catalog: store.exercises)
+        m.notes = "seat pin 4"
+        m.variations = [
+            ExerciseEditorModel.VariationDraft(name: "Machine"),
+            ExerciseEditorModel.VariationDraft(name: "Landmine"),
+        ]
+
+        do {
+            _ = try await m.save()
+            XCTFail("expected the first attempt to fail at the notes write")
+        } catch {}
+        let midway = store.exercises.first { $0.name == "Pendulum Squat" }
+        XCTAssertEqual(midway?.variations.map(\.name), ["Machine", "Landmine"],
+                       "both variations are already persisted when the save fails")
+
+        // The user changes their mind and trashes both, then Saves again.
+        m.removeVariationDraft(at: 1)
+        m.removeVariationDraft(at: 0)
+        let saved = try await m.save()
+
+        XCTAssertEqual(flaky.variationArchives, 2)
+        XCTAssertEqual(saved.variations.count, 2, "delete means archive: the rows survive")
+        XCTAssertTrue(saved.variations.allSatisfy { $0.archivedAt != nil },
+                      "a save that reports success must leave nothing the user deleted live")
+    }
+
+    /// The `isCustom` guard `saveExerciseRow` and `saveDefaultVariationIfNeeded`
+    /// already carry. `.edit` of a curated exercise is unreachable from today's UI
+    /// and RLS would reject the write anyway — but a rejection *throws*, and
+    /// "Save is the retry" then means a sheet that can never close. Refuse locally
+    /// instead. Asserted on the call count so a mock-backed test can't quietly
+    /// archive a curated variation.
+    func testEditOfACuratedExerciseArchivesNothing() async throws {
+        let curated = store.exercises.first { !$0.isCustom && $0.variations.count > 1 }!
+        let flaky = FlakyExerciseRepository(inner: repo)
+        let m = ExerciseEditorModel(intent: .edit(curated), repo: flaky, catalog: store.exercises)
+        m.removeVariationDraft(at: 0)
+
+        _ = try await m.save()
+
+        XCTAssertEqual(flaky.variationArchives, 0)
+        let reloaded = try await repo.fetchExercise(id: curated.id)!
+        XCTAssertTrue(reloaded.variations.allSatisfy { $0.archivedAt == nil },
+                      "a curated variation is not the user's to archive")
     }
 
     /// A guard-rail: `.addVariation` loads no existing variation as a draft, so

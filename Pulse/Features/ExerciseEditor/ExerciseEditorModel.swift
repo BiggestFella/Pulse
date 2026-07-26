@@ -20,16 +20,24 @@ import Observation
 ///
 /// PostgREST gives the client no transaction, so a mid-sequence failure leaves a
 /// valid exercise with fewer variations than intended. The editor reports it and
-/// the Save button is the retry — which is why every step is idempotent: the
-/// exercise id is stable for the editor's lifetime (a retry upserts the same row
-/// instead of minting a second exercise), each write re-sends the *intended*
-/// state rather than the state the editor loaded, and re-archiving an already
-/// archived variation is a no-op.
+/// the Save button is the retry — which is why every step is idempotent: each
+/// write re-sends the *intended* state rather than the state the editor loaded,
+/// and re-archiving an already archived variation is a no-op.
+///
+/// Idempotence rests on knowing which row a retry should update, and **the
+/// server owns that id**: `0022_custom_exercises.sql` mints `id` in a
+/// BEFORE INSERT trigger for every user-owned catalog row, so the id this editor
+/// sends is only a suggestion (curated ids are publicly derivable, so a client
+/// that could choose its own id could squat a future catalog row). A retry can
+/// therefore only converge if the editor **adopts** what each write returned —
+/// see `persistedExerciseID` and `adopt(_:for:)`. Without that, the second
+/// attempt would insert a second row and orphan the first.
 @MainActor
 @Observable
 final class ExerciseEditorModel {
-    /// One editable variation row. `id` is minted client-side and becomes the
-    /// persisted variation id, so the default can be chosen before the save.
+    /// One editable variation row. `id` starts client-side (the default can be
+    /// chosen before anything is saved) and is **replaced** by the persisted id
+    /// the first time this draft is written — the server mints it (0022).
     struct VariationDraft: Identifiable, Equatable {
         var id = UUID()
         var name: String = ""
@@ -54,10 +62,22 @@ final class ExerciseEditorModel {
     private let repo: any ExerciseRepository
     private let catalog: [Exercise]
 
-    /// The id a `.create` writes to. Stable for this editor's lifetime so a
-    /// retry after a partial failure updates the row the failed attempt already
-    /// inserted rather than creating a duplicate exercise.
-    private let newExerciseID = UUID()
+    /// The id a `.create`'s *first* attempt suggests. 0022's trigger discards it
+    /// and mints its own, so it only matters as a well-formed placeholder.
+    private let provisionalExerciseID = UUID()
+
+    /// The id the server actually gave this editor's `.create`, adopted from the
+    /// first successful write. Every later step and every retry addresses this
+    /// id, so a retry updates the row the failed attempt inserted rather than
+    /// inserting a second one.
+    private var persistedExerciseID: Exercise.ID?
+
+    /// Variation ids this editor has actually persisted, in write order. Feeds
+    /// the removal diff alongside `loadedVariationIDs`: after a part-failed save
+    /// the user may trash a variation an earlier attempt already wrote, and
+    /// `loadedVariationIDs` cannot know about it (it is empty for `.create`).
+    /// Without this the save reports success and leaves the row live everywhere.
+    private var persistedVariationIDs: [Variation.ID] = []
 
     /// What this editor has persisted for `default_variation_id` so far. A plain
     /// `Variation.ID?` can't say this: `nil` would conflate "nothing written yet"
@@ -191,7 +211,9 @@ final class ExerciseEditorModel {
         do {
             let exerciseID = try await saveExerciseRow()
             for draft in usableDrafts where needsWrite(draft) {
-                _ = try await repo.saveVariation(variation(from: draft), exerciseID: exerciseID)
+                let persisted = try await repo.saveVariation(
+                    variation(from: draft), exerciseID: exerciseID)
+                adopt(persisted, for: draft.id)
             }
             try await saveDefaultVariationIfNeeded(exerciseID: exerciseID)
             try await saveNotesIfChanged(exerciseID: exerciseID)
@@ -214,11 +236,17 @@ final class ExerciseEditorModel {
         switch intent {
         case .create:
             // Nothing is stored yet on the first attempt, so `.unknown` is nil.
+            // The id sent is whatever the server last handed back; only before
+            // the first success is it the provisional one, and the trigger
+            // replaces that. Re-sending an adopted id is what makes the upsert
+            // conflict — and therefore update — on a retry.
             let created = try await repo.saveExercise(
-                Exercise(id: newExerciseID, name: trimmedName,
+                Exercise(id: persistedExerciseID ?? provisionalExerciseID,
+                         name: trimmedName,
                          muscleGroup: muscleGroup.rawValue, variations: [],
                          defaultVariationID: defaultToWrite(storedDefault: nil),
                          isCustom: true))
+            persistedExerciseID = created.id
             return created.id
         case let .edit(exercise):
             // Same misuse guard as `archive()`: `.edit` is only valid for the
@@ -245,6 +273,24 @@ final class ExerciseEditorModel {
         case .unknown:      return storedDefault
         case let .set(id):  return id
         case .cleared:      return nil
+        }
+    }
+
+    /// Takes the persisted row a write returned as the truth about that draft.
+    ///
+    /// The id is the load-bearing part: 0022 mints it server-side, so the draft's
+    /// own id is stale the instant the row exists. Everything downstream keys off
+    /// it — the default-variation write needs a **persisted** id (0019's composite
+    /// FK rejects anything else), the removal diff compares kept ids against
+    /// persisted ones, and a retry's `needsWrite` must recognise this row as
+    /// already written rather than upsert it under a second id.
+    private func adopt(_ persisted: Variation, for draftID: VariationDraft.ID) {
+        guard let index = variations.firstIndex(where: { $0.id == draftID }) else { return }
+        variations[index].id = persisted.id
+        variations[index].existing = persisted
+        if defaultVariationDraftID == draftID { defaultVariationDraftID = persisted.id }
+        if !persistedVariationIDs.contains(persisted.id) {
+            persistedVariationIDs.append(persisted.id)
         }
     }
 
@@ -307,13 +353,29 @@ final class ExerciseEditorModel {
     /// logged against it still render its name. Last in the sequence — a failure
     /// here leaves it merely un-archived, which the next Save finishes.
     ///
-    /// A no-op for `.create` (nothing was loaded) and for `.addVariation`, which
-    /// deliberately loads no existing variation as a draft and so must never
-    /// conclude the user removed them all.
+    /// The diff runs over everything this editor knows exists server-side: the
+    /// variations `.edit` loaded **plus** any this editor has itself persisted.
+    /// The second half matters after a part-failed save — a `.create` that wrote
+    /// its variations and then failed at the note step has an empty
+    /// `loadedVariationIDs`, so without it the user could trash those rows, watch
+    /// the retry report success, and still find them in every pick list.
+    ///
+    /// A no-op for `.addVariation`, which deliberately loads no existing
+    /// variation as a draft and so must never conclude the user removed them all,
+    /// and for an `.edit` of a curated exercise — the same misuse guard
+    /// `saveExerciseRow` and `saveDefaultVariationIfNeeded` carry. RLS rejects
+    /// archiving a curated variation, but a rejection throws, and a save that can
+    /// only ever throw is a stuck sheet rather than a clean refusal.
     private func archiveRemovedVariations() async throws {
-        guard !intent.isAddVariation else { return }
+        switch intent {
+        case .addVariation: return
+        case let .edit(exercise): guard exercise.isCustom else { return }
+        case .create: break
+        }
         let kept = Set(usableDrafts.map(\.id))
-        for id in loadedVariationIDs where !kept.contains(id) {
+        var archived = Set<Variation.ID>()
+        for id in loadedVariationIDs + persistedVariationIDs where !kept.contains(id) {
+            guard archived.insert(id).inserted else { continue }   // renamed rows are in both
             try await repo.archiveVariation(id: id)
         }
     }
