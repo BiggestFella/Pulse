@@ -2382,7 +2382,7 @@ Two constraints these tests are built around:
 1. **XCUITest does not auto-scroll a SwiftUI `ScrollView`** (see the comment in `CreateWizardUITests.swift:41-43`). The create row sits at the end of the picker list, so every test that needs it types a search term first — which narrows the list to nothing and brings the row on-screen. That is also the real user path.
 2. **Keep these date-independent.** Nothing here starts a workout, so none of it depends on which workout "today" resolves to.
 
-- [ ] **Step 1: Write the acceptance tests**
+- [x] **Step 1: Write the acceptance tests**
 
 Create `PulseUITests/CustomExerciseFlowUITests.swift`:
 
@@ -2568,7 +2568,7 @@ final class CustomExerciseFlowUITests: XCTestCase {
 }
 ```
 
-- [ ] **Step 2: Add the two identifiers these tests depend on**
+- [x] **Step 2: Add the two identifiers these tests depend on**
 
 The tests above reference identifiers Tasks 7–9 must actually emit. Confirm each exists before running, and add it if not:
 
@@ -2585,7 +2585,7 @@ The tests above reference identifiers Tasks 7–9 must actually emit. Confirm ea
 
 `library.exercise.<name>` and `exdetail.pill.<label>` already exist — `LibraryView` and `ExerciseDetailView` emit them today, so custom exercises and custom variations get them for free.
 
-- [ ] **Step 3: Run the UI tests**
+- [x] **Step 3: Run the UI tests**
 
 ```bash
 xcodegen generate && xcodebuild -project Pulse.xcodeproj -scheme Pulse -destination "platform=iOS Simulator,id=$(scripts/select-simulator.sh)" build-for-testing && xcodebuild -project Pulse.xcodeproj -scheme Pulse -destination "platform=iOS Simulator,id=$(scripts/select-simulator.sh)" -parallel-testing-enabled NO test-without-building -only-testing:PulseUITests/CustomExerciseFlowUITests
@@ -2597,7 +2597,7 @@ Expected: 5 tests pass. Failures and their real causes:
 - **A field is not hittable** → it is below the fold; XCUITest will not scroll a SwiftUI `ScrollView`, so `app.swipeUp()` first (as `testNotesOnCuratedExercisePersist` does).
 - **`Add variation` / `Edit exercise` menu items not found** → `Menu` items are matched by label; assert on `app.buttons["Add variation"]` only after the menu is open.
 
-- [ ] **Step 4: Run the whole UI suite — these flows touch shared surfaces**
+- [x] **Step 4: Run the whole UI suite — these flows touch shared surfaces**
 
 ```bash
 xcodebuild -project Pulse.xcodeproj -scheme Pulse -destination "platform=iOS Simulator,id=$(scripts/select-simulator.sh)" -parallel-testing-enabled NO -retry-tests-on-failure -test-iterations 3 -test-timeouts-enabled YES -maximum-test-execution-time-allowance 300 test-without-building -only-testing:PulseUITests
@@ -2605,7 +2605,7 @@ xcodebuild -project Pulse.xcodeproj -scheme Pulse -destination "platform=iOS Sim
 
 Expected: the full suite passes (71+ tests). `LibraryTabTests.testBrowseExercisesShowsCatalog` and `ExerciseDetailUITests` are the likeliest casualties of the Custom marker and the new toolbar menu — fix the source, not the assertion, unless the assertion genuinely encoded old behaviour.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add PulseUITests/CustomExerciseFlowUITests.swift
@@ -2619,7 +2619,7 @@ git commit -m "test(ui): acceptance coverage for custom exercises and variations
 **Files:**
 - Create: `.agent-loop/runs/<run-id>/verification.md` (record command output, per `.agent-loop/checks.yml`)
 
-- [ ] **Step 1: Run every required check**
+- [x] **Step 1: Run every required check**
 
 ```bash
 xcodegen generate && xcodebuild -project Pulse.xcodeproj -scheme Pulse -destination "platform=iOS Simulator,id=$(scripts/select-simulator.sh)" build-for-testing
@@ -2641,7 +2641,7 @@ Expected: the build, unit-test, UI-test and these two guard scripts all green **
 
 Record the actual output in `verification.md` — do not paraphrase, and do not claim a pass you have not seen. State explicitly that the Supabase half of the migrations check was deferred to CI.
 
-- [ ] **Step 2: Re-check `main` and rebase if it moved**
+- [x] **Step 2: Re-check `main` and rebase if it moved**
 
 ```bash
 git fetch origin && git rev-list --count HEAD..origin/main
