@@ -864,7 +864,7 @@ git commit -m "feat(data): exercise write methods on the repository protocol and
 
 The live repository has no unit-testable seam (no local PostgREST in the unit suite), so the tests here cover the **row decoding** — which is where the bugs actually live — and the RLS behaviour is covered by Task 1's smoke test.
 
-- [ ] **Step 1: Write the failing decoding tests**
+- [x] **Step 1: Write the failing decoding tests**
 
 Create `PulseTests/Data/ExerciseRowDecodingTests.swift`:
 
@@ -932,7 +932,7 @@ final class ExerciseRowDecodingTests: XCTestCase {
 }
 ```
 
-- [ ] **Step 2: Run to verify it fails**
+- [x] **Step 2: Run to verify it fails**
 
 ```bash
 xcodegen generate && xcodebuild -project Pulse.xcodeproj -scheme Pulse -destination "platform=iOS Simulator,id=$(scripts/select-simulator.sh)" build-for-testing
@@ -940,7 +940,7 @@ xcodegen generate && xcodebuild -project Pulse.xcodeproj -scheme Pulse -destinat
 
 Expected: compile failure — `ExerciseRow` has no `userId` / `exerciseNotes` member.
 
-- [ ] **Step 3: Extend the row DTOs**
+- [x] **Step 3: Extend the row DTOs**
 
 Replace `Pulse/Core/Data/Supabase/Rows/Rows.swift:7-12` (`VariationRow`) and `:26-40` (`ExerciseRow`) with:
 
@@ -989,7 +989,7 @@ struct ExerciseRow: Codable {
 
 `SupabaseDecoding.decoder` already converts snake_case and decodes ISO-8601 dates — check it does before running, and if the date strategy is missing, add `.iso8601` there rather than per-row.
 
-- [ ] **Step 4: Run the decoding tests to verify they pass**
+- [x] **Step 4: Run the decoding tests to verify they pass**
 
 ```bash
 xcodebuild -project Pulse.xcodeproj -scheme Pulse -destination "platform=iOS Simulator,id=$(scripts/select-simulator.sh)" -parallel-testing-enabled NO test-without-building -only-testing:PulseTests/ExerciseRowDecodingTests
@@ -997,7 +997,7 @@ xcodebuild -project Pulse.xcodeproj -scheme Pulse -destination "platform=iOS Sim
 
 Expected: PASS, 4 tests.
 
-- [ ] **Step 5: Implement the live repository**
+- [x] **Step 5: Implement the live repository**
 
 Replace `Pulse/Core/Data/Supabase/SupabaseExerciseRepository.swift` with:
 
@@ -1184,7 +1184,7 @@ These encode through `SupabaseDecoding.encoder`, which applies the snake_case ke
 
 `InMemoryExerciseRepository.saveExercise` must preserve `archivedAt` from the stored row for the same reason it preserves `variations`.
 
-- [ ] **Step 6: Build and run the full unit suite**
+- [x] **Step 6: Build and run the full unit suite**
 
 ```bash
 xcodegen generate && xcodebuild -project Pulse.xcodeproj -scheme Pulse -destination "platform=iOS Simulator,id=$(scripts/select-simulator.sh)" build-for-testing && xcodebuild -project Pulse.xcodeproj -scheme Pulse -destination "platform=iOS Simulator,id=$(scripts/select-simulator.sh)" -parallel-testing-enabled NO -test-timeouts-enabled YES -maximum-test-execution-time-allowance 300 test-without-building -only-testing:PulseTests
@@ -1192,7 +1192,7 @@ xcodegen generate && xcodebuild -project Pulse.xcodeproj -scheme Pulse -destinat
 
 Expected: BUILD SUCCEEDED and the whole unit suite passes. If `.order(_:referencedTable:)` does not exist in the pinned supabase-swift version, check the installed API surface and use the equivalent (`order("name", referencedTable:)` is available from 2.x) — do not silently drop the ordering.
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add Pulse/Core/Data/Supabase/Rows/Rows.swift Pulse/Core/Data/Supabase/SupabaseExerciseRepository.swift PulseTests/Data/ExerciseRowDecodingTests.swift
