@@ -31,14 +31,24 @@ struct InMemoryExerciseRepository: ExerciseRepository {
     func saveExercise(_ exercise: Exercise) async throws -> Exercise {
         try await store.gate()
         if let i = store.exercises.firstIndex(where: { $0.id == exercise.id }) {
-            // Preserve variations: saveExercise never diffs them.
+            // Preserve variations and archivedAt: saveExercise never diffs
+            // variations (saveVariation owns those), and archiving is owned
+            // exclusively by archiveExercise — an ordinary save must not be
+            // able to resurrect an archived row (matches the live repository,
+            // whose write row omits archived_at entirely).
             var updated = exercise
             updated.variations = store.exercises[i].variations
+            updated.archivedAt = store.exercises[i].archivedAt
             store.exercises[i] = updated
             return updated
         }
-        store.exercises.append(exercise)
-        return exercise
+        // A fresh insert has no persisted variations yet — matches the live
+        // repository, whose returning select can't see rows saveVariation
+        // hasn't written.
+        var inserted = exercise
+        inserted.variations = []
+        store.exercises.append(inserted)
+        return inserted
     }
 
     func archiveExercise(id: Exercise.ID) async throws {

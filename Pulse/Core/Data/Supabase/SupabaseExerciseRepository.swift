@@ -8,21 +8,22 @@ import Supabase
 struct SupabaseExerciseRepository: ExerciseRepository {
     let client: SupabaseClient
 
-    /// Variations + the caller's private note in one round-trip. The variation
-    /// embed is explicitly ordered: `variations` has no `order` column, so an
-    /// unordered embed would drop a newly created variation at an arbitrary
-    /// position in the picker's menu.
+    /// Variations + the caller's private note in one round-trip. Shape only —
+    /// see `ordered(_:)` for why (and where) the variation embed gets ordered.
     private static let graphSelect =
         "*,variations!variations_exercise_id_fkey(*),exercise_notes(text)"
 
-    /// Filters only. `order(...)` returns a `PostgrestTransformBuilder`, which no
-    /// longer accepts `eq`/`neq` — so callers add every filter first and order
-    /// last, via `ordered(_:)`.
+    /// Filters only. `order(...)` returns a `PostgrestTransformBuilder`, which
+    /// has no `eq`/`neq` — so callers add every filter first and order last,
+    /// via `ordered(_:)`.
     private func liveQuery() -> PostgrestFilterBuilder {
         client.from("exercises").select(Self.graphSelect)
             .is("archived_at", value: nil)
     }
 
+    /// Orders the parent list and, since `variations` has no `order` column,
+    /// the variation embed too — otherwise a newly created variation would
+    /// land at an arbitrary position in the picker's menu.
     private func ordered(_ query: PostgrestFilterBuilder) -> PostgrestTransformBuilder {
         query.order("name").order("name", referencedTable: "variations")
     }
@@ -67,7 +68,10 @@ struct SupabaseExerciseRepository: ExerciseRepository {
 
     /// Upserts one owned `exercises` row. `user_id` is stamped from the session
     /// (RLS rejects anything else). Nested variations are NOT diffed here —
-    /// `saveVariation` owns those, one explicit statement each.
+    /// `saveVariation` owns those, one explicit statement each. The returning
+    /// select is ordered like every other graph read: a create round-trips
+    /// straight back to the caller, so this is exactly the case the ordering
+    /// requirement exists for.
     func saveExercise(_ exercise: Exercise) async throws -> Exercise {
         let userID = try await client.auth.session.user.id
         let row = ExerciseWriteRow(
@@ -75,21 +79,26 @@ struct SupabaseExerciseRepository: ExerciseRepository {
             userId: userID,
             name: exercise.name,
             muscleGroup: exercise.muscleGroup,
-            defaultVariationId: exercise.defaultVariationID,
-            archivedAt: exercise.archivedAt)
+            defaultVariationId: exercise.defaultVariationID)
         let saved: [ExerciseRow] = try await client
             .from("exercises").upsert(row, onConflict: "id")
             .select(Self.graphSelect)
+            .order("name", referencedTable: "variations")
             .execute().value
         guard let model = saved.first?.toModel() else { throw RepositoryError.notFound }
         return model
     }
 
+    /// Throws `.notFound` if no row the caller owns matches `id` — a PATCH
+    /// filtered only by `id` that RLS narrows to zero rows (curated exercise,
+    /// or another user's) is a 200 with an empty body, not an error, so the
+    /// affected-row count has to be checked explicitly.
     func archiveExercise(id: Exercise.ID) async throws {
-        try await client.from("exercises")
-            .update(["archived_at": Date().ISO8601Format()])
+        let response = try await client.from("exercises")
+            .update(ArchiveStamp(archivedAt: Date()), returning: .minimal, count: .exact)
             .eq("id", value: id.uuidString)
             .execute()
+        guard (response.count ?? 0) > 0 else { throw RepositoryError.notFound }
     }
 
     /// Also valid against a curated exercise — the `insert_own_variations`
@@ -101,8 +110,7 @@ struct SupabaseExerciseRepository: ExerciseRepository {
             exerciseId: exerciseID,
             userId: userID,
             name: variation.name,
-            equipment: variation.equipment,
-            archivedAt: variation.archivedAt)
+            equipment: variation.equipment)
         let saved: [VariationRow] = try await client
             .from("variations").upsert(row, onConflict: "id").select("*")
             .execute().value
@@ -110,11 +118,13 @@ struct SupabaseExerciseRepository: ExerciseRepository {
         return model
     }
 
+    /// See `archiveExercise` — same "affected-row count" reasoning applies.
     func archiveVariation(id: Variation.ID) async throws {
-        try await client.from("variations")
-            .update(["archived_at": Date().ISO8601Format()])
+        let response = try await client.from("variations")
+            .update(ArchiveStamp(archivedAt: Date()), returning: .minimal, count: .exact)
             .eq("id", value: id.uuidString)
             .execute()
+        guard (response.count ?? 0) > 0 else { throw RepositoryError.notFound }
     }
 
     /// Upserts on the composite primary key. Whitespace-only clears the note.
@@ -129,7 +139,8 @@ struct SupabaseExerciseRepository: ExerciseRepository {
             return
         }
         try await client.from("exercise_notes")
-            .upsert(ExerciseNoteWriteRow(userId: userID, exerciseId: exerciseID, text: trimmed),
+            .upsert(ExerciseNoteWriteRow(userId: userID, exerciseId: exerciseID,
+                                          text: trimmed, updatedAt: Date()),
                     onConflict: "user_id,exercise_id")
             .execute()
     }

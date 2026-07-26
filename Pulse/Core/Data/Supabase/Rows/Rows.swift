@@ -57,66 +57,6 @@ struct ExerciseRow: Codable {
     }
 }
 
-// MARK: - Catalog writes (custom exercises)
-
-/// `user_id` is always the signed-in user: RLS rejects any other value, so it is
-/// stamped in the repository rather than carried on the domain model.
-///
-/// Optionals are encoded **explicitly** (as `null`, never omitted) — mirroring
-/// `FolderWriteRow`/`WorkoutWriteRow` above — so clearing `defaultVariationId`
-/// or `archivedAt` on an update actually nulls the column instead of leaving a
-/// stale value (Swift's synthesized `Encodable` uses `encodeIfPresent`, which
-/// omits `nil` keys entirely).
-struct ExerciseWriteRow: Encodable {
-    let id: UUID
-    let userId: UUID
-    let name: String
-    let muscleGroup: String
-    let defaultVariationId: UUID?
-    let archivedAt: Date?
-
-    enum CodingKeys: String, CodingKey {
-        case id, userId, name, muscleGroup, defaultVariationId, archivedAt
-    }
-    func encode(to encoder: Encoder) throws {
-        var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(id, forKey: .id)
-        try c.encode(userId, forKey: .userId)
-        try c.encode(name, forKey: .name)
-        try c.encode(muscleGroup, forKey: .muscleGroup)
-        try c.encode(defaultVariationId, forKey: .defaultVariationId)   // null when nil
-        try c.encode(archivedAt, forKey: .archivedAt)                   // null when nil
-    }
-}
-
-struct VariationWriteRow: Encodable {
-    let id: UUID
-    let exerciseId: UUID
-    let userId: UUID
-    let name: String
-    let equipment: String?
-    let archivedAt: Date?
-
-    enum CodingKeys: String, CodingKey {
-        case id, exerciseId, userId, name, equipment, archivedAt
-    }
-    func encode(to encoder: Encoder) throws {
-        var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(id, forKey: .id)
-        try c.encode(exerciseId, forKey: .exerciseId)
-        try c.encode(userId, forKey: .userId)
-        try c.encode(name, forKey: .name)
-        try c.encode(equipment, forKey: .equipment)   // null when nil
-        try c.encode(archivedAt, forKey: .archivedAt) // null when nil
-    }
-}
-
-struct ExerciseNoteWriteRow: Encodable {
-    let userId: UUID
-    let exerciseId: UUID
-    let text: String
-}
-
 // MARK: - Session reads
 
 struct SessionSetReadRow: Codable {
