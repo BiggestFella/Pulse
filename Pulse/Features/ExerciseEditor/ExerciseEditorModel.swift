@@ -131,8 +131,19 @@ final class ExerciseEditorModel {
     /// Non-blank variation drafts, in the order the user entered them.
     private var usableDrafts: [VariationDraft] { variations.filter { !$0.isBlank } }
 
+    /// A draft loaded from a persisted variation whose name the user has emptied.
+    /// The save's diff is "loaded variations minus non-blank drafts", so leaving
+    /// this saveable would archive that variation server-side while its row is
+    /// still on screen — "I emptied a field" is not "I deleted a variation". The
+    /// trash button stays the only deletion path, so Save waits for a name.
+    /// A blank *new* draft is harmless: `usableDrafts` simply drops it.
+    var hasBlankedExistingVariation: Bool {
+        variations.contains { $0.existing != nil && $0.isBlank }
+    }
+
     var canSave: Bool {
         if saving { return false }
+        if hasBlankedExistingVariation { return false }
         switch intent {
         case .addVariation: return !usableDrafts.isEmpty
         case .create, .edit: return !trimmedName.isEmpty
@@ -210,6 +221,11 @@ final class ExerciseEditorModel {
                          isCustom: true))
             return created.id
         case let .edit(exercise):
+            // Same misuse guard as `archive()`: `.edit` is only valid for the
+            // user's own exercise. The live repository's RLS rejects a curated
+            // row, but the in-memory one matches on id alone, so without this a
+            // mock-backed test could rename a catalog exercise and never notice.
+            guard exercise.isCustom else { return exercise.id }
             var updated = exercise
             updated.name = trimmedName
             updated.muscleGroup = muscleGroup.rawValue

@@ -73,6 +73,33 @@ final class ExerciseEditorModelTests: XCTestCase {
         XCTAssertTrue(m.canSave)
     }
 
+    /// Emptying an existing variation's name would make the save's diff read it as
+    /// "deleted" and archive it server-side while its row is still on screen. The
+    /// trash button is the only deletion path, so Save waits for the name.
+    func testBlankingAnExistingVariationBlocksSaveUntilTheNameComesBack() async throws {
+        let existing = try await seedCustomExercise()
+        let m = model(.edit(existing))
+        XCTAssertTrue(m.canSave)
+
+        m.variations[0].name = "   "
+        XCTAssertTrue(m.hasBlankedExistingVariation)
+        XCTAssertFalse(m.canSave, "an emptied field is not a deletion")
+
+        m.variations[0].name = "Machine"
+        XCTAssertFalse(m.hasBlankedExistingVariation)
+        XCTAssertTrue(m.canSave)
+    }
+
+    /// A blank *new* draft is harmless — `save()` drops it — so it must not block
+    /// the way a blanked existing row does.
+    func testABlankNewVariationDraftDoesNotBlockSave() async throws {
+        let existing = try await seedCustomExercise()
+        let m = model(.edit(existing))
+        m.addVariationDraft()
+        XCTAssertFalse(m.hasBlankedExistingVariation)
+        XCTAssertTrue(m.canSave)
+    }
+
     // MARK: Duplicate detection (warns, never blocks)
 
     func testDuplicateNameWarnsCaseInsensitivelyOnTheTrimmedNameButStillSaves() {
@@ -337,6 +364,46 @@ final class ExerciseEditorModelTests: XCTestCase {
 
         let saved = try await m.save()
         XCTAssertNotNil(saved.variations.first { $0.name == "Landmine" }?.archivedAt)
+    }
+
+    /// The mirror of `testARetryDoesNotClearADefaultAnEarlierAttemptAlreadyPersisted`:
+    /// a retry must not *restore* a default this save already cleared. The first
+    /// write of the sequence sends `default_variation_id` explicitly, so if it fell
+    /// back to the value the editor loaded, a save that failed after clearing the
+    /// default would silently resurrect it.
+    func testARetryDoesNotResurrectADefaultThisSaveAlreadyCleared() async throws {
+        let existing = try await seedCustomExercise()
+        let flaky = FlakyExerciseRepository(inner: repo)
+        flaky.failNextVariationArchive = true
+        let m = ExerciseEditorModel(intent: .edit(existing), repo: flaky, catalog: store.exercises)
+        m.removeVariationDraft(at: 0)          // the default, "Machine"
+
+        do {
+            _ = try await m.save()
+            XCTFail("expected the archive step to fail")
+        } catch {}
+        let midway = try await repo.fetchExercise(id: existing.id)!
+        XCTAssertNil(midway.defaultVariationID,
+                     "the default-carrying write lands before the archive step fails")
+
+        // The retry has to fail *between* its first write and the later
+        // default-carrying write, because that second write would otherwise
+        // correct a wrong first write and hide the bug. A new variation draft
+        // gives the retry a variation write to fail at.
+        m.addVariationDraft()
+        m.variations[1].name = "Belt"
+        flaky.failNextVariationSave = true
+        do {
+            _ = try await m.save()
+            XCTFail("expected the retry to fail at the variation write")
+        } catch {}
+        let afterRetry = try await repo.fetchExercise(id: existing.id)!
+        XCTAssertNil(afterRetry.defaultVariationID,
+                     "a retry re-sends its own intent — it must not restore the cleared default")
+
+        let saved = try await m.save()
+        XCTAssertNil(saved.defaultVariationID)
+        XCTAssertNotNil(saved.variations.first { $0.name == "Machine" }?.archivedAt)
     }
 
     /// A guard-rail: `.addVariation` loads no existing variation as a draft, so
