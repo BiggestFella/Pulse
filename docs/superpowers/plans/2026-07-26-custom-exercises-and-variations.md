@@ -1208,7 +1208,7 @@ git commit -m "feat(data): live custom-exercise writes and ownership-aware decod
 
 Every UI test in Task 10 needs a custom exercise that already exists, and the picker's Custom marker needs something to mark.
 
-- [ ] **Step 1: Add the custom exercise**
+- [x] **Step 1: Add the custom exercise**
 
 In `Pulse/Core/Data/Mock/SampleData.swift`, add a second factory next to `ex(_:_:_:)`:
 
@@ -1233,7 +1233,7 @@ Then append one entry to the end of the `exercises` array (after `ex("Triceps Pu
         customEx("Belt Squat", "Legs", ["Machine"], notes: "seat pin 4"),
 ```
 
-- [ ] **Step 2: Run the unit suite to catch count assertions**
+- [x] **Step 2: Run the unit suite to catch count assertions**
 
 ```bash
 xcodebuild -project Pulse.xcodeproj -scheme Pulse -destination "platform=iOS Simulator,id=$(scripts/select-simulator.sh)" -parallel-testing-enabled NO test-without-building -only-testing:PulseTests
@@ -1241,7 +1241,7 @@ xcodebuild -project Pulse.xcodeproj -scheme Pulse -destination "platform=iOS Sim
 
 Expected: PASS. `SampleData.exercises` grows from 20 to 21 and the Legs group from 6 to 7 — if a test asserts either number, update the expected value (the comment on line 21 says "20 exercises"; change it to 21).
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 
 ```bash
 git add Pulse/Core/Data/Mock/SampleData.swift PulseTests
@@ -1259,7 +1259,7 @@ git commit -m "test: seed a custom exercise in SampleData"
 
 This is the heart of the feature and where nearly all the logic lives. The three-statement save sequence is mandated by `0019`'s composite FK: a `default_variation_id` can only point at a variation that already exists on that same exercise.
 
-- [ ] **Step 1: Write the intent type**
+- [x] **Step 1: Write the intent type**
 
 Create `Pulse/Features/ExerciseEditor/ExerciseEditorIntent.swift`:
 
@@ -1298,7 +1298,7 @@ enum ExerciseEditorIntent: Equatable {
 }
 ```
 
-- [ ] **Step 2: Write the failing model tests**
+- [x] **Step 2: Write the failing model tests**
 
 Create `PulseTests/Features/ExerciseEditor/ExerciseEditorModelTests.swift`:
 
@@ -1514,7 +1514,7 @@ final class ExerciseEditorModelTests: XCTestCase {
 }
 ```
 
-- [ ] **Step 3: Run to verify it fails**
+- [x] **Step 3: Run to verify it fails**
 
 ```bash
 xcodegen generate && xcodebuild -project Pulse.xcodeproj -scheme Pulse -destination "platform=iOS Simulator,id=$(scripts/select-simulator.sh)" build-for-testing
@@ -1522,7 +1522,7 @@ xcodegen generate && xcodebuild -project Pulse.xcodeproj -scheme Pulse -destinat
 
 Expected: compile failure — no such type `ExerciseEditorModel`.
 
-- [ ] **Step 4: Implement the model**
+- [x] **Step 4: Implement the model**
 
 Create `Pulse/Features/ExerciseEditor/ExerciseEditorModel.swift`:
 
@@ -1725,7 +1725,7 @@ final class ExerciseEditorModel {
 }
 ```
 
-- [ ] **Step 5: Run tests to verify they pass**
+- [x] **Step 5: Run tests to verify they pass**
 
 ```bash
 xcodegen generate && xcodebuild -project Pulse.xcodeproj -scheme Pulse -destination "platform=iOS Simulator,id=$(scripts/select-simulator.sh)" build-for-testing && xcodebuild -project Pulse.xcodeproj -scheme Pulse -destination "platform=iOS Simulator,id=$(scripts/select-simulator.sh)" -parallel-testing-enabled NO test-without-building -only-testing:PulseTests/ExerciseEditorModelTests
@@ -1733,7 +1733,7 @@ xcodegen generate && xcodebuild -project Pulse.xcodeproj -scheme Pulse -destinat
 
 Expected: PASS, 17 tests.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add Pulse/Features/ExerciseEditor PulseTests/Features/ExerciseEditor
