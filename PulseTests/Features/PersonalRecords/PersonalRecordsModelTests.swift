@@ -84,6 +84,28 @@ final class PersonalRecordsModelTests: XCTestCase {
         XCTAssertEqual(m.records.first?.muscleGroup, "Other")
     }
 
+    /// Spec decision 4 again: a PR is derived from logged sets, so archiving the
+    /// exercise must not touch it. Resolving from `fetchCatalog()` kept the
+    /// numbers but replaced the identity — name "Exercise", muscle group "Other",
+    /// which also silently moved the PR into a different muscle-filter bucket.
+    func testArchivedExerciseKeepsItsNameAndMuscleGroupOnItsPR() async {
+        let store = MockStore()
+        let m = model(store)
+        await m.load()
+        let target = m.records.first!
+        XCTAssertNotEqual(target.exerciseName, "Exercise")
+
+        let archivedID = store.exercises.first { $0.name == target.exerciseName }!.id
+        try? await InMemoryExerciseRepository(store: store).archiveExercise(id: archivedID)
+        await m.load()
+
+        let after = m.records.first { $0.id == target.id }
+        XCTAssertEqual(after?.exerciseName, target.exerciseName)
+        XCTAssertEqual(after?.muscleGroup, target.muscleGroup)
+        XCTAssertTrue(m.muscleFilters.contains(target.muscleGroup),
+                      "the PR must stay in its own muscle-filter bucket")
+    }
+
     func testErrorThenRetryRecovers() async {
         let store = MockStore(); store.forceError = true
         let m = model(store)

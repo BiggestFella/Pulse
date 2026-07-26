@@ -166,6 +166,52 @@ final class SessionDetailModelTests: XCTestCase {
         XCTAssertEqual(Set(first).count, first.count, "ids must also be unique")
     }
 
+    /// Spec decision 4: archiving is the only delete this feature has, and "all
+    /// logged sets, PRs and stats stay intact and correct". Names used to resolve
+    /// from `fetchCatalog()`, which excludes archived rows, so every past row for
+    /// an archived exercise rendered as the literal placeholder "Exercise" —
+    /// permanently, since there is no unarchive.
+    func testArchivedExerciseKeepsItsNameInTheLog() async {
+        let store = MockStore()
+        let legsSession = store.sessions.first { $0.workoutID == SampleData.legsWorkout.id }!
+        let m = model(store, id: legsSession.id)
+        await m.load()
+        let before = m.session?.log.map(\.name) ?? []
+        XCTAssertTrue(before.contains("Back Squat"))
+        XCTAssertFalse(before.contains("Exercise"))
+
+        let squatID = store.exercises.first { $0.name == "Back Squat" }!.id
+        let repo = InMemoryExerciseRepository(store: store)
+        try? await repo.archiveExercise(id: squatID)
+        let stillInCatalog = (try? await repo.fetchCatalog())?.contains { $0.id == squatID }
+        XCTAssertEqual(stillInCatalog, false,
+                       "precondition: the archived exercise has left the pick-list catalog")
+
+        await m.load()
+        XCTAssertEqual(m.session?.log.map(\.name) ?? [], before,
+                       "archiving must not change how already-logged rows read")
+    }
+
+    /// The superset title is built from every member, so an unresolved member has
+    /// to degrade to the placeholder rather than vanish: a `compactMap` turned a
+    /// two-exercise superset into a one-name title.
+    func testSupersetTitleKeepsBothMembersAfterOneIsArchived() async {
+        let store = MockStore()
+        let legsSession = store.sessions.first { $0.workoutID == SampleData.legsWorkout.id }!
+        let m = model(store, id: legsSession.id)
+        await m.load()
+        let before = m.session?.log.first { $0.name.hasSuffix(" superset") }
+        XCTAssertNotNil(before)
+
+        let curlID = store.exercises.first { $0.name == "Leg Curl" }!.id
+        try? await InMemoryExerciseRepository(store: store).archiveExercise(id: curlID)
+        await m.load()
+        let after = m.session?.log.first { $0.name.hasSuffix(" superset") }
+        XCTAssertEqual(after?.name, before?.name)
+        XCTAssertTrue(after?.name.contains(" / ") ?? false,
+                      "both members must still be named")
+    }
+
     func testDuplicateAndRepeatInvokeHooks() async {
         let store = MockStore()
         let id = anySessionID(store)

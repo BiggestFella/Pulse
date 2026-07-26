@@ -52,6 +52,10 @@ final class FlakyExerciseRepository: ExerciseRepository {
         try await inner.fetchExercise(id: id)
     }
 
+    func fetchExercises(ids: [Exercise.ID]) async throws -> [Exercise] {
+        try await inner.fetchExercises(ids: ids)
+    }
+
     func alternatives(for exerciseID: Exercise.ID) async throws -> [Exercise] {
         try await inner.alternatives(for: exerciseID)
     }

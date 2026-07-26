@@ -74,15 +74,23 @@ final class SessionDetailModel {
         phase = .loading
         do {
             // Independent fetches fan out together instead of running serially;
-            // only the workout lookup depends on the session (BAK-213).
+            // only the workout lookup and the name lookup depend on the session
+            // (BAK-213).
             async let activeProgramFetch = programRepo.activeProgram()
-            async let catalogFetch = exerciseRepo.fetchCatalog()
             async let allSessionsFetch = sessionRepo.fetchSessions(limit: nil)
             guard let session = try await sessionRepo.fetchSession(id: sessionID) else {
                 self.session = nil
                 phase = .error
                 return
             }
+            // Names come from the exercises this session actually logged, NOT from
+            // `fetchCatalog()`: that excludes archived rows, so an exercise the
+            // user has since archived would render every one of its past rows as
+            // "Exercise" — permanently, since there is no unarchive. One
+            // round-trip for the whole session, and it needs the session's ids,
+            // which is why it starts here rather than above.
+            async let namedFetch = exerciseRepo.fetchExercises(
+                ids: Array(Set(session.sets.map(\.exerciseID))))
             // nil workoutID = the template was deleted after logging (BAK-211);
             // the detail still renders from the session's own data.
             let workout: Workout?
@@ -92,7 +100,7 @@ final class SessionDetailModel {
                 workout = nil
             }
             let (activeProgram, catalog, allSessions) =
-                try await (activeProgramFetch, catalogFetch, allSessionsFetch)
+                try await (activeProgramFetch, namedFetch, allSessionsFetch)
 
             self.session = Self.detail(from: session, workout: workout,
                                        activeProgram: activeProgram, catalog: catalog,
@@ -221,7 +229,10 @@ final class SessionDetailModel {
                 let memberSets = memberIDs.flatMap { setsByExercise[$0] ?? [] }
                 let rounds = memberSets.filter { WorkoutAnalytics.counts($0.type) }
                     .count / max(memberIDs.count, 1)
-                let names = memberIDs.compactMap { nameByExercise[$0] }
+                // Same placeholder as the single-exercise branch rather than a
+                // `compactMap`: dropping an unresolved member silently turns a
+                // two-exercise superset into a one-name title.
+                let names = memberIDs.map { nameByExercise[$0] ?? "Exercise" }
                 let title = names.joined(separator: " / ") + " superset"
                 let volume = memberSets.reduce(0.0) { $0 + WorkoutAnalytics.setVolume($1) }
                 rows.append(LogRow(

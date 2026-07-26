@@ -18,6 +18,12 @@ struct InMemoryExerciseRepository: ExerciseRepository {
     func fetchExercise(id: Exercise.ID) async throws -> Exercise? {
         try await store.gate(); return store.exercises.first { $0.id == id }
     }
+    /// Archived rows included, same as `fetchExercise(id:)`.
+    func fetchExercises(ids: [Exercise.ID]) async throws -> [Exercise] {
+        try await store.gate()
+        let wanted = Set(ids)
+        return store.exercises.filter { wanted.contains($0.id) }
+    }
     func alternatives(for exerciseID: Exercise.ID) async throws -> [Exercise] {
         try await store.gate()
         guard let base = store.exercises.first(where: { $0.id == exerciseID }) else { return [] }

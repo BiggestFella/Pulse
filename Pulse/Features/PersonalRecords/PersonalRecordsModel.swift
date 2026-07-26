@@ -39,7 +39,11 @@ final class PersonalRecordsModel {
         do {
             let prs = try await prRepo.allPRs()
             let freshIDs = Set(try await prRepo.newPRs(in: .d30).map(\.id))
-            let catalog = try await exerciseRepo.fetchCatalog()
+            // By id, archived included — NOT `fetchCatalog()`, which excludes
+            // archived rows: a PR earned on an exercise the user later archived
+            // would keep its numbers but lose its name ("Exercise") and drop into
+            // the "Other" muscle bucket, permanently (there is no unarchive).
+            let catalog = try await exerciseRepo.fetchExercises(ids: prs.map(\.exerciseID))
             let byID = Dictionary(catalog.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
 
             records = prs.map { pr in

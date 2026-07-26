@@ -54,6 +54,35 @@ struct SupabaseExerciseRepository: ExerciseRepository {
         return rows.first?.toModel()
     }
 
+    /// One `in (…)` round-trip, no `archived_at` filter — see the protocol: a
+    /// logged set or a PR must keep its exercise's name and muscle group after
+    /// the user archives it. The variation embed is ordered for the same reason
+    /// every other graph read is; the parent order is irrelevant (callers index
+    /// by id), so `ordered(_:)` is deliberately not used.
+    func fetchExercises(ids: [Exercise.ID]) async throws -> [Exercise] {
+        let unique = Array(Set(ids))
+        guard !unique.isEmpty else { return [] }
+        let rows: [ExerciseRow] = try await client
+            .from("exercises").select(Self.graphSelect)
+            .in("id", values: unique.map(\.uuidString))
+            .order("name", referencedTable: "variations")
+            .execute().value
+        return rows.map { $0.toModel() }
+    }
+
+    /// Everything the caller can see, archived rows included. Not on the
+    /// protocol: the only callers are the stats and PR derivations in this
+    /// folder, which need an exercise's muscle group and default variation for
+    /// every set the user has ever logged — including sets against an exercise
+    /// they have since archived. `fetchCatalog()` would silently drop that
+    /// volume out of its muscle bucket.
+    func fetchAllIncludingArchived() async throws -> [Exercise] {
+        let rows: [ExerciseRow] = try await ordered(
+            client.from("exercises").select(Self.graphSelect)
+        ).execute().value
+        return rows.map { $0.toModel() }
+    }
+
     func alternatives(for exerciseID: Exercise.ID) async throws -> [Exercise] {
         guard let exercise = try await fetchExercise(id: exerciseID) else { return [] }
         let rows: [ExerciseRow] = try await ordered(

@@ -71,7 +71,10 @@ struct SupabasePRRepository: PRRepository {
 
     private func loadInputs() async throws -> ([WorkoutSession], [Exercise]) {
         async let sessions = SupabaseSessionRepository(client: client).fetchSessions(limit: nil)
-        async let exercises = SupabaseExerciseRepository(client: client).fetchCatalog()
+        // Archived included: a PR is derived from logged sets, so archiving an
+        // exercise must not change the PR's muscle group or default variation.
+        async let exercises = SupabaseExerciseRepository(client: client)
+            .fetchAllIncludingArchived()
         return try await (sessions, exercises)
     }
 }
