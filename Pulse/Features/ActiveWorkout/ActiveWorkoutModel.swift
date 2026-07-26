@@ -31,6 +31,11 @@ final class ActiveWorkoutModel {
 
     // dependencies (flow-local repository protocols only — never Supabase)
     private let exerciseRepo: SwapCatalogProviding
+    /// The full exercise repository, when the host has one to give. `exerciseRepo`
+    /// is deliberately a read-only `SwapCatalogProviding` seam, so creating a
+    /// custom exercise from the Swap sheet needs this separate, optional
+    /// dependency — nil simply hides the picker's create row.
+    private let editorRepo: (any ExerciseRepository)?
     private let historyRepo: HistoryRepository
     private let sessionWriter: SessionWriter
     private let restCue: RestCuePlaying
@@ -119,8 +124,10 @@ final class ActiveWorkoutModel {
          restNotifier: RestEndNotificationScheduling = NoopRestEndNotificationScheduler(),
          store: ActiveSessionPersisting = NoopActiveSessionStore(),
          soundOnRestEnd: Bool = true,
-         autoProgress: Bool = true) {
+         autoProgress: Bool = true,
+         editorRepo: (any ExerciseRepository)? = nil) {
         self.exerciseRepo = exerciseRepo
+        self.editorRepo = editorRepo
         self.historyRepo = historyRepo
         self.sessionWriter = sessionWriter
         self.restCue = restCue
@@ -405,6 +412,10 @@ final class ActiveWorkoutModel {
         guard let exercise = catalogByID[id] else { return }
         swap(exerciseIndex: exIdx, to: exercise, variationID: variationID)
     }
+
+    /// The repository the exercise editor writes through, when one was injected.
+    /// nil in the preview / unit-test wirings, which hides the create row.
+    var editorRepository: (any ExerciseRepository)? { editorRepo }
 
     /// Load the full exercise catalog for the Swap picker, grouped by muscle. Lazy:
     /// the sheet calls this on first open. Errors surface inline with a retry.

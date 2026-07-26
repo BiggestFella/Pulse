@@ -63,7 +63,13 @@ struct AppShell: View {
                 ? NoopRestEndNotificationScheduler()
                 : UNRestEndNotificationScheduler(),
             store: sessionStore,
-            autoProgress: UserSettings.default.autoProgressWeight)
+            autoProgress: UserSettings.default.autoProgressWeight,
+            // Separate from `swaps` on purpose: that seam only reads a catalog,
+            // while creating an exercise from the Swap sheet needs the writable
+            // repository. The saved exercise is swapped in directly (by value),
+            // so it doesn't matter that the mock swap catalog is a different
+            // source from `container.exercises`.
+            editorRepo: container.exercises)
         _session = State(initialValue: session)
 
         let writer = WidgetSnapshotWriter()

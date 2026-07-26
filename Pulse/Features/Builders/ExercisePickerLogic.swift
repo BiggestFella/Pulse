@@ -28,6 +28,13 @@ enum ExercisePickerLogic {
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
+    /// Variations a user may still choose, in catalog order. Archived ones are
+    /// filtered here rather than in the query, so a workout or logged set that
+    /// already prescribes an archived variation still renders its name.
+    static func selectableVariations(_ exercise: Exercise) -> [Variation] {
+        exercise.variations.filter { $0.archivedAt == nil }
+    }
+
     /// Distinct uppercase first letters present in `list`, ascending — drives the
     /// A–Z scrubber.
     static func letterIndex(_ list: [Exercise]) -> [String] {

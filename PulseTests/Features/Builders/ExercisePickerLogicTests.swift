@@ -29,4 +29,19 @@ final class ExercisePickerLogicTests: XCTestCase {
         XCTAssertEqual(Set(idx).count, idx.count)
         XCTAssertTrue(idx.allSatisfy { $0.count == 1 && $0 == $0.uppercased() })
     }
+
+    func testSelectableVariationsExcludeArchivedOnes() {
+        let live = Variation(name: "Barbell")
+        let archived = Variation(name: "Retired", isCustom: true,
+                                 archivedAt: Date(timeIntervalSince1970: 1))
+        let ex = Exercise(name: "Bench Press", muscleGroup: "Chest",
+                          variations: [live, archived], defaultVariationID: live.id)
+        XCTAssertEqual(ExercisePickerLogic.selectableVariations(ex).map(\.name), ["Barbell"])
+    }
+
+    func testSelectableVariationsKeepsOrder() {
+        let a = Variation(name: "A"), b = Variation(name: "B")
+        let ex = Exercise(name: "X", muscleGroup: "Chest", variations: [a, b])
+        XCTAssertEqual(ExercisePickerLogic.selectableVariations(ex).map(\.name), ["A", "B"])
+    }
 }

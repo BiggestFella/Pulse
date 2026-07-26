@@ -7,6 +7,16 @@ struct WorkoutBuilderView: View {
     @State private var model: WorkoutBuilderModel
     private let settingsModel: () -> WorkoutSettingsModel
     @State private var showSettings = false
+    /// The editor sheet, presented as a *sibling* of the picker sheet — two
+    /// `.sheet`s on one view can never be up at once, so the picker is dismissed
+    /// first and `pendingEditorIntent` is promoted in its `onDismiss`. Presenting
+    /// both in the same tick silently drops the second.
+    @State private var editorIntent: ExerciseEditorIntent?
+    @State private var pendingEditorIntent: ExerciseEditorIntent?
+    /// Captured when the create row is tapped, because dismissing the picker
+    /// clears `model.replacingItemID`: a create started from a *replace* picker
+    /// still has to replace that row rather than append.
+    @State private var editorReplacesItemID: BuilderExercise.ID?
     @Environment(Theme.self) private var theme
     @Environment(\.dismiss) private var dismiss
     @ScaledMetric private var reorderRowHeight: CGFloat = 48
@@ -50,12 +60,25 @@ struct WorkoutBuilderView: View {
                 .presentationDetents([.large])
                 .presentationDragIndicator(.hidden)
         }
-        .sheet(isPresented: $model.pickerPresented, onDismiss: { model.replacingItemID = nil }) {
+        .sheet(isPresented: $model.pickerPresented, onDismiss: {
+            model.replacingItemID = nil
+            if let pending = pendingEditorIntent {
+                pendingEditorIntent = nil
+                editorIntent = pending
+            }
+        }) {
             ExercisePickerSheet(
                 catalog: model.catalog, loading: model.catalogLoading, errorText: model.catalogError,
                 alreadyAdded: model.replacingItemID == nil ? model.addedExerciseIDs : [],
                 initialMuscles: model.targets.map(\.rawValue),
                 mode: model.replacingItemID == nil ? .add : .replace,
+                onCreate: { prefillName, prefillMuscle in
+                    editorReplacesItemID = model.replacingItemID
+                    pendingEditorIntent = .create(
+                        prefillName: prefillName.isEmpty ? nil : prefillName,
+                        prefillMuscle: prefillMuscle.map { MuscleGroup.from(catalog: $0) })
+                    model.pickerPresented = false
+                },
                 onRetry: { Task { await model.loadCatalog() } },
                 onCancel: { model.replacingItemID = nil; model.pickerPresented = false },
                 onConfirm: { picked in
@@ -71,6 +94,35 @@ struct WorkoutBuilderView: View {
             .presentationDetents([.large])
             .presentationDragIndicator(.hidden)
             .task { if model.catalog.isEmpty { await model.loadCatalog() } }
+        }
+        .sheet(item: $editorIntent) { intent in
+            ExerciseEditorView(
+                model: ExerciseEditorModel(intent: intent,
+                                           repo: model.editorRepository,
+                                           catalog: model.catalog.flatMap(\.exercises)),
+                onSaved: { saved in
+                    editorIntent = nil
+                    let replacing = editorReplacesItemID
+                    editorReplacesItemID = nil
+                    Task {
+                        // The catalog has to carry the new row before the builder
+                        // can resolve it — both add and replace look it up there.
+                        await model.loadCatalog()
+                        let pick = PickedExercise(id: saved.id,
+                                                  variationID: saved.defaultVariationID)
+                        if let replacing {
+                            model.replaceExercise(itemID: replacing, with: pick)
+                        } else {
+                            model.addExercises([pick])
+                            model.isReordering = false
+                        }
+                    }
+                },
+                onArchived: { editorIntent = nil; editorReplacesItemID = nil },
+                onCancel: { editorIntent = nil; editorReplacesItemID = nil })
+            .environment(theme)
+            .presentationDetents([.large])
+            .presentationDragIndicator(.hidden)
         }
         .onChange(of: model.saveState) { _, new in if new == .saved { dismiss() } }
     }

@@ -284,6 +284,13 @@ final class ExerciseEditorModel {
         guard !intent.isAddVariation else { return }
         let intended = intendedDefaultID
         guard var current = try await repo.fetchExercise(id: exerciseID) else { return }
+        // Same misuse guard as `saveExerciseRow`/`archive()`, and needed here too
+        // because this method calls `saveExercise` on its own: `.edit` is only
+        // valid for the user's own exercise, and the live repository's RLS would
+        // reject a curated row — but the in-memory one matches on id alone, so
+        // without this a mock-backed test could stamp a default onto a catalog
+        // exercise and never notice.
+        guard current.isCustom else { return }
         guard current.defaultVariationID != intended else {
             // Already stored — record it so a retry's first write re-sends this
             // state rather than the one the editor loaded.

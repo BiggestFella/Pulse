@@ -34,3 +34,16 @@ enum ExerciseEditorIntent: Equatable {
         }
     }
 }
+
+/// Lets hosts drive the editor with `.sheet(item:)`. Stable enough for
+/// presentation: the id changes only when the user opens a *different* editor,
+/// so re-rendering the host never rebuilds the open sheet.
+extension ExerciseEditorIntent: Identifiable {
+    var id: String {
+        switch self {
+        case let .create(name, muscle):   return "create-\(name ?? "")-\(muscle?.rawValue ?? "")"
+        case let .edit(exercise):         return "edit-\(exercise.id.uuidString)"
+        case let .addVariation(exercise): return "addvar-\(exercise.id.uuidString)"
+        }
+    }
+}

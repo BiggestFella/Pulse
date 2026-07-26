@@ -37,6 +37,10 @@ final class WorkoutBuilderModel {
         self.workoutRepo = workouts
     }
 
+    /// The catalog repository, so the view can build an `ExerciseEditorModel`
+    /// without a second injection path down to the picker sheet.
+    var editorRepository: any ExerciseRepository { catalogRepo }
+
     /// Hydrates the editor from the persisted workout. The wizard creates an empty
     /// workout first, so on first open this loads the wizard's name/targets and an
     /// empty exercise list; for edit it loads the full graph.
