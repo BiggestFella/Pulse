@@ -76,6 +76,12 @@ struct ExerciseEditorView: View {
             // parent's variations are shown read-only below).
             if isAddVariation, model.variations.isEmpty { model.addVariationDraft() }
         }
+        // `.contain` keeps the sheet queryable by its own id while leaving the
+        // header, footer buttons and fields individually addressable — without it
+        // SwiftUI propagates the container id onto its direct children, so
+        // `exercise-editor-save` / `-cancel` both come back as `exercise-editor`
+        // (BAK-25, same fix as `exdetail.e1rmTrend`).
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("exercise-editor")
     }
 
