@@ -408,6 +408,157 @@ begin
   end if;
 end $$;
 
+-- ── …and it cannot be RELOCATED there by UPDATE either ───────────────────────
+-- The mint above is BEFORE INSERT. `update_own_exercises` / `update_own_variations`
+-- constrain `user_id`, not `id`, so an owned row could otherwise be moved onto a
+-- chosen id by UPDATE and the squat would be back. Deleting either
+-- `*_immutable_id` trigger from 0022 makes both attack UPDATEs succeed, so the
+-- inner RAISE fires and this block fails.
+--
+-- The rows used here are deliberately childless: `variations.exercise_id` and
+-- 0019's composite `exercises(default_variation_id, id)` FK are both ON UPDATE
+-- NO ACTION, so re-iding a row that *has* children would be refused by the FK
+-- and the assertion would prove nothing about the trigger.
+do $$
+declare
+  a_user uuid := 'aaaaaaaa-0000-0000-0000-000000000001';
+  chosen_exercise  uuid := 'c0ffee00-0000-4000-8000-000000000003';
+  chosen_variation uuid := 'c0ffee00-0000-4000-8000-000000000004';
+  curated_id uuid := current_setting('smoke.curated_exercise')::uuid;
+  bare_exercise uuid;
+  variation_parent uuid;
+  bare_variation uuid;
+begin
+  insert into exercises (user_id, name, muscle_group)
+    values (a_user, 'A relocatable lift', 'Back') returning id into bare_exercise;
+  insert into exercises (user_id, name, muscle_group)
+    values (a_user, 'A relocatable parent', 'Back') returning id into variation_parent;
+  insert into variations (exercise_id, user_id, name)
+    values (variation_parent, a_user, 'A relocatable variation')
+    returning id into bare_variation;
+
+  begin
+    update exercises set id = chosen_exercise where id = bare_exercise;
+    raise exception 'id squatting: user A relocated their exercise onto an id of their choosing';
+  exception when insufficient_privilege then null; -- expected
+  end;
+  if not exists (select 1 from exercises where id = bare_exercise) then
+    raise exception 'id squatting: the refused relocation moved the exercise anyway';
+  end if;
+  if exists (select 1 from exercises where id = chosen_exercise) then
+    raise exception 'id squatting: an UPDATE occupied the caller-chosen exercise id';
+  end if;
+
+  begin
+    update variations set id = chosen_variation where id = bare_variation;
+    raise exception 'id squatting: user A relocated their variation onto an id of their choosing';
+  exception when insufficient_privilege then null; -- expected
+  end;
+  if not exists (select 1 from variations where id = bare_variation) then
+    raise exception 'id squatting: the refused relocation moved the variation anyway';
+  end if;
+  if exists (select 1 from variations where id = chosen_variation) then
+    raise exception 'id squatting: an UPDATE occupied the caller-chosen variation id';
+  end if;
+
+  -- Positive controls, or the triggers have broken every ordinary edit. Note the
+  -- second pair re-states the row's own id, which is what a PostgREST PATCH does
+  -- (it sends the whole write row) and which must therefore still be allowed.
+  update exercises set name = 'A relocatable lift (renamed)' where id = bare_exercise;
+  if not exists (select 1 from exercises
+                 where id = bare_exercise and name = 'A relocatable lift (renamed)') then
+    raise exception 'regression: the immutable-id trigger blocked an ordinary exercise rename';
+  end if;
+  update variations set name = 'A relocatable variation (renamed)' where id = bare_variation;
+  if not exists (select 1 from variations
+                 where id = bare_variation and name = 'A relocatable variation (renamed)') then
+    raise exception 'regression: the immutable-id trigger blocked an ordinary variation rename';
+  end if;
+  update exercises set id = bare_exercise, name = 'A relocatable lift (again)'
+    where id = bare_exercise;
+  if not exists (select 1 from exercises
+                 where id = bare_exercise and name = 'A relocatable lift (again)') then
+    raise exception 'regression: re-stating an owned exercise''s own id was refused';
+  end if;
+  update variations set id = bare_variation, name = 'A relocatable variation (again)'
+    where id = bare_variation;
+  if not exists (select 1 from variations
+                 where id = bare_variation and name = 'A relocatable variation (again)') then
+    raise exception 'regression: re-stating an owned variation''s own id was refused';
+  end if;
+
+  -- `user_id` is left to RLS rather than pinned by a trigger, which is only
+  -- sound if update_own_* really does refuse to let an owned row be disowned or
+  -- handed over. Asserted, not assumed. (Claiming a *curated* row is covered
+  -- further up, where USING filters it out instead.)
+  begin
+    update exercises set user_id = null where id = bare_exercise;
+    raise exception 'RLS hole: user A turned their own exercise into a curated row';
+  exception when insufficient_privilege then null; -- expected
+  end;
+  begin
+    update exercises set user_id = 'bbbbbbbb-0000-0000-0000-000000000001'
+      where id = bare_exercise;
+    raise exception 'RLS hole: user A handed their exercise to user B';
+  exception when insufficient_privilege then null; -- expected
+  end;
+  begin
+    update variations set user_id = null where id = bare_variation;
+    raise exception 'RLS hole: user A turned their own variation into a curated row';
+  exception when insufficient_privilege then null; -- expected
+  end;
+  begin
+    update variations set user_id = 'bbbbbbbb-0000-0000-0000-000000000001'
+      where id = bare_variation;
+    raise exception 'RLS hole: user A handed their variation to user B';
+  exception when insufficient_privilege then null; -- expected
+  end;
+
+  -- Curated rows must stay exempt from the trigger, otherwise a future catalog
+  -- migration could not re-id one. Only the table owner can reach them, so this
+  -- is checked from the owner's side below; here just confirm A still sees the
+  -- curated row unowned after all of the above.
+  if not exists (select 1 from exercises where id = curated_id and user_id is null) then
+    raise exception 'RLS hole: the curated exercise no longer reads as curated';
+  end if;
+
+  delete from variations where id = bare_variation;
+  delete from exercises where id in (bare_exercise, variation_parent);
+end $$;
+
+-- The trigger must not fire for curated rows: the seed migrations own those ids
+-- and a future catalog migration may need to move one. Only the table owner can
+-- write them, so this half runs with RLS out of the way.
+reset role;
+do $$
+declare
+  curated_id uuid := current_setting('smoke.curated_exercise')::uuid;
+  moved uuid := 'c0ffee00-0000-4000-8000-00000000000c';
+  owner_exercise uuid;
+begin
+  insert into exercises (id, name, muscle_group)
+    values ('c0ffee00-0000-4000-8000-00000000000b', 'A curated re-id probe', 'Back')
+    returning id into owner_exercise;
+  if owner_exercise <> 'c0ffee00-0000-4000-8000-00000000000b' then
+    raise exception 'regression: the mint fired on a curated insert';
+  end if;
+  update exercises set id = moved where id = owner_exercise;
+  if not exists (select 1 from exercises where id = moved) then
+    raise exception 'regression: the immutable-id trigger blocked re-iding a curated exercise';
+  end if;
+  delete from exercises where id = moved;
+  if not exists (select 1 from exercises where id = curated_id) then
+    raise exception 'regression: the curated probe disturbed the real curated catalog';
+  end if;
+end $$;
+
+-- Back to user A for the remaining blocks.
+set local role authenticated;
+do $$ begin
+  perform set_config('request.jwt.claims',
+    '{"sub":"aaaaaaaa-0000-0000-0000-000000000001","role":"authenticated"}', true);
+end $$;
+
 -- ── The two UPDATE WITH CHECK `exists` clauses ───────────────────────────────
 -- Neither `update_own_variations` nor `own_exercise_notes` is pinned by the
 -- assertions above: deleting the visible-parent clause from either one leaves

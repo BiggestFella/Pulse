@@ -184,6 +184,72 @@ create trigger variations_server_generated_id
   before insert on variations
   for each row execute function public.variations_server_generated_id();
 
+-- ── 4c. …and it stays there: `id` is immutable on a user-owned row ───────────
+-- The two triggers above are BEFORE INSERT only, which closes just half the
+-- door. `update_own_exercises` / `update_own_variations` constrain `user_id`,
+-- not `id`, so without the triggers below
+--
+--   update exercises set id = '<derivable future curated id>' where id = '<mine>';
+--
+-- passes RLS and *relocates* an owned row onto a squatted id — reinstating the
+-- whole chain described in 4b (silently skipped seed → curated variations
+-- attached to a private parent → destroyed for everyone by the owner's delete
+-- cascade). Any id the client can reach by UPDATE is an id it can choose.
+--
+-- Raising rather than silently reverting to `old.id`: a client that sends a
+-- changed id has a bug, and a bug that surfaces as a 403 is one someone fixes.
+-- Silently keeping the old value would make the write look like it worked.
+-- `insufficient_privilege` (42501) is the same SQLSTATE RLS itself uses, so
+-- PostgREST answers 403 exactly as it does for a policy rejection.
+--
+-- A no-op `set id = <the row's own id>` is allowed: PostgREST PATCHes send every
+-- column of the write row, so an ordinary edit re-states the row's own id.
+--
+-- Curated rows (`old.user_id is null`) are exempt — migrations legitimately
+-- manage those, and RLS already keeps authenticated users out of them entirely.
+-- `user_id` needs no trigger of its own: `update_own_*` carries USING **and**
+-- WITH CHECK on `(select auth.uid()) = user_id`, so the new row must still be
+-- owned by the caller — disowning to `null` or handing over to another user both
+-- fail WITH CHECK, and a curated row is not even visible to UPDATE via USING.
+-- Verified in scripts/ci-rls-smoke.sql rather than assumed.
+create or replace function public.exercises_immutable_id()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if old.user_id is not null and new.id is distinct from old.id then
+    raise exception 'the id of a user-owned exercise cannot be changed'
+      using errcode = 'insufficient_privilege';
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists exercises_immutable_id on exercises;
+create trigger exercises_immutable_id
+  before update on exercises
+  for each row execute function public.exercises_immutable_id();
+
+create or replace function public.variations_immutable_id()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if old.user_id is not null and new.id is distinct from old.id then
+    raise exception 'the id of a user-owned variation cannot be changed'
+      using errcode = 'insufficient_privilege';
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists variations_immutable_id on variations;
+create trigger variations_immutable_id
+  before update on variations
+  for each row execute function public.variations_immutable_id();
+
 -- ── 5. exercise_notes RLS ───────────────────────────────────────────────────
 -- WITH CHECK needs the same visible-parent `exists` clause as the variations
 -- policies above: a note is keyed to an exercise_id, and without this check a
