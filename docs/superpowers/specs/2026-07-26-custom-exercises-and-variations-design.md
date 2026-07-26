@@ -222,7 +222,12 @@ func saveNotes(_ text: String, for exerciseID: Exercise.ID) async throws
 - `saveVariation` is valid against a curated exercise — that is decision 2.
 - `saveNotes` upserts `exercise_notes` on its composite primary key. An empty
   string after trimming deletes the row.
-- Archive methods set `archived_at = now()`.
+- Archive methods set `archived_at = now()`, and are the **only** writers of that
+  column. No save path may clear it — there is no un-archive story, and
+  `Exercise.archivedAt` defaults to `nil`, so a save that wrote the column would
+  make "resurrect an archived exercise" the failure mode of an ordinary rename.
+  They throw `.notFound` when no row the caller owns matches, since an RLS-filtered
+  `UPDATE` silently affects zero rows rather than erroring.
 
 **Notes need no second round-trip and no second repository.** `exercise_notes`
 has an FK to `exercises`, so the existing embedded select just gains a relation:

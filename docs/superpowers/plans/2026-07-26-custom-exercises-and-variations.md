@@ -1174,6 +1174,16 @@ struct ExerciseNoteWriteRow: Encodable {
 
 These encode through `SupabaseDecoding.encoder`, which applies the snake_case key strategy — confirm that file sets `keyEncodingStrategy = .convertToSnakeCase` before relying on it, and add explicit `CodingKeys` if it does not.
 
+**Optional-column encoding is a per-column decision, not a per-struct one.** Swift's synthesized `Encodable` emits `encodeIfPresent` for Optionals, so a `nil` produces *no key* — and PostgREST derives its `ON CONFLICT DO UPDATE` SET list from the payload keys, so an absent key leaves that column **untouched**. The house pattern (`FolderWriteRow`, `WorkoutWriteRow`, `PlanEntryWriteRow` in `Rows/WriteRows.swift`) is explicit `CodingKeys` + `encode(to:)` forcing `nil` to JSON `null` so an upsert can *clear* a column. Apply it only where clearing is a real user action:
+
+| Column | Encoding | Why |
+|---|---|---|
+| `default_variation_id` | force `null` | removing the default variation is a real edit; omit-and-preserve would make clearing impossible |
+| `equipment` | force `null` | clearing a variation's equipment is a real edit |
+| `archived_at` | **omit the key entirely** | owned exclusively by `archiveExercise`/`archiveVariation`. There is no un-archive story, so no save path may clear it — and because `Exercise.archivedAt` defaults to `nil`, forcing it to encode makes "resurrect an archived exercise" the failure mode of an ordinary rename. |
+
+`InMemoryExerciseRepository.saveExercise` must preserve `archivedAt` from the stored row for the same reason it preserves `variations`.
+
 - [ ] **Step 6: Build and run the full unit suite**
 
 ```bash
