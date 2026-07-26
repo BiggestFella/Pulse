@@ -8,6 +8,13 @@ struct LibraryView: View {
     @State private var moving: LibraryItemRef?
     @State private var refreshID = 0
     @State private var createParentID: UUID?
+    /// The exercise editor, presented as a sheet rather than pushed: it is built
+    /// as sheet chrome (grabber + rounded shell), unlike the pushed builders.
+    /// Promoted from `pendingEditorIntent` in the chooser sheet's `onDismiss` —
+    /// two sheets on one view can never be up at once, so presenting it in the
+    /// same tick as the chooser's dismissal would silently do nothing.
+    @State private var editorIntent: ExerciseEditorIntent?
+    @State private var pendingEditorIntent: ExerciseEditorIntent?
     /// Hands a chosen workout up to the app shell to launch the active session.
     var onStartWorkout: (Workout) -> Void = { _ in }
 
@@ -53,11 +60,41 @@ struct LibraryView: View {
             .padding(.horizontal, theme.spacing[5]).padding(.top, theme.spacing[1])
         }
         .sheet(isPresented: Binding(get: { model.isCreateSheetPresented },
-                                    set: { model.isCreateSheetPresented = $0 })) {
+                                    set: { model.isCreateSheetPresented = $0 }),
+               onDismiss: {
+            if let pending = pendingEditorIntent {
+                pendingEditorIntent = nil
+                editorIntent = pending
+            }
+        }) {
             CreateChooserSheet(
-                onPick: { route in model.dismissCreate(); path.append(route) },
+                onPick: { route in
+                    model.dismissCreate()
+                    if route == .exerciseCreate {
+                        pendingEditorIntent = .create(prefillName: nil, prefillMuscle: nil)
+                    } else {
+                        path.append(route)
+                    }
+                },
                 onClose: { model.dismissCreate() })
-                .presentationDetents([.height(360)]).environment(theme)
+                .presentationDetents([.height(430)]).environment(theme)
+        }
+        .sheet(item: $editorIntent) { intent in
+            ExerciseEditorView(
+                model: ExerciseEditorModel(intent: intent, repo: repos.exercises,
+                                           catalog: model.catalogExercises),
+                onSaved: { saved in
+                    editorIntent = nil
+                    Task { await model.load() }
+                    // Land on the new exercise, the same "create then open it"
+                    // shape the workout wizard uses.
+                    path.append(.exerciseDetail(id: saved.id.uuidString))
+                },
+                onArchived: { editorIntent = nil },
+                onCancel: { editorIntent = nil })
+                .presentationDetents([.large])
+                .presentationDragIndicator(.hidden)
+                .environment(theme)
         }
         .sheet(item: $moving) { ref in
             MoveToFolderSheet(model: MoveToFolderModel(moving: ref, folders: repos.folders),
@@ -215,6 +252,10 @@ struct LibraryView: View {
                 routines: repos.programs, workouts: repos.workouts))
         case .folderCreate:
             FolderBuilderView(model: FolderBuilderModel(folders: repos.folders, parentID: createParentID))
+        case .exerciseCreate:
+            // Never pushed (the chooser routes it to the editor sheet instead);
+            // the stub keeps the switch honest if that ever changes.
+            routeStub(route)
         case .folderEdit(let id, let name, let colorToken):
             FolderBuilderView(model: FolderBuilderModel(
                 folders: repos.folders,

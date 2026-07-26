@@ -32,6 +32,9 @@ struct CreateChooserSheet: View {
             option(icon: "square.grid.2x2.fill", tile: theme.inkFaint, glyph: theme.ink,
                    name: "Folder", sub: "Group workouts together",
                    id: "create.folder") { onPick(.folderCreate) }
+            option(icon: "dumbbell.fill", tile: theme.inkFaint, glyph: theme.ink,
+                   name: "Exercise", sub: "A movement your gym has and we don't",
+                   id: "create.exercise") { onPick(.exerciseCreate) }
             Spacer()
         }
         .padding(theme.spacing[5])

@@ -87,6 +87,14 @@ final class ExerciseDetailModel {
 
     // MARK: - Derived
 
+    /// The repository the exercise editor writes through — the same one this
+    /// screen reads from, so the view needs no second injection path.
+    var editorRepository: any ExerciseRepository { exerciseRepo }
+
+    /// Only the user's own exercises can be renamed, re-grouped or archived;
+    /// adding a variation and taking a private note work on curated rows too.
+    var canEditExercise: Bool { exercise?.isCustom == true }
+
     var showsVariationPills: Bool { variations.count > 1 }
     var showsPersonalBest: Bool { personalBest != nil }
 

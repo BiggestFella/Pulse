@@ -13,6 +13,9 @@ final class LibraryModel {
     private(set) var topPrograms: [Program] = []
     private(set) var recentWorkouts: [WorkoutSummary] = []
     private(set) var catalog: [MuscleGroupCatalog] = []
+    /// The catalog as loaded, before projection — the exercise editor needs real
+    /// `Exercise` values to warn about a duplicate name.
+    private(set) var catalogExercises: [Exercise] = []
     private(set) var pendingDelete: PendingFolderDelete?
     /// Builders' save lifecycle: a failed folder delete surfaces a one-line
     /// error instead of silently doing nothing (BAK-228).
@@ -76,11 +79,12 @@ final class LibraryModel {
             self.topWorkouts = contents.workouts
             self.topPrograms = contents.programs
             self.recentWorkouts = Self.recent(sessions, workouts: workouts)
+            self.catalogExercises = exercises
             self.catalog = Self.group(exercises, prIDs: prIDs)
             self.loadState = .loaded
         } catch {
             self.folders = []; self.topWorkouts = []; self.topPrograms = []
-            self.recentWorkouts = []; self.catalog = []
+            self.recentWorkouts = []; self.catalog = []; self.catalogExercises = []
             self.loadState = .error
         }
     }
@@ -172,7 +176,8 @@ final class LibraryModel {
                                 name: ex.name,
                                 equipment: ex.variations.first?.equipment ?? "",
                                 variationCount: ex.variations.count,
-                                hasPR: prIDs.contains(ex.id)))
+                                hasPR: prIDs.contains(ex.id),
+                                isCustom: ex.isCustom))
         }
         return order.map { MuscleGroupCatalog(muscle: $0, items: byMuscle[$0] ?? []) }
     }

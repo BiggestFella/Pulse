@@ -36,6 +36,9 @@ struct CatalogExercise: Identifiable, Equatable {
     let equipment: String
     let variationCount: Int
     let hasPR: Bool
+    /// The user created this exercise — the row marks it so a custom movement is
+    /// distinguishable from a curated catalog one.
+    var isCustom: Bool = false
 
     var subline: String {
         let variations = variationCount > 0
