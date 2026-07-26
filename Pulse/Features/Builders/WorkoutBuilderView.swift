@@ -7,6 +7,16 @@ struct WorkoutBuilderView: View {
     @State private var model: WorkoutBuilderModel
     private let settingsModel: () -> WorkoutSettingsModel
     @State private var showSettings = false
+    /// The editor sheet, presented as a *sibling* of the picker sheet — two
+    /// `.sheet`s on one view can never be up at once, so the picker is dismissed
+    /// first and `pendingEditorIntent` is promoted in its `onDismiss`. Presenting
+    /// both in the same tick silently drops the second.
+    @State private var editorIntent: ExerciseEditorIntent?
+    @State private var pendingEditorIntent: ExerciseEditorIntent?
+    /// Captured when the create row is tapped, because dismissing the picker
+    /// clears `model.replacingItemID`: a create started from a *replace* picker
+    /// still has to replace that row rather than append.
+    @State private var editorReplacesItemID: BuilderExercise.ID?
     @Environment(Theme.self) private var theme
     @Environment(\.dismiss) private var dismiss
     @ScaledMetric private var reorderRowHeight: CGFloat = 48
@@ -50,12 +60,25 @@ struct WorkoutBuilderView: View {
                 .presentationDetents([.large])
                 .presentationDragIndicator(.hidden)
         }
-        .sheet(isPresented: $model.pickerPresented, onDismiss: { model.replacingItemID = nil }) {
+        .sheet(isPresented: $model.pickerPresented, onDismiss: {
+            model.replacingItemID = nil
+            if let pending = pendingEditorIntent {
+                pendingEditorIntent = nil
+                editorIntent = pending
+            }
+        }) {
             ExercisePickerSheet(
                 catalog: model.catalog, loading: model.catalogLoading, errorText: model.catalogError,
                 alreadyAdded: model.replacingItemID == nil ? model.addedExerciseIDs : [],
                 initialMuscles: model.targets.map(\.rawValue),
                 mode: model.replacingItemID == nil ? .add : .replace,
+                onCreate: { prefillName, prefillMuscle in
+                    editorReplacesItemID = model.replacingItemID
+                    pendingEditorIntent = .create(
+                        prefillName: prefillName.isEmpty ? nil : prefillName,
+                        prefillMuscle: prefillMuscle.map { MuscleGroup.from(catalog: $0) })
+                    model.pickerPresented = false
+                },
                 onRetry: { Task { await model.loadCatalog() } },
                 onCancel: { model.replacingItemID = nil; model.pickerPresented = false },
                 onConfirm: { picked in
@@ -71,6 +94,36 @@ struct WorkoutBuilderView: View {
             .presentationDetents([.large])
             .presentationDragIndicator(.hidden)
             .task { if model.catalog.isEmpty { await model.loadCatalog() } }
+        }
+        .sheet(item: $editorIntent) { intent in
+            ExerciseEditorView(
+                model: ExerciseEditorModel(intent: intent,
+                                           repo: model.editorRepository,
+                                           catalog: model.catalog.flatMap(\.exercises)),
+                onSaved: { saved in
+                    editorIntent = nil
+                    let replacing = editorReplacesItemID
+                    editorReplacesItemID = nil
+                    // Applied by value, and before any reload: `loadCatalog()`
+                    // swallows a failure into `catalogError`, and the picker that
+                    // would surface it is already gone — resolving `saved` through
+                    // the catalog would turn a transient reload failure into a save
+                    // that silently did nothing.
+                    if let replacing {
+                        model.replaceExercise(itemID: replacing, with: saved,
+                                              variationID: saved.defaultVariationID)
+                    } else {
+                        model.addExercise(saved, variationID: saved.defaultVariationID)
+                        model.isReordering = false
+                    }
+                    // Refresh anyway, so the next picker open lists the new row.
+                    Task { await model.loadCatalog() }
+                },
+                onArchived: { editorIntent = nil; editorReplacesItemID = nil },
+                onCancel: { editorIntent = nil; editorReplacesItemID = nil })
+            .environment(theme)
+            .presentationDetents([.large])
+            .presentationDragIndicator(.hidden)
         }
         .onChange(of: model.saveState) { _, new in if new == .saved { dismiss() } }
     }
@@ -242,9 +295,14 @@ struct WorkoutBuilderView: View {
             }
             Menu {
                 Button { startReplace(item.id) } label: { Label("Replace exercise", systemImage: "arrow.left.arrow.right") }
-                if item.exercise.variations.count > 1 {
+                // Archived variations are filtered at this layer, not in the
+                // query: `item.subLine` still has to render the name of an
+                // archived variation this row already prescribes, but the user
+                // must not be offered it as a new choice (spec decision 4).
+                let selectable = ExercisePickerLogic.selectableVariations(item.exercise)
+                if ExercisePickerLogic.offersVariationChoice(item.exercise) {
                     Menu("Change variation") {
-                        ForEach(item.exercise.variations) { v in
+                        ForEach(selectable) { v in
                             Button {
                                 model.updateVariation(itemID: item.id, variationID: v.id)
                             } label: {

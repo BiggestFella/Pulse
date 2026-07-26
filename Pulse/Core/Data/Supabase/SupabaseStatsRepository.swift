@@ -136,7 +136,12 @@ struct SupabaseStatsRepository: StatsRepository {
     private func allSessions() async throws -> [WorkoutSession] {
         try await SupabaseSessionRepository(client: client).fetchSessions(limit: nil)
     }
+    /// Archived rows included on purpose: every one of these uses is a *read of
+    /// history* (muscle bucket for a logged set, default variation for a derived
+    /// PR), and an exercise the user archived still has sets logged against it.
+    /// `fetchCatalog()` here would drop that volume out of `volumeByMuscle`
+    /// entirely — the same defect as resolving a name from the pick-list catalog.
     private func allExercises() async throws -> [Exercise] {
-        try await SupabaseExerciseRepository(client: client).fetchCatalog()
+        try await SupabaseExerciseRepository(client: client).fetchAllIncludingArchived()
     }
 }

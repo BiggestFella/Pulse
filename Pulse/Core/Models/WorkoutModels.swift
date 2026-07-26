@@ -20,6 +20,32 @@ struct Variation: Codable, Equatable, Identifiable {
     var id = UUID()
     var name: String
     var equipment: String?
+    /// True when this variation is one the user created (a non-null `user_id`
+    /// server-side). The owning user id itself never reaches the domain layer.
+    var isCustom: Bool = false
+    /// Set when the user archives it: hidden from pick lists, still rendered
+    /// wherever a workout or logged set already references it.
+    var archivedAt: Date? = nil
+
+    private enum CodingKeys: String, CodingKey { case id, name, equipment, isCustom, archivedAt }
+
+    init(id: UUID = UUID(), name: String, equipment: String? = nil,
+         isCustom: Bool = false, archivedAt: Date? = nil) {
+        self.id = id; self.name = name; self.equipment = equipment
+        self.isCustom = isCustom; self.archivedAt = archivedAt
+    }
+
+    /// Hand-written so an `ActiveSessionSnapshot` written to disk by an older
+    /// build of this app (before custom variations existed) still decodes via
+    /// `FileActiveSessionStore` instead of throwing on the missing keys.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        equipment = try c.decodeIfPresent(String.self, forKey: .equipment)
+        isCustom = try c.decodeIfPresent(Bool.self, forKey: .isCustom) ?? false
+        archivedAt = try c.decodeIfPresent(Date.self, forKey: .archivedAt)
+    }
 }
 
 struct Exercise: Codable, Equatable, Identifiable {
@@ -28,6 +54,42 @@ struct Exercise: Codable, Equatable, Identifiable {
     var muscleGroup: String
     var variations: [Variation]
     var defaultVariationID: Variation.ID?
+    /// True when the user created this exercise. Curated catalog rows are false.
+    var isCustom: Bool = false
+    var archivedAt: Date? = nil
+    /// The signed-in user's private note for this exercise — available on curated
+    /// exercises too (it is stored per-user in `exercise_notes`, not on the row).
+    var notes: String? = nil
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, muscleGroup, variations, defaultVariationID, isCustom, archivedAt, notes
+    }
+
+    init(id: UUID = UUID(), name: String, muscleGroup: String,
+         variations: [Variation], defaultVariationID: Variation.ID? = nil,
+         isCustom: Bool = false, archivedAt: Date? = nil, notes: String? = nil) {
+        self.id = id; self.name = name; self.muscleGroup = muscleGroup
+        self.variations = variations; self.defaultVariationID = defaultVariationID
+        self.isCustom = isCustom; self.archivedAt = archivedAt; self.notes = notes
+    }
+
+    /// See `Variation.init(from:)` — tolerant of an `ActiveSessionSnapshot`
+    /// written before these three keys existed, so an in-progress workout
+    /// survives an app update via `FileActiveSessionStore`. `variations` stays
+    /// required: every historical writer emitted it, and treating a genuinely
+    /// truncated payload as "no variations" instead of letting decode throw
+    /// would defeat `FileActiveSessionStore.load()`'s corrupt-file discard.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        muscleGroup = try c.decode(String.self, forKey: .muscleGroup)
+        variations = try c.decode([Variation].self, forKey: .variations)
+        defaultVariationID = try c.decodeIfPresent(UUID.self, forKey: .defaultVariationID)
+        isCustom = try c.decodeIfPresent(Bool.self, forKey: .isCustom) ?? false
+        archivedAt = try c.decodeIfPresent(Date.self, forKey: .archivedAt)
+        notes = try c.decodeIfPresent(String.self, forKey: .notes)
+    }
 }
 
 struct WorkoutExercise: Codable, Equatable, Identifiable {

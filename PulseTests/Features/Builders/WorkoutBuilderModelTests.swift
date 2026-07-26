@@ -229,6 +229,53 @@ final class WorkoutBuilderModelTests: XCTestCase {
         XCTAssertEqual(addedIDs, [c, a, b])  // exact insertion order preserved
     }
 
+    /// A just-created exercise is applied by value: `loadCatalog()` swallows a
+    /// failure into `catalogError` and leaves `catalog` untouched, so resolving
+    /// through the catalog would silently drop it.
+    func testAddExerciseByValueWorksWithAnEmptyCatalog() {
+        let model = makeModel()
+        XCTAssertTrue(model.catalog.isEmpty)
+        let created = Exercise(name: "Belt Squat Machine", muscleGroup: "Legs",
+                               variations: [], isCustom: true)
+        let before = model.items.count
+
+        model.addExercise(created)
+
+        XCTAssertEqual(model.items.count, before + 1)
+        XCTAssertEqual(model.items.last?.exercise.id, created.id)
+        XCTAssertEqual(model.items.last?.sets.count, 1)   // same seeding as addExercises
+    }
+
+    func testAddExerciseByValueSkipsOneAlreadyInTheWorkout() {
+        let model = makeModel()                     // seeded: defaultWorkoutItems
+        let existing = model.items[0].exercise
+        let before = model.items.count
+        model.addExercise(existing)
+        XCTAssertEqual(model.items.count, before)
+    }
+
+    func testAddExerciseByValueAppliesTheGivenVariation() {
+        let model = makeModel()
+        let ex = SampleData.exercises.first { $0.variations.count > 1 }!
+        let chosen = ex.variations[1].id
+        model.addExercise(ex, variationID: chosen)
+        XCTAssertEqual(model.items.last?.variationID, chosen)
+    }
+
+    func testReplaceExerciseByValueWorksWithAnEmptyCatalog() {
+        let model = makeModel()                     // seeded: defaultWorkoutItems
+        XCTAssertTrue(model.catalog.isEmpty)
+        let itemID = model.items[0].id
+        let originalSets = model.items[0].sets
+        let created = Exercise(name: "Trap Bar Deadlift", muscleGroup: "Legs",
+                               variations: [], isCustom: true)
+
+        model.replaceExercise(itemID: itemID, with: created)
+
+        XCTAssertEqual(model.items[0].exercise.id, created.id)
+        XCTAssertEqual(model.items[0].sets, originalSets)   // sets preserved
+    }
+
     func testReplaceExerciseSwapsExerciseAndVariationButKeepsSets() {
         let model = makeModel()                     // seeded: defaultWorkoutItems
         model.catalog = WorkoutBuilderModel.group(SampleData.exercises)  // resolve replacement

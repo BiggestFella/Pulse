@@ -15,6 +15,11 @@ struct ExercisePickerSheet: View {
     /// Replace mode: an exercise id to start selected (so its variation menu shows
     /// immediately). Used to surface the current exercise's variation switcher.
     var preselect: Exercise.ID? = nil
+    /// Supplied by hosts that can present the exercise editor. When nil no create
+    /// row renders, so read-only picker hosts stay exactly as they were.
+    /// Arguments are the prefills: the current search text, and the single active
+    /// muscle filter when exactly one is on.
+    var onCreate: ((_ prefillName: String, _ prefillMuscle: String?) -> Void)? = nil
     let onRetry: () -> Void
     let onCancel: () -> Void
     let onConfirm: ([PickedExercise]) -> Void
@@ -114,6 +119,7 @@ struct ExercisePickerSheet: View {
                     StatLabel(group.muscle)
                     ForEach(group.exercises) { ex in row(ex) }
                 }
+                createRow
             }
             .padding(.horizontal, theme.spacing[5]).padding(.bottom, theme.spacing[3])
         }
@@ -128,6 +134,7 @@ struct ExercisePickerSheet: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: theme.spacing[2]) {
                         ForEach(list) { ex in row(ex).id(ex.id) }
+                        createRow
                     }
                     .padding(.horizontal, theme.spacing[5]).padding(.bottom, theme.spacing[3])
                 }
@@ -153,6 +160,38 @@ struct ExercisePickerSheet: View {
         }
         .padding(.trailing, theme.spacing[0])
     }
+
+    /// "Can't find it?" → open the editor, prefilled from what the user has
+    /// already typed/filtered. Only rendered for hosts that passed `onCreate`.
+    @ViewBuilder private var createRow: some View {
+        if let onCreate {
+            Button {
+                // Trimmed, to match the label below: a whitespace-only search
+                // reads "Create exercise" but would otherwise prefill " " —
+                // a name field that looks filled with Save disabled.
+                onCreate(searchTerm, active.count == 1 ? active.first : nil)
+            } label: {
+                HStack(spacing: theme.spacing[2]) {
+                    Image(systemName: "plus.circle").pulseStyle(.iconMedium)
+                        .foregroundStyle(theme.accent)
+                    VStack(alignment: .leading, spacing: theme.spacing[0]) {
+                        Text("Can't find it?").pulseStyle(.rowSub).foregroundStyle(theme.inkSoft)
+                        Text(searchTerm.isEmpty ? "Create exercise" : "Create \u{201C}\(searchTerm)\u{201D}")
+                            .pulseStyle(.rowName).foregroundStyle(theme.ink)
+                    }
+                    Spacer()
+                }
+                .padding(theme.spacing[3])
+                .overlay(RoundedRectangle(cornerRadius: theme.radiusChip)
+                    .stroke(theme.inkFaint, lineWidth: 1))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("picker-create-exercise")
+        }
+    }
+
+    private var searchTerm: String { search.trimmingCharacters(in: .whitespaces) }
 
     private var footer: some View {
         HStack(spacing: theme.spacing[2]) {
@@ -181,11 +220,14 @@ struct ExercisePickerSheet: View {
     @ViewBuilder private func row(_ ex: Exercise) -> some View {
         let added = alreadyAdded.contains(ex.id)
         let isSel = selected.contains(ex.id)
+        // Archived variations are filtered at this layer, not in the query: a
+        // workout that already prescribes one must still render its name.
+        let selectable = ExercisePickerLogic.selectableVariations(ex)
         VStack(alignment: .leading, spacing: theme.spacing[2]) {
             Button {
                 guard !added else { return }
                 if mode == .replace {
-                    if ex.variations.count > 1 {
+                    if selectable.count > 1 {
                         // Select (single-select in replace) and reveal the variation
                         // picker; the footer "Swap" button confirms. Reset to only this
                         // row's variation so a prior selection's entry can't linger.
@@ -205,6 +247,12 @@ struct ExercisePickerSheet: View {
             } label: {
                 HStack {
                     Text(ex.name).foregroundStyle(theme.ink).pulseStyle(.rowTitle)
+                    if ex.isCustom {
+                        // `.monoBadge` is the scale's documented style for
+                        // "PR/NEW pills, index badges" — exactly this job.
+                        Text("CUSTOM").pulseStyle(.monoBadge).foregroundStyle(theme.inkSoft)
+                            .accessibilityIdentifier("picker-custom-\(ex.name)")
+                    }
                     Spacer()
                     Image(systemName: (added || isSel) ? "checkmark" : "plus")
                         .foregroundStyle(added ? theme.inkSoft : theme.accent)
@@ -217,16 +265,19 @@ struct ExercisePickerSheet: View {
             .buttonStyle(.plain).disabled(added).opacity(added ? 0.4 : 1)
             .accessibilityIdentifier("picker-row-\(ex.name)")
 
-            if isSel, ex.variations.count > 1 {
-                variationPicker(ex)
+            if isSel, selectable.count > 1 {
+                variationPicker(ex, selectable: selectable)
             }
         }
     }
 
-    private func variationPicker(_ ex: Exercise) -> some View {
+    private func variationPicker(_ ex: Exercise, selectable: [Variation]) -> some View {
+        // Resolved against *all* variations, not just the selectable ones: the
+        // seeded value may be an archived variation the workout still prescribes,
+        // and it should read by name rather than fall back to "Default".
         let current = ex.variations.first { $0.id == chosenVariation[ex.id] }
         return Menu {
-            ForEach(ex.variations) { v in
+            ForEach(selectable) { v in
                 Button {
                     chosenVariation[ex.id] = v.id
                 } label: {

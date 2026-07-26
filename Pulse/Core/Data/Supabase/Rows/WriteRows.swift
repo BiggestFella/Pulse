@@ -197,3 +197,84 @@ struct WorkoutGraphWriter {
         }
     }
 }
+
+// MARK: - Catalog writes (custom exercises)
+
+/// `user_id` is always the signed-in user: RLS rejects any other value, so it is
+/// stamped in the repository rather than carried on the domain model.
+///
+/// `id` is a **suggestion, not an instruction**. `0022_custom_exercises.sql`
+/// mints the id of every user-owned catalog row in a BEFORE INSERT trigger —
+/// curated ids are publicly derivable, so a client that could choose its own id
+/// could squat a future catalog row. It is still sent because it is what makes
+/// `upsert(onConflict: "id")` update rather than insert once the row exists; the
+/// row these writes *return* is the authority on what the id actually is.
+///
+/// `defaultVariationId` / `equipment` are encoded **explicitly** (as `null`,
+/// never omitted) — clearing a default variation or clearing equipment is a
+/// real user edit, so omitting the key (Swift's synthesized `Encodable` uses
+/// `encodeIfPresent`, which drops `nil` keys entirely) would make that edit
+/// impossible to persist.
+///
+/// `archivedAt` is deliberately **not** one of these rows' fields at all:
+/// archiving/unarchiving is owned exclusively by `archiveExercise`/
+/// `archiveVariation`, which write `archived_at` directly. If a save row
+/// carried it, every ordinary rename would resend whatever `archivedAt` the
+/// in-memory `Exercise`/`Variation` happened to hold (commonly `nil`, since
+/// the initializer defaults it) and silently un-archive the row on upsert.
+struct ExerciseWriteRow: Encodable {
+    let id: UUID
+    let userId: UUID
+    let name: String
+    let muscleGroup: String
+    let defaultVariationId: UUID?
+
+    enum CodingKeys: String, CodingKey {
+        case id, userId, name, muscleGroup, defaultVariationId
+    }
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(userId, forKey: .userId)
+        try c.encode(name, forKey: .name)
+        try c.encode(muscleGroup, forKey: .muscleGroup)
+        try c.encode(defaultVariationId, forKey: .defaultVariationId)   // null when nil
+    }
+}
+
+struct VariationWriteRow: Encodable {
+    let id: UUID
+    let exerciseId: UUID
+    let userId: UUID
+    let name: String
+    let equipment: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, exerciseId, userId, name, equipment
+    }
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(exerciseId, forKey: .exerciseId)
+        try c.encode(userId, forKey: .userId)
+        try c.encode(name, forKey: .name)
+        try c.encode(equipment, forKey: .equipment)   // null when nil
+    }
+}
+
+/// `updatedAt` is stamped explicitly on every write: the column's `default now()`
+/// only fires on INSERT, and there is no `moddatetime`-style trigger, so an
+/// edited note would otherwise keep its original timestamp forever.
+struct ExerciseNoteWriteRow: Encodable {
+    let userId: UUID
+    let exerciseId: UUID
+    let text: String
+    let updatedAt: Date
+}
+
+/// Sets `archived_at` on `exercises`/`variations`. The only writer of that
+/// column — `saveExercise`/`saveVariation` never touch it (see the doc comment
+/// on `ExerciseWriteRow` above).
+struct ArchiveStamp: Encodable {
+    let archivedAt: Date
+}

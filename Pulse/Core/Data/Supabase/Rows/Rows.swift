@@ -8,7 +8,19 @@ struct VariationRow: Codable {
     let id: UUID
     let name: String
     let equipment: String?
-    func toModel() -> Variation { Variation(id: id, name: name, equipment: equipment) }
+    let userId: UUID?          // user_id — nil = curated
+    let archivedAt: Date?      // archived_at
+
+    func toModel() -> Variation {
+        Variation(id: id, name: name, equipment: equipment,
+                  isCustom: userId != nil, archivedAt: archivedAt)
+    }
+}
+
+/// The caller's private note, embedded from `exercise_notes`. RLS limits the
+/// embed to the signed-in user's row, so the array is 0 or 1 element.
+struct ExerciseNoteRow: Codable {
+    let text: String
 }
 
 struct FolderRecord: Codable {
@@ -26,16 +38,22 @@ struct FolderRecord: Codable {
 struct ExerciseRow: Codable {
     let id: UUID
     let name: String
-    let muscleGroup: String          // muscle_group
-    let defaultVariationId: UUID?    // default_variation_id
-    let variations: [VariationRow]?  // embed: variations(*)
+    let muscleGroup: String              // muscle_group
+    let defaultVariationId: UUID?        // default_variation_id
+    let userId: UUID?                    // user_id — nil = curated
+    let archivedAt: Date?                // archived_at
+    let variations: [VariationRow]?      // embed: variations(*)
+    let exerciseNotes: [ExerciseNoteRow]? // embed: exercise_notes(text)
 
     func toModel() -> Exercise {
         Exercise(id: id,
                  name: name,
                  muscleGroup: muscleGroup,
                  variations: (variations ?? []).map { $0.toModel() },
-                 defaultVariationID: defaultVariationId)
+                 defaultVariationID: defaultVariationId,
+                 isCustom: userId != nil,
+                 archivedAt: archivedAt,
+                 notes: exerciseNotes?.first?.text)
     }
 }
 

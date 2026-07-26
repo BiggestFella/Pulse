@@ -159,4 +159,33 @@ final class RowMappingTests: XCTestCase {
         let session = try SupabaseDecoding.decoder.decode(SessionReadRow.self, from: json).toModel()
         XCTAssertEqual(session.sets.map(\.rir), [2, nil])
     }
+
+    /// `defaultVariationId` must encode as an explicit `null` (a cleared default
+    /// is a real user edit), while `archivedAt` isn't a field on this row at all
+    /// — archiving is owned exclusively by `archiveExercise`, so a save must
+    /// never be able to touch (and thus never able to clear) that column.
+    func testExerciseWriteRowNullsDefaultVariationAndHasNoArchivedAtField() throws {
+        let row = ExerciseWriteRow(id: UUID(), userId: UUID(), name: "Belt Squat",
+                                   muscleGroup: "Legs", defaultVariationId: nil)
+        let data = try SupabaseDecoding.encoder.encode(row)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+
+        XCTAssertTrue(json.keys.contains("default_variation_id"))   // present…
+        XCTAssertTrue(json["default_variation_id"] is NSNull)       // …as null → clears
+        XCTAssertFalse(json.keys.contains("archived_at"))           // no such field → preserved
+        XCTAssertEqual(json["muscle_group"] as? String, "Legs")     // snake_case strategy
+    }
+
+    /// Same contract as above for `variations`: `equipment` clears via explicit
+    /// null; `archived_at` is not one of this row's fields.
+    func testVariationWriteRowNullsEquipmentAndHasNoArchivedAtField() throws {
+        let row = VariationWriteRow(id: UUID(), exerciseId: UUID(), userId: UUID(),
+                                    name: "Smith", equipment: nil)
+        let data = try SupabaseDecoding.encoder.encode(row)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+
+        XCTAssertTrue(json.keys.contains("equipment"))
+        XCTAssertTrue(json["equipment"] is NSNull)
+        XCTAssertFalse(json.keys.contains("archived_at"))
+    }
 }

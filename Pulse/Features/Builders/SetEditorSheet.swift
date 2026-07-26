@@ -68,7 +68,7 @@ struct SetEditorSheet: View {
 
     private func content(_ item: BuilderExercise) -> some View {
         VStack(alignment: .leading, spacing: theme.spacing[3]) {
-            if item.exercise.variations.count > 1 {
+            if ExercisePickerLogic.offersVariationChoice(item.exercise) {
                 variationPicker(item)
             }
             tempoRow(item)
@@ -105,12 +105,18 @@ struct SetEditorSheet: View {
     }
 
     /// Picks which variation of the exercise this item uses. Shown only when the
-    /// exercise has more than one variation to choose between.
+    /// exercise has more than one *selectable* variation to choose between.
+    ///
+    /// The offered list drops archived variations (spec decision 4) while
+    /// `current` deliberately resolves against the unfiltered list: a row that
+    /// already prescribes a since-archived variation must still display its name
+    /// instead of falling back to "Default". This is exactly why the repository
+    /// keeps archived variations in the embed rather than filtering the query.
     @ViewBuilder
     private func variationPicker(_ item: BuilderExercise) -> some View {
         let current = item.exercise.variations.first { $0.id == item.variationID }
         Menu {
-            ForEach(item.exercise.variations) { v in
+            ForEach(ExercisePickerLogic.selectableVariations(item.exercise)) { v in
                 Button {
                     model.updateVariation(itemID: item.id, variationID: v.id)
                 } label: {

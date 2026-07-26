@@ -52,11 +52,28 @@ struct RecentRow: View {
 struct CatalogRow: View {
     let exercise: CatalogExercise
     let onTap: () -> Void
+    @Environment(Theme.self) private var theme
+
+    /// CUSTOM badge and/or PR tag, in that order. `LibraryRow.trailing` takes a
+    /// single erased view, so they're composed here.
+    private var trailing: AnyView? {
+        guard exercise.isCustom || exercise.hasPR else { return nil }
+        return AnyView(HStack(spacing: theme.spacing[0]) {
+            if exercise.isCustom {
+                // `.monoBadge` — the scale's style for "PR/NEW pills", matching
+                // the picker's marker for the same exercise.
+                Text("CUSTOM").pulseStyle(.monoBadge).foregroundStyle(theme.inkSoft)
+                    .accessibilityIdentifier("library.custom.\(exercise.name)")
+            }
+            if exercise.hasPR { PrTag() }
+        })
+    }
+
     var body: some View {
         LibraryRow(
             onTap: onTap,
             content: { RowNameBlock(name: exercise.name, sub: exercise.subline) },
-            trailing: exercise.hasPR ? AnyView(PrTag()) : nil)
+            trailing: trailing)
         .accessibilityIdentifier("library.exercise.\(exercise.name)")
     }
 }

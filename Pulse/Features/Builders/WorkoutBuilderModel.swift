@@ -37,6 +37,10 @@ final class WorkoutBuilderModel {
         self.workoutRepo = workouts
     }
 
+    /// The catalog repository, so the view can build an `ExerciseEditorModel`
+    /// without a second injection path down to the picker sheet.
+    var editorRepository: any ExerciseRepository { catalogRepo }
+
     /// Hydrates the editor from the persisted workout. The wizard creates an empty
     /// workout first, so on first open this loads the wizard's name/targets and an
     /// empty exercise list; for edit it loads the full graph.
@@ -87,19 +91,33 @@ final class WorkoutBuilderModel {
 
     /// Append picked exercises (deduped against existing + within the batch), each
     /// seeded with its chosen variation (fallback: the exercise default) and one
-    /// working set.
+    /// working set. Picks are resolved against the loaded catalog; an unresolvable
+    /// id is skipped (the row came from that catalog).
     func addExercises(_ picked: [PickedExercise]) {
-        var present = addedExerciseIDs
         let lookup = catalogByID
-        for p in picked where !present.contains(p.id) {
+        for p in picked {
             guard let exercise = lookup[p.id] else { continue }
-            present.insert(p.id)
-            items.append(BuilderExercise(
-                exercise: exercise,
-                variationID: p.variationID ?? exercise.defaultVariationID,
-                supersetGroup: nil,
-                sets: [SetSpec(reps: 10, rir: 2, type: .working)]))
+            addExercise(exercise, variationID: p.variationID)
         }
+    }
+
+    /// Append an exercise the caller already holds, bypassing the loaded catalog.
+    /// The seeding path for `addExercises` too, so both stay identical.
+    ///
+    /// Needed by value because `loadCatalog()` swallows a failure into
+    /// `catalogError` and leaves `catalog` untouched: an exercise just created in
+    /// the editor would then fail to resolve through `catalogByID` and be dropped
+    /// silently — a save that visibly did nothing, with the error stranded on a
+    /// picker that has already dismissed. Mirrors
+    /// `ActiveWorkoutModel.swap(exerciseIndex:to:)`, which exists for the same
+    /// reason.
+    func addExercise(_ exercise: Exercise, variationID: Variation.ID? = nil) {
+        guard !addedExerciseIDs.contains(exercise.id) else { return }
+        items.append(BuilderExercise(
+            exercise: exercise,
+            variationID: variationID ?? exercise.defaultVariationID,
+            supersetGroup: nil,
+            sets: [SetSpec(reps: 10, rir: 2, type: .working)]))
     }
 
     /// All catalog exercises by id (loaded catalog), for resolving picks.
@@ -111,10 +129,17 @@ final class WorkoutBuilderModel {
     /// grouping. Variation resets to the picked variation (or the new exercise's
     /// default).
     func replaceExercise(itemID: BuilderExercise.ID, with picked: PickedExercise) {
-        guard let i = items.firstIndex(where: { $0.id == itemID }),
-              let exercise = catalogByID[picked.id] else { return }
+        guard let exercise = catalogByID[picked.id] else { return }
+        replaceExercise(itemID: itemID, with: exercise, variationID: picked.variationID)
+    }
+
+    /// Replace by value, for an exercise the caller already holds — see
+    /// `addExercise(_:variationID:)` for why the catalog can't be trusted here.
+    func replaceExercise(itemID: BuilderExercise.ID, with exercise: Exercise,
+                         variationID: Variation.ID? = nil) {
+        guard let i = items.firstIndex(where: { $0.id == itemID }) else { return }
         items[i].exercise = exercise
-        items[i].variationID = picked.variationID ?? exercise.defaultVariationID
+        items[i].variationID = variationID ?? exercise.defaultVariationID
         // sets, supersetGroup and tempo intentionally untouched
     }
 

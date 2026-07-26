@@ -10,6 +10,7 @@ struct ExerciseDetailView: View {
     @Environment(\.weightUnit) private var weightUnit
     @State private var model: ExerciseDetailModel
     @State private var showsCalculator = false
+    @State private var editorIntent: ExerciseEditorIntent?
 
     init(exerciseID: Exercise.ID,
          exerciseRepo: any ExerciseRepository,
@@ -29,6 +30,7 @@ struct ExerciseDetailView: View {
             VStack(alignment: .leading, spacing: theme.spacing[3]) {
                 header
                 if model.showsVariationPills { variationPills }
+                notesSection
                 content
             }
             .padding(.horizontal, theme.spacing[5])
@@ -50,14 +52,75 @@ struct ExerciseDetailView: View {
                     .foregroundStyle(theme.accent)
                     .accessibilityIdentifier("exdetail.calc")
             }
+            ToolbarItem(placement: .topBarTrailing) { actionsMenu }
         }
         .task { await model.load() }
+        .sheet(item: $editorIntent) { intent in
+            // `catalog: []` is deliberate: the duplicate-name warning only
+            // applies to `.create`, and this screen never creates.
+            ExerciseEditorView(
+                model: ExerciseEditorModel(intent: intent,
+                                           repo: model.editorRepository,
+                                           catalog: []),
+                onSaved: { _ in
+                    editorIntent = nil
+                    Task { await model.load() }
+                },
+                onArchived: { editorIntent = nil; dismiss() },
+                onCancel: { editorIntent = nil })
+                .presentationDetents([.large])
+                .presentationDragIndicator(.hidden)
+                .environment(theme)
+        }
         .pulseSheet(isPresented: $showsCalculator, eyebrow: "WHAT-IF", title: "1RM calculator.") {
             if let pb = model.personalBest {
                 OneRepMaxCalculatorSheet(weight: pb.topWeight, reps: pb.reps, unit: weightUnit)
             } else {
                 OneRepMaxCalculatorSheet(unit: weightUnit)
             }
+        }
+    }
+
+    // MARK: - Actions menu
+
+    /// "Add variation" works on any exercise, curated included — variations and
+    /// notes are stored per-user. "Edit exercise" (which is also where Archive
+    /// lives) is only offered for the user's own: `.edit` is invalid for a
+    /// curated row and this view never constructs one for it.
+    private var actionsMenu: some View {
+        Menu {
+            if let exercise = model.exercise {
+                Button("Add variation") { editorIntent = .addVariation(to: exercise) }
+                    .accessibilityIdentifier("exdetail.addVariation")
+                if model.canEditExercise {
+                    Button("Edit exercise") { editorIntent = .edit(exercise) }
+                        .accessibilityIdentifier("exdetail.edit")
+                }
+            }
+        } label: {
+            Image(systemName: "ellipsis.circle").foregroundStyle(theme.ink)
+        }
+        .disabled(model.exercise == nil)
+        .accessibilityIdentifier("exdetail.menu")
+    }
+
+    // MARK: - Notes
+
+    /// The signed-in user's private note, edited inside the editor. Rendered
+    /// above the history so a setup cue is the first thing read.
+    @ViewBuilder private var notesSection: some View {
+        if let notes = model.exercise?.notes,
+           !notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            VStack(alignment: .leading, spacing: theme.spacing[1]) {
+                Text("NOTES").pulseStyle(.eyebrow).foregroundStyle(theme.inkSoft)
+                Text(notes).pulseStyle(.body).foregroundStyle(theme.inkSoft)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("exdetail.notes")
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(theme.spacing[3])
+            .overlay(RoundedRectangle(cornerRadius: theme.radiusChip)
+                .strokeBorder(theme.inkFaint, lineWidth: 1.5))
         }
     }
 

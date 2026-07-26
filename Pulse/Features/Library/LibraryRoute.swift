@@ -13,6 +13,12 @@ enum LibraryRoute: Hashable {
     case routineBuilder
     case folderCreate
     case folderEdit(folderID: UUID, name: String, colorToken: String)
+    /// Create a custom exercise. Unlike the other create routes this one is
+    /// never pushed — the Library presents the editor as a sheet, because the
+    /// editor is built as sheet chrome (grabber + rounded shell), not a pushed
+    /// screen. The case exists so the chooser can express the pick in the one
+    /// vocabulary all its options share.
+    case exerciseCreate
 
     /// Stable marker for the stub destination + UI assertions.
     var marker: String {
@@ -26,6 +32,7 @@ enum LibraryRoute: Hashable {
         case .routineBuilder:         return "builder:routine"
         case .folderCreate:           return "builder:folder"
         case .folderEdit(let id, _, _): return "folderEdit:\(id)"
+        case .exerciseCreate:         return "builder:exercise"
         }
     }
 }
