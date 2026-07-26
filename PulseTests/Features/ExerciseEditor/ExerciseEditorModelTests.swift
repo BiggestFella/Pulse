@@ -15,6 +15,22 @@ final class ExerciseEditorModelTests: XCTestCase {
         ExerciseEditorModel(intent: intent, repo: repo, catalog: store.exercises)
     }
 
+    /// A custom exercise with two persisted variations, the first of them the
+    /// default — the shape the trash / default-clearing paths need. Built through
+    /// the repository so the ids are real persisted ids.
+    private func seedCustomExercise() async throws -> Exercise {
+        let created = try await repo.saveExercise(
+            Exercise(name: "Hack Squat", muscleGroup: "Legs", variations: [], isCustom: true))
+        let machine = try await repo.saveVariation(
+            Variation(name: "Machine", isCustom: true), exerciseID: created.id)
+        _ = try await repo.saveVariation(
+            Variation(name: "Landmine", isCustom: true), exerciseID: created.id)
+        var withDefault = created
+        withDefault.defaultVariationID = machine.id
+        _ = try await repo.saveExercise(withDefault)
+        return try await repo.fetchExercise(id: created.id)!
+    }
+
     // MARK: Prefill
 
     func testCreatePrefillsNameAndMuscleFromContext() {
@@ -59,7 +75,7 @@ final class ExerciseEditorModelTests: XCTestCase {
 
     // MARK: Duplicate detection (warns, never blocks)
 
-    func testDuplicateNameWarnsCaseAndWhitespaceInsensitivelyButStillSaves() {
+    func testDuplicateNameWarnsCaseInsensitivelyOnTheTrimmedNameButStillSaves() {
         let m = model(.create(prefillName: nil, prefillMuscle: nil))
         m.name = "  bench press "
         XCTAssertEqual(m.duplicateWarning, "Bench Press")
@@ -72,10 +88,15 @@ final class ExerciseEditorModelTests: XCTestCase {
         XCTAssertNil(m.duplicateWarning)
     }
 
-    func testEditDoesNotWarnAboutItself() {
+    /// The warning exists to stop a user unknowingly creating a second copy of
+    /// something, so it is a `.create`-only affordance — an `.edit` never warns,
+    /// which also covers "an exercise is not its own duplicate".
+    func testEditNeverWarnsAboutDuplicateNames() {
         let existing = store.exercises.first { $0.isCustom }!
         let m = model(.edit(existing))
-        XCTAssertNil(m.duplicateWarning, "an exercise is not its own duplicate")
+        XCTAssertNil(m.duplicateWarning)
+        m.name = "Bench Press"
+        XCTAssertNil(m.duplicateWarning)
     }
 
     // MARK: Variation drafts
@@ -117,8 +138,10 @@ final class ExerciseEditorModelTests: XCTestCase {
     // MARK: Save
 
     func testCreateSavesExerciseVariationsAndDefaultInOrder() async throws {
+        // A name no seeded exercise has: the duplicate-warning path has its own
+        // tests and must not be exercised silently here.
         let m = model(.create(prefillName: nil, prefillMuscle: .legs))
-        m.name = "  Belt Squat  "
+        m.name = "  Sissy Squat  "
         m.notes = "  seat pin 4  "
         m.variations = [
             ExerciseEditorModel.VariationDraft(name: " Machine ", equipment: "Belt"),
@@ -128,7 +151,7 @@ final class ExerciseEditorModelTests: XCTestCase {
 
         let saved = try await m.save()
 
-        XCTAssertEqual(saved.name, "Belt Squat", "name is trimmed")
+        XCTAssertEqual(saved.name, "Sissy Squat", "name is trimmed")
         XCTAssertEqual(saved.muscleGroup, MuscleGroup.legs.rawValue)
         XCTAssertTrue(saved.isCustom)
         XCTAssertEqual(saved.variations.map(\.name), ["Machine", "Landmine"])
@@ -139,7 +162,7 @@ final class ExerciseEditorModelTests: XCTestCase {
 
         // Round-trips through the repository, not just the return value.
         let reloaded = try await repo.fetchExercise(id: saved.id)
-        XCTAssertEqual(reloaded?.name, "Belt Squat")
+        XCTAssertEqual(reloaded?.name, "Sissy Squat")
         XCTAssertEqual(reloaded?.notes, "seat pin 4")
         XCTAssertEqual(reloaded?.defaultVariationID, saved.variations[0].id)
     }
@@ -213,8 +236,9 @@ final class ExerciseEditorModelTests: XCTestCase {
     func testRetryingAFailedSaveUpdatesTheSameExerciseRatherThanCreatingASecond() async throws {
         let flaky = FlakyExerciseRepository(inner: repo)
         flaky.failNextVariationSave = true
-        let m = ExerciseEditorModel(intent: .create(prefillName: "Hack Squat", prefillMuscle: .legs),
-                                    repo: flaky, catalog: store.exercises)
+        let m = ExerciseEditorModel(
+            intent: .create(prefillName: "Pendulum Squat", prefillMuscle: .legs),
+            repo: flaky, catalog: store.exercises)
         m.variations = [ExerciseEditorModel.VariationDraft(name: "Machine")]
         m.defaultVariationDraftID = m.variations[0].id
 
@@ -222,10 +246,10 @@ final class ExerciseEditorModelTests: XCTestCase {
             _ = try await m.save()
             XCTFail("expected the first attempt to fail at the variation write")
         } catch {}
-        XCTAssertEqual(store.exercises.filter { $0.name == "Hack Squat" }.count, 1)
+        XCTAssertEqual(store.exercises.filter { $0.name == "Pendulum Squat" }.count, 1)
 
         let saved = try await m.save()
-        XCTAssertEqual(store.exercises.filter { $0.name == "Hack Squat" }.count, 1,
+        XCTAssertEqual(store.exercises.filter { $0.name == "Pendulum Squat" }.count, 1,
                        "the retry upserts the row the failed attempt inserted")
         XCTAssertEqual(saved.variations.map(\.name), ["Machine"])
         XCTAssertEqual(saved.defaultVariationID, m.variations[0].id)
@@ -237,70 +261,141 @@ final class ExerciseEditorModelTests: XCTestCase {
     func testARetryDoesNotClearADefaultAnEarlierAttemptAlreadyPersisted() async throws {
         let flaky = FlakyExerciseRepository(inner: repo)
         flaky.failNextNotesSave = true
-        let m = ExerciseEditorModel(intent: .create(prefillName: "Hack Squat", prefillMuscle: .legs),
-                                    repo: flaky, catalog: store.exercises)
+        let m = ExerciseEditorModel(
+            intent: .create(prefillName: "Pendulum Squat", prefillMuscle: .legs),
+            repo: flaky, catalog: store.exercises)
+        m.notes = "seat pin 4"        // so the note write (which fails) happens
         m.variations = [ExerciseEditorModel.VariationDraft(name: "Machine")]
         m.defaultVariationDraftID = m.variations[0].id
 
-        // Fails only at the last step, so the default is persisted by then.
+        // Fails after the default-carrying write, so the default is stored.
         do {
             _ = try await m.save()
             XCTFail("expected the first attempt to fail at the notes write")
         } catch {}
-        let midway = store.exercises.first { $0.name == "Hack Squat" }!
-        XCTAssertEqual(midway.defaultVariationID, m.variations[0].id)
+        let midway = store.exercises.filter { $0.name == "Pendulum Squat" }
+        XCTAssertEqual(midway.count, 1)
+        XCTAssertEqual(midway[0].defaultVariationID, m.variations[0].id)
 
         // Retry, failing at the variation write so the default-carrying write
-        // never runs: only the sequence's FIRST write touched the row.
+        // never runs: only the sequence's FIRST write touched the row. Asserted
+        // on the row count as well as the value, so this still fails if a retry
+        // sidesteps the whole question by inserting a second exercise.
         flaky.failNextVariationSave = true
         do {
             _ = try await m.save()
             XCTFail("expected the retry to fail at the variation write")
         } catch {}
-        let after = store.exercises.first { $0.name == "Hack Squat" }!
-        XCTAssertEqual(after.defaultVariationID, m.variations[0].id,
+        let after = store.exercises.filter { $0.name == "Pendulum Squat" }
+        XCTAssertEqual(after.count, 1)
+        XCTAssertEqual(after[0].defaultVariationID, m.variations[0].id,
                        "a re-save must not clear a default that is already stored")
     }
-}
 
-/// Wraps the in-memory repository so one chosen step of the save sequence can be
-/// made to fail, leaving the write partially applied the way a dropped
-/// connection would. Each flag fires once, so the retry can succeed.
-@MainActor
-private final class FlakyExerciseRepository: ExerciseRepository {
-    private let inner: InMemoryExerciseRepository
-    var failNextVariationSave = false
-    var failNextNotesSave = false
+    // MARK: Removing variations (delete means archive)
 
-    init(inner: InMemoryExerciseRepository) { self.inner = inner }
+    func testTrashingAnExistingVariationArchivesIt() async throws {
+        let existing = try await seedCustomExercise()
+        let m = model(.edit(existing))
+        m.removeVariationDraft(at: 1)          // "Landmine"
 
-    func fetchCatalog() async throws -> [Exercise] { try await inner.fetchCatalog() }
-    func fetchExercises(muscleGroup: String) async throws -> [Exercise] {
-        try await inner.fetchExercises(muscleGroup: muscleGroup)
+        let saved = try await m.save()
+
+        XCTAssertNotNil(saved.variations.first { $0.name == "Landmine" }?.archivedAt,
+                        "delete means archive: the row survives so logged sets still render")
+        XCTAssertNil(saved.variations.first { $0.name == "Machine" }?.archivedAt,
+                     "a variation the user kept is untouched")
     }
-    func fetchExercise(id: Exercise.ID) async throws -> Exercise? {
-        try await inner.fetchExercise(id: id)
+
+    func testTrashingTheDefaultVariationClearsTheStoredDefault() async throws {
+        let existing = try await seedCustomExercise()
+        let m = model(.edit(existing))
+        XCTAssertEqual(m.defaultVariationDraftID, existing.defaultVariationID)
+        m.removeVariationDraft(at: 0)          // the default, "Machine"
+
+        let saved = try await m.save()
+
+        XCTAssertNil(saved.defaultVariationID,
+                     "a default pointing at an archived variation resolves to nothing")
+        XCTAssertNotNil(saved.variations.first { $0.name == "Machine" }?.archivedAt)
     }
-    func alternatives(for exerciseID: Exercise.ID) async throws -> [Exercise] {
-        try await inner.alternatives(for: exerciseID)
+
+    func testRetryAfterAFailedArchiveCompletesTheRemoval() async throws {
+        let existing = try await seedCustomExercise()
+        let flaky = FlakyExerciseRepository(inner: repo)
+        flaky.failNextVariationArchive = true
+        let m = ExerciseEditorModel(intent: .edit(existing), repo: flaky, catalog: store.exercises)
+        m.removeVariationDraft(at: 1)
+
+        do {
+            _ = try await m.save()
+            XCTFail("expected the archive step to fail")
+        } catch {}
+        let midway = try await repo.fetchExercise(id: existing.id)!
+        XCTAssertNil(midway.variations.first { $0.name == "Landmine" }?.archivedAt,
+                     "the failed last step leaves it merely un-archived")
+
+        let saved = try await m.save()
+        XCTAssertNotNil(saved.variations.first { $0.name == "Landmine" }?.archivedAt)
     }
-    func saveExercise(_ exercise: Exercise) async throws -> Exercise {
-        try await inner.saveExercise(exercise)
+
+    /// A guard-rail: `.addVariation` loads no existing variation as a draft, so
+    /// the removal diff is empty by construction today. Asserted on the call
+    /// count as well as the state, so that if the view ever loads the parent's
+    /// variations into `variations`, it fails here rather than silently archiving
+    /// a curated exercise's whole variation list.
+    func testAddVariationArchivesNothing() async throws {
+        let curated = store.exercises.first { !$0.isCustom && $0.variations.count > 1 }!
+        let flaky = FlakyExerciseRepository(inner: repo)
+        let m = ExerciseEditorModel(intent: .addVariation(to: curated),
+                                    repo: flaky, catalog: store.exercises)
+        m.variations = [ExerciseEditorModel.VariationDraft(name: "Smith")]
+
+        let saved = try await m.save()
+
+        XCTAssertEqual(flaky.variationArchives, 0)
+        XCTAssertTrue(saved.variations.allSatisfy { $0.archivedAt == nil })
     }
-    func archiveExercise(id: Exercise.ID) async throws { try await inner.archiveExercise(id: id) }
-    func saveVariation(_ variation: Variation, exerciseID: Exercise.ID) async throws -> Variation {
-        if failNextVariationSave {
-            failNextVariationSave = false
-            throw RepositoryError.forced
-        }
-        return try await inner.saveVariation(variation, exerciseID: exerciseID)
+
+    // MARK: Writes the editor must NOT make
+
+    /// The workout / program / folder graphs don't embed `exercise_notes`, so an
+    /// exercise arriving from one of those carries `notes == nil` even when the
+    /// user has a note. Writing the untouched field back would delete it.
+    func testAnUntouchedNoteIsNeverRewritten() async throws {
+        let curated = store.exercises.first { !$0.isCustom }!
+        try await repo.saveNotes("seat pin 4", for: curated.id)
+        // `curated` was captured before that write, so it carries notes == nil,
+        // exactly like an exercise from a graph with no note embed.
+        let m = model(.addVariation(to: curated))
+        m.variations = [ExerciseEditorModel.VariationDraft(name: "Smith")]
+
+        _ = try await m.save()
+
+        let reloaded = try await repo.fetchExercise(id: curated.id)
+        XCTAssertEqual(reloaded?.notes, "seat pin 4", "an unedited note must survive a save")
     }
-    func archiveVariation(id: Variation.ID) async throws { try await inner.archiveVariation(id: id) }
-    func saveNotes(_ text: String, for exerciseID: Exercise.ID) async throws {
-        if failNextNotesSave {
-            failNextNotesSave = false
-            throw RepositoryError.forced
-        }
-        try await inner.saveNotes(text, for: exerciseID)
+
+    func testARenameDoesNotRewriteUnchangedVariations() async throws {
+        let existing = try await seedCustomExercise()
+        let flaky = FlakyExerciseRepository(inner: repo)
+        let m = ExerciseEditorModel(intent: .edit(existing), repo: flaky, catalog: store.exercises)
+        m.name = "Hack Squat (Machine)"
+
+        _ = try await m.save()
+
+        XCTAssertEqual(flaky.variationSaves, 0,
+                       "unchanged variations are not re-upserted, each re-asserting ownership")
+    }
+
+    func testArchiveRefusesAnExerciseTheUserDoesNotOwn() async throws {
+        let curated = store.exercises.first { !$0.isCustom }!
+        let m = model(.edit(curated))
+        XCTAssertFalse(m.canArchive)
+
+        try await m.archive()
+
+        let reloaded = try await repo.fetchExercise(id: curated.id)
+        XCTAssertNil(reloaded?.archivedAt, "only the user's own exercises can be archived")
     }
 }

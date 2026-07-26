@@ -14,6 +14,10 @@ enum ExerciseEditorIntent: Equatable {
 
     var isCreate: Bool { if case .create = self { return true }; return false }
 
+    /// The view keys read-only name/muscle fields off this, and the model keys
+    /// "never write the exercise row" off it — one definition for both.
+    var isAddVariation: Bool { if case .addVariation = self { return true }; return false }
+
     var title: String {
         switch self {
         case .create:       return "New exercise"

@@ -6,15 +6,25 @@ import Observation
 /// Saving is a sequence, not one write: `0019_value_constraints_and_catalog_integrity.sql`
 /// constrains `exercises.(default_variation_id, id)` as an FK against
 /// `variations(id, exercise_id)`, so a default variation can only be set once
-/// that variation already exists on that exercise. Hence: save the exercise,
-/// save each variation, then re-save the exercise carrying the default.
+/// that variation already exists on that exercise. So the order is fixed:
+///
+/// 1. the exercise row,
+/// 2. one `saveVariation` per usable draft,
+/// 3. the exercise row again, this time carrying the default,
+/// 4. the note, and
+/// 5. one `archiveVariation` per variation the user trashed.
+///
+/// Archiving stamps `archived_at` rather than deleting, so step 5 can never
+/// violate that FK — but a default pointing at an archived variation resolves to
+/// nothing in every pick list, so the default write still has to land first.
 ///
 /// PostgREST gives the client no transaction, so a mid-sequence failure leaves a
 /// valid exercise with fewer variations than intended. The editor reports it and
-/// the Save button is the retry — which is why the sequence is idempotent: the
+/// the Save button is the retry — which is why every step is idempotent: the
 /// exercise id is stable for the editor's lifetime (a retry upserts the same row
-/// instead of minting a second exercise) and the first write carries whatever
-/// default a previous attempt already persisted instead of clearing it.
+/// instead of minting a second exercise), each write re-sends the *intended*
+/// state rather than the state the editor loaded, and re-archiving an already
+/// archived variation is a no-op.
 @MainActor
 @Observable
 final class ExerciseEditorModel {
@@ -49,16 +59,49 @@ final class ExerciseEditorModel {
     /// inserted rather than creating a duplicate exercise.
     private let newExerciseID = UUID()
 
-    /// The default variation this editor has actually persisted so far, if any.
-    /// Carried into the first write of a retry so that re-saving never clears a
-    /// default that is already stored (`default_variation_id` is written as an
-    /// explicit `null` when nil, precisely so clearing is possible).
-    private var persistedDefaultVariationID: Variation.ID?
+    /// What this editor has persisted for `default_variation_id` so far. A plain
+    /// `Variation.ID?` can't say this: `nil` would conflate "nothing written yet"
+    /// with "the user cleared it", and since the write row encodes the column as
+    /// an explicit `null` (precisely so clearing is possible), that ambiguity is
+    /// the difference between a retry restoring the loaded default and a retry
+    /// wiping it.
+    private enum DefaultState: Equatable {
+        /// Nothing written by this editor yet — the stored value still stands.
+        case unknown
+        case set(Variation.ID)
+        case cleared
+    }
+    private var persistedDefault: DefaultState = .unknown
+
+    /// The (non-archived) variations `.edit` loaded, in display order. Anything
+    /// here that the user has since trashed is archived by the save's last step.
+    /// Empty for `.create` (nothing persisted yet) and for `.addVariation`, which
+    /// never loads existing variations as drafts. An array rather than a `Set` so
+    /// the archive step's order is deterministic.
+    private let loadedVariationIDs: [Variation.ID]
+
+    /// The note as loaded. A save that didn't touch it must not write it: the
+    /// workout/program/folder graphs don't embed `exercise_notes`, so an exercise
+    /// arriving from one of those carries `notes == nil` even when the user has a
+    /// note — and writing that back would delete it.
+    private let initialNotes: String
 
     init(intent: ExerciseEditorIntent, repo: any ExerciseRepository, catalog: [Exercise]) {
         self.intent = intent
         self.repo = repo
         self.catalog = catalog
+        switch intent {
+        case .create, .addVariation:
+            loadedVariationIDs = []
+        case let .edit(exercise):
+            loadedVariationIDs = exercise.variations.filter { $0.archivedAt == nil }.map(\.id)
+        }
+        switch intent {
+        case .create:
+            initialNotes = ""
+        case let .edit(exercise), let .addVariation(exercise):
+            initialNotes = exercise.notes ?? ""
+        }
 
         switch intent {
         case let .create(prefillName, prefillMuscle):
@@ -116,10 +159,12 @@ final class ExerciseEditorModel {
 
     func addVariationDraft() { variations.append(VariationDraft()) }
 
+    /// Trashes one row. If it was the chosen default, the choice goes with it —
+    /// `save()` is what turns that into a stored `null` and archives the
+    /// variation server-side; until then this is a local edit only.
     func removeVariationDraft(at index: Int) {
         guard variations.indices.contains(index) else { return }
         let removed = variations.remove(at: index)
-        // Never leave the default pointing at a row that no longer exists.
         if defaultVariationDraftID == removed.id { defaultVariationDraftID = nil }
     }
 
@@ -134,11 +179,12 @@ final class ExerciseEditorModel {
 
         do {
             let exerciseID = try await saveExerciseRow()
-            for draft in usableDrafts {
+            for draft in usableDrafts where needsWrite(draft) {
                 _ = try await repo.saveVariation(variation(from: draft), exerciseID: exerciseID)
             }
             try await saveDefaultVariationIfNeeded(exerciseID: exerciseID)
-            try await repo.saveNotes(notes, for: exerciseID)
+            try await saveNotesIfChanged(exerciseID: exerciseID)
+            try await archiveRemovedVariations()
 
             guard let reloaded = try await repo.fetchExercise(id: exerciseID) else {
                 throw RepositoryError.notFound
@@ -156,24 +202,43 @@ final class ExerciseEditorModel {
     private func saveExerciseRow() async throws -> Exercise.ID {
         switch intent {
         case .create:
+            // Nothing is stored yet on the first attempt, so `.unknown` is nil.
             let created = try await repo.saveExercise(
                 Exercise(id: newExerciseID, name: trimmedName,
                          muscleGroup: muscleGroup.rawValue, variations: [],
-                         defaultVariationID: persistedDefaultVariationID, isCustom: true))
+                         defaultVariationID: defaultToWrite(storedDefault: nil),
+                         isCustom: true))
             return created.id
         case let .edit(exercise):
             var updated = exercise
             updated.name = trimmedName
             updated.muscleGroup = muscleGroup.rawValue
-            // Keep whatever default is already stored (the exercise's own, or a
-            // newer one this editor persisted): this write must never clear it.
-            if let persisted = persistedDefaultVariationID {
-                updated.defaultVariationID = persisted
-            }
+            updated.defaultVariationID =
+                defaultToWrite(storedDefault: exercise.defaultVariationID)
             return try await repo.saveExercise(updated).id
         case let .addVariation(exercise):
             return exercise.id
         }
+    }
+
+    /// What the first write should put in `default_variation_id`: whatever is
+    /// already stored, unless a previous attempt of this same save already moved
+    /// it — a retry re-sends its own intent, never the state it loaded.
+    private func defaultToWrite(storedDefault: Variation.ID?) -> Variation.ID? {
+        switch persistedDefault {
+        case .unknown:      return storedDefault
+        case let .set(id):  return id
+        case .cleared:      return nil
+        }
+    }
+
+    /// A draft that matches the variation it was loaded from needs no write — a
+    /// rename would otherwise re-upsert every row, each one re-asserting
+    /// ownership server-side for no change.
+    private func needsWrite(_ draft: VariationDraft) -> Bool {
+        guard let existing = draft.existing else { return true }
+        let candidate = variation(from: draft)
+        return candidate.name != existing.name || candidate.equipment != existing.equipment
     }
 
     private func variation(from draft: VariationDraft) -> Variation {
@@ -186,31 +251,65 @@ final class ExerciseEditorModel {
             archivedAt: draft.existing?.archivedAt)
     }
 
-    /// Second exercise write, carrying the default. Skipped for `.addVariation`
-    /// (the user cannot change a curated exercise's default) and when the chosen
-    /// default is a draft that got dropped as blank.
-    private func saveDefaultVariationIfNeeded(exerciseID: Exercise.ID) async throws {
-        guard !intentIsAddVariation else { return }
+    /// The default the user has chosen, as a value that can actually be written:
+    /// `nil` means "no default", not "unspecified". A choice whose draft was
+    /// dropped as blank counts as no choice.
+    private var intendedDefaultID: Variation.ID? {
         guard let chosen = defaultVariationDraftID,
-              usableDrafts.contains(where: { $0.id == chosen }),
-              var current = try await repo.fetchExercise(id: exerciseID)
-        else { return }
-        guard current.defaultVariationID != chosen else {
-            persistedDefaultVariationID = chosen
+              usableDrafts.contains(where: { $0.id == chosen }) else { return nil }
+        return chosen
+    }
+
+    /// Second exercise write, carrying the default — which may be `nil`, because
+    /// trashing the default variation (or un-starring it) has to be storable.
+    /// Skipped entirely for `.addVariation`: the user cannot change a curated
+    /// exercise's default, and the row may not even be theirs to write.
+    private func saveDefaultVariationIfNeeded(exerciseID: Exercise.ID) async throws {
+        guard !intent.isAddVariation else { return }
+        let intended = intendedDefaultID
+        guard var current = try await repo.fetchExercise(id: exerciseID) else { return }
+        guard current.defaultVariationID != intended else {
+            // Already stored — record it so a retry's first write re-sends this
+            // state rather than the one the editor loaded.
+            persistedDefault = intended.map(DefaultState.set) ?? .cleared
             return
         }
-        current.defaultVariationID = chosen
+        current.defaultVariationID = intended
         _ = try await repo.saveExercise(current)
-        persistedDefaultVariationID = chosen
+        persistedDefault = intended.map(DefaultState.set) ?? .cleared
     }
 
-    private var intentIsAddVariation: Bool {
-        if case .addVariation = intent { return true }
-        return false
+    /// Delete means archive (spec decision 4): a variation the user trashed is
+    /// stamped `archived_at`, so it leaves every pick list while the sets already
+    /// logged against it still render its name. Last in the sequence — a failure
+    /// here leaves it merely un-archived, which the next Save finishes.
+    ///
+    /// A no-op for `.create` (nothing was loaded) and for `.addVariation`, which
+    /// deliberately loads no existing variation as a draft and so must never
+    /// conclude the user removed them all.
+    private func archiveRemovedVariations() async throws {
+        guard !intent.isAddVariation else { return }
+        let kept = Set(usableDrafts.map(\.id))
+        for id in loadedVariationIDs where !kept.contains(id) {
+            try await repo.archiveVariation(id: id)
+        }
     }
 
+    /// Writes the note only when the user actually changed it — see
+    /// `initialNotes`: an unconditional write would clear a note the editor was
+    /// never given.
+    private func saveNotesIfChanged(exerciseID: Exercise.ID) async throws {
+        let trimmed = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed != initialNotes.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
+        try await repo.saveNotes(notes, for: exerciseID)
+    }
+
+    /// `canArchive` is the authority on whether this is the user's own exercise:
+    /// the live repository would reject a curated row, but the in-memory one
+    /// matches on id alone, so without this guard a mock-backed test could
+    /// "archive" a catalog exercise and never notice the misuse.
     func archive() async throws {
-        guard case let .edit(exercise) = intent else { return }
+        guard canArchive, case let .edit(exercise) = intent else { return }
         saving = true
         errorText = nil
         defer { saving = false }
