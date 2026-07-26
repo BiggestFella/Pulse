@@ -2003,7 +2003,7 @@ git commit -m "feat(exercises): exercise editor sheet"
 
 The picker sheet stays a dumb view: it takes an **optional** `onCreate` callback and only renders the create row when one is supplied. Hosts own the editor sheet and the catalog reload. Optional keeps every existing construction site (and the previews) compiling.
 
-- [ ] **Step 1: Write the failing logic test**
+- [x] **Step 1: Write the failing logic test**
 
 Append to `PulseTests/Features/Builders/ExercisePickerLogicTests.swift`:
 
@@ -2024,7 +2024,7 @@ func testSelectableVariationsKeepsOrder() {
 }
 ```
 
-- [ ] **Step 2: Run to verify it fails**
+- [x] **Step 2: Run to verify it fails**
 
 ```bash
 xcodebuild -project Pulse.xcodeproj -scheme Pulse -destination "platform=iOS Simulator,id=$(scripts/select-simulator.sh)" build-for-testing
@@ -2032,7 +2032,7 @@ xcodebuild -project Pulse.xcodeproj -scheme Pulse -destination "platform=iOS Sim
 
 Expected: compile failure — no `selectableVariations` member.
 
-- [ ] **Step 3: Add the filter to the logic type**
+- [x] **Step 3: Add the filter to the logic type**
 
 Add to `Pulse/Features/Builders/ExercisePickerLogic.swift`:
 
@@ -2045,7 +2045,7 @@ Add to `Pulse/Features/Builders/ExercisePickerLogic.swift`:
     }
 ```
 
-- [ ] **Step 4: Use it in the sheet, and add the create row + Custom marker**
+- [x] **Step 4: Use it in the sheet, and add the create row + Custom marker**
 
 In `ExercisePickerSheet.swift`:
 
@@ -2107,7 +2107,7 @@ then use `selectable.count > 1` in place of `ex.variations.count > 1` (three sit
 
 Render it at the end of **both** list bodies so it is reachable in sectioned and alphabetical modes: append `createRow` after the `ForEach` inside `sectionedList`'s `VStack`, and after the `ForEach` inside `alphabeticalList`'s `LazyVStack`.
 
-- [ ] **Step 5: Wire the builder host**
+- [x] **Step 5: Wire the builder host**
 
 In `WorkoutBuilderView.swift`, where `ExercisePickerSheet` is constructed, pass the callback and present the editor. Add the state:
 
@@ -2177,7 +2177,7 @@ extension ExerciseEditorIntent: Identifiable {
 
 Check the real name of the existing add-picks method in `WorkoutBuilderModel` (around line 115) and call that instead of `add(picks:)` if it differs — do not add a duplicate path.
 
-- [ ] **Step 6: Wire the swap sheet host**
+- [x] **Step 6: Wire the swap sheet host**
 
 In `SwapSheet.swift`, add the same callback. `SwapSheet` is a `View` with only `model: ActiveWorkoutModel`, so hold the intent locally:
 
@@ -2200,7 +2200,7 @@ Pass `onCreate:` to `ExercisePickerSheet` exactly as in Step 5, and attach the s
 
 `ActiveWorkoutModel` must expose its exercise repository the same way `WorkoutBuilderModel` does — add a `catalogRepository` computed property to it if one is not already public.
 
-- [ ] **Step 7: Run the tests and build**
+- [x] **Step 7: Run the tests and build**
 
 ```bash
 xcodegen generate && xcodebuild -project Pulse.xcodeproj -scheme Pulse -destination "platform=iOS Simulator,id=$(scripts/select-simulator.sh)" build-for-testing && xcodebuild -project Pulse.xcodeproj -scheme Pulse -destination "platform=iOS Simulator,id=$(scripts/select-simulator.sh)" -parallel-testing-enabled NO test-without-building -only-testing:PulseTests
@@ -2208,7 +2208,7 @@ xcodegen generate && xcodebuild -project Pulse.xcodeproj -scheme Pulse -destinat
 
 Expected: BUILD SUCCEEDED, whole unit suite passes including the two new logic tests.
 
-- [ ] **Step 8: Commit**
+- [x] **Step 8: Commit**
 
 ```bash
 git add Pulse/Features/Builders Pulse/Features/ActiveWorkout/Sheets/SwapSheet.swift Pulse/Features/ExerciseEditor/ExerciseEditorIntent.swift PulseTests/Features/Builders/ExercisePickerLogicTests.swift
@@ -2226,7 +2226,7 @@ git commit -m "feat(builders): create an exercise from the picker and swap sheet
 - Modify: `Pulse/Features/ExerciseDetail/ExerciseDetailModel.swift`
 - Modify: `Pulse/Features/ExerciseDetail/ExerciseDetailView.swift`
 
-- [ ] **Step 1: Add the route**
+- [x] **Step 1: Add the route**
 
 In `LibraryRoute.swift`, add the case and its marker:
 
@@ -2240,7 +2240,7 @@ and in `marker`:
         case .exerciseCreate:         return "builder:exercise"
 ```
 
-- [ ] **Step 2: Add the chooser option**
+- [x] **Step 2: Add the chooser option**
 
 In `CreateChooserSheet.swift`, after the Folder option:
 
@@ -2250,7 +2250,7 @@ In `CreateChooserSheet.swift`, after the Folder option:
                    id: "create.exercise") { onPick(.exerciseCreate) }
 ```
 
-- [ ] **Step 3: Route it in LibraryView**
+- [x] **Step 3: Route it in LibraryView**
 
 In `LibraryView.swift`'s route switch (alongside `case .folderCreate:`), present the editor and push to the saved exercise:
 
@@ -2270,7 +2270,7 @@ In `LibraryView.swift`'s route switch (alongside `case .folderCreate:`), present
 
 Match the surrounding cases' actual presentation and dismissal idiom — read the switch first; if the other cases render a destination view for a `NavigationStack` push rather than setting `model.route`, follow that instead. `LibraryModel` needs `exerciseRepository` and `catalogExercises` accessors if it does not already expose the catalog it renders in BROWSE EXERCISES; add them rather than injecting a second repository.
 
-- [ ] **Step 4: Add the Custom marker to Library's browse rows**
+- [x] **Step 4: Add the Custom marker to Library's browse rows**
 
 In `LibraryView.swift`, where a browse-exercise row renders its name (near the `StatLabel("\(group.muscle) · \(group.items.count)")` block), add the same marker used in the picker:
 
@@ -2283,7 +2283,7 @@ In `LibraryView.swift`, where a browse-exercise row renders its name (near the `
 
 If the row's item type is a Library-specific view model rather than `Exercise`, thread an `isCustom` flag onto it in `LibraryModels.swift` and populate it where the model maps catalog exercises.
 
-- [ ] **Step 5: Add the detail-screen actions**
+- [x] **Step 5: Add the detail-screen actions**
 
 In `ExerciseDetailModel.swift`, add write paths (the model already holds `exerciseRepo`):
 
@@ -2353,7 +2353,7 @@ Also render the note when present, above the history list:
                 }
 ```
 
-- [ ] **Step 6: Build and run the unit suite**
+- [x] **Step 6: Build and run the unit suite**
 
 ```bash
 xcodegen generate && xcodebuild -project Pulse.xcodeproj -scheme Pulse -destination "platform=iOS Simulator,id=$(scripts/select-simulator.sh)" build-for-testing && xcodebuild -project Pulse.xcodeproj -scheme Pulse -destination "platform=iOS Simulator,id=$(scripts/select-simulator.sh)" -parallel-testing-enabled NO test-without-building -only-testing:PulseTests
@@ -2361,7 +2361,7 @@ xcodegen generate && xcodebuild -project Pulse.xcodeproj -scheme Pulse -destinat
 
 Expected: BUILD SUCCEEDED, unit suite passes. Existing Library route tests may assert an exhaustive marker list — add `builder:exercise` where they do.
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add Pulse/Features/Library Pulse/Features/ExerciseDetail PulseTests
