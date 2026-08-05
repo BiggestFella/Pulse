@@ -190,6 +190,22 @@ final class ActiveWorkoutFlowTests: XCTestCase {
         XCTAssertNotEqual(app.staticTexts["active.exerciseName"].label, before)   // landed on a different exercise
     }
 
+    // BAK-312 — the History sheet's rows live in their own scroll view, so a long
+    // history scrolls instead of overflowing the sheet and clipping it top and
+    // bottom (the header was the first thing pushed off-screen). Asserting the
+    // "RECENT" header stays hittable alongside the rows pins that structure: move
+    // the rows back into the outer stack and the scroll container disappears.
+    func testHistorySheetScrollsAndKeepsHeaderVisible() {
+        let app = launch()
+        startAndBegin(app)
+        app.buttons["active.chip.history"].tap()
+        let rows = app.scrollViews["history.setRows"]
+        XCTAssertTrue(rows.waitForExistence(timeout: 3))
+        let header = app.staticTexts["history.header"]
+        XCTAssertTrue(header.exists)
+        XCTAssertTrue(header.isHittable)   // not clipped out of the sheet
+    }
+
     // AC7 / AC8 — logging a non-superset set shows rest; chips adjust; skip → active.
     func testRestAppearsAndChipsAdjust() {
         let app = launch()
