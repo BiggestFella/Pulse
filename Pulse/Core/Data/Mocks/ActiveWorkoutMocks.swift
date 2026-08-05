@@ -71,6 +71,31 @@ struct MockHistoryRepository: HistoryRepository {
     }
 }
 
+/// Many sessions' worth of sets for every exercise — what an established lift
+/// actually looks like through `SessionHistory` (up to `sessionLimit` sessions,
+/// flattened). Gated behind `-uiTestLongHistory` so only the History sheet's
+/// scrolling test sees it: the sheet used to overflow and clip itself on a
+/// history this size (BAK-312).
+struct LongHistoryRepository: HistoryRepository {
+    /// Enough rows to overflow the sheet at either detent on any iPhone. The
+    /// scrolling test addresses the last row by index, so this count is part of
+    /// the contract with `ActiveWorkoutFlowTests`.
+    static let setCount = 30
+
+    func recentSets(exerciseID: Exercise.ID) async throws -> [SessionSet] {
+        // The leading three sets match MockHistoryRepository so progression
+        // suggestions and warmup seeding behave identically under either mock
+        // (positional slot matching only reads the first sets, BAK-207); the rest
+        // are older sessions, descending in weight as the history recedes.
+        let recent = try await MockHistoryRepository().recentSets(exerciseID: exerciseID)
+        let older = (recent.count..<Self.setCount).map { i in
+            SessionSet(exerciseID: exerciseID, order: 4 + i,
+                       reps: 12 - (i % 6), weight: 60 - Double(i % 5) * 2.5, type: .working)
+        }
+        return recent + older
+    }
+}
+
 /// History where the most-recent session hit the working target at a known
 /// weight — used to assert `progressionSuggestion` bumps by the increment.
 struct MetTargetHistoryRepository: HistoryRepository {

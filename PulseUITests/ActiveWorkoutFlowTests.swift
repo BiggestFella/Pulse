@@ -2,9 +2,9 @@ import XCTest
 
 final class ActiveWorkoutFlowTests: XCTestCase {
 
-    private func launch() -> XCUIApplication {
+    private func launch(extraArguments: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments += ["-uiMock"]   // pin to the in-memory mock world
+        app.launchArguments += ["-uiMock"] + extraArguments   // pin to the in-memory mock world
         app.launch()
         return app
     }
@@ -190,20 +190,58 @@ final class ActiveWorkoutFlowTests: XCTestCase {
         XCTAssertNotEqual(app.staticTexts["active.exerciseName"].label, before)   // landed on a different exercise
     }
 
-    // BAK-312 — the History sheet's rows live in their own scroll view, so a long
-    // history scrolls instead of overflowing the sheet and clipping it top and
-    // bottom (the header was the first thing pushed off-screen). Asserting the
-    // "RECENT" header stays hittable alongside the rows pins that structure: move
-    // the rows back into the outer stack and the scroll container disappears.
-    func testHistorySheetScrollsAndKeepsHeaderVisible() {
-        let app = launch()
+    // BAK-312 — a long history scrolls inside the History sheet instead of
+    // overflowing it and getting clipped at both ends (the "RECENT" header was the
+    // first thing pushed off-screen, and the overflowing rows were unreachable).
+    // `-uiTestLongHistory` supplies LongHistoryRepository's 30 sets, so the last
+    // row starts below the fold on any iPhone and has to be scrolled to.
+    func testHistorySheetScrollsThroughALongHistory() {
+        let app = launch(extraArguments: ["-uiTestLongHistory"])
         startAndBegin(app)
+        // Swap to Back Squat first. The mock's resolved workout varies by weekday
+        // (BAK-64), and on an exercise with 2+ variations the sheet's pills filter
+        // history down to the selected variation — which would drop the mock's
+        // variation-less sets and leave nothing to scroll. Back Squat has no
+        // variations in the mock catalog, so the full 30 rows show on any day.
+        app.buttons["active.chip.swap"].tap()
+        XCTAssertTrue(app.buttons["picker-filter-All"].waitForExistence(timeout: 5))
+        app.buttons["picker-filter-All"].tap()
+        XCTAssertTrue(app.buttons["picker-row-Back Squat"].waitForExistence(timeout: 5))
+        app.buttons["picker-row-Back Squat"].tap()
+        XCTAssertTrue(app.buttons["active.chip.history"].waitForExistence(timeout: 5))
+
         app.buttons["active.chip.history"].tap()
-        let rows = app.scrollViews["history.setRows"]
-        XCTAssertTrue(rows.waitForExistence(timeout: 3))
+
         let header = app.staticTexts["history.header"]
-        XCTAssertTrue(header.exists)
-        XCTAssertTrue(header.isHittable)   // not clipped out of the sheet
+        XCTAssertTrue(header.waitForExistence(timeout: 5))
+        XCTAssertTrue(historyRow(app, "history.set.0").waitForExistence(timeout: 5),
+                      "the sheet should show history rows, not the empty state")
+
+        // Walk to the last of LongHistoryRepository.setCount rows. Each swipe
+        // re-anchors on whatever row is on-screen by then.
+        let last = historyRow(app, "history.set.29")
+        var swipes = 0
+        while !last.isHittable, swipes < 15 {
+            guard let anchor = onScreenHistoryRows(app).first else { break }
+            anchor.swipeUp()
+            swipes += 1
+        }
+        XCTAssertTrue(last.isHittable, "the last row of a long history should scroll into reach")
+        XCTAssertGreaterThan(swipes, 0, "30 rows should not fit at once — the test would prove nothing")
+        XCTAssertTrue(header.isHittable, "the header stays pinned above the scrolling rows")
+    }
+
+    /// Queried type-agnostically: a combined accessibility element's reported type
+    /// is a SwiftUI implementation detail, and the row identifier is what matters.
+    private func historyRow(_ app: XCUIApplication, _ id: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+
+    private func onScreenHistoryRows(_ app: XCUIApplication) -> [XCUIElement] {
+        app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'history.set.'"))
+            .allElementsBoundByIndex
+            .filter(\.isHittable)
     }
 
     // AC7 / AC8 — logging a non-superset set shows rest; chips adjust; skip → active.

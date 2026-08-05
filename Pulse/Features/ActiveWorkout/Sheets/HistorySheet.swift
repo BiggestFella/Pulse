@@ -79,7 +79,7 @@ struct HistorySheet: View {
     private var setRows: some View {
         ScrollView {
             VStack(spacing: theme.spacing[2]) {
-                ForEach(Array(visibleSets.enumerated()), id: \.offset) { _, s in
+                ForEach(Array(visibleSets.enumerated()), id: \.offset) { idx, s in
                     HStack {
                         Text("\(s.reps) reps").foregroundStyle(theme.ink)
                         Spacer()
@@ -90,11 +90,14 @@ struct HistorySheet: View {
                     .padding(theme.spacing[2])
                     .frame(maxWidth: .infinity)
                     .background(theme.surface, in: RoundedRectangle(cornerRadius: theme.radiusCard))
+                    // One element per row: VoiceOver reads "10 reps, 55 kg" as a
+                    // unit, and the scrolling test can address a row by position.
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("history.set.\(idx)")
                 }
             }
         }
         .scrollBounceBehavior(.basedOnSize)
-        .accessibilityIdentifier("history.setRows")
     }
 
     private var emptyState: some View {
