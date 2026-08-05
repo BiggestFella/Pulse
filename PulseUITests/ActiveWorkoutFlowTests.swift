@@ -191,10 +191,12 @@ final class ActiveWorkoutFlowTests: XCTestCase {
     }
 
     // BAK-312 — a long history scrolls inside the History sheet instead of
-    // overflowing it and getting clipped at both ends (the "RECENT" header was the
-    // first thing pushed off-screen, and the overflowing rows were unreachable).
-    // `-uiTestLongHistory` supplies LongHistoryRepository's 30 sets, so the last
-    // row starts below the fold on any iPhone and has to be scrolled to.
+    // overflowing it and getting clipped at both ends. The header assertions are the
+    // regression guard proper: with the rows in a bare VStack, 30 of them overflowed
+    // the sheet and SwiftUI clipped it symmetrically, so the "RECENT" eyebrow was
+    // pushed off-screen entirely — visible, per the bug report, as a list cut off at
+    // the top. Reaching the last row covers the other half (the overflow was
+    // unreachable). `-uiTestLongHistory` supplies LongHistoryRepository's 30 sets.
     func testHistorySheetScrollsThroughALongHistory() {
         let app = launch(extraArguments: ["-uiTestLongHistory"])
         startAndBegin(app)
@@ -216,14 +218,19 @@ final class ActiveWorkoutFlowTests: XCTestCase {
         XCTAssertTrue(header.waitForExistence(timeout: 5))
         XCTAssertTrue(historyRow(app, "history.set.0").waitForExistence(timeout: 5),
                       "the sheet should show history rows, not the empty state")
+        // The bug itself: 30 rows used to push the header out of the sheet.
+        XCTAssertTrue(header.isHittable, "the header should stay on screen under a long history")
+        XCTAssertTrue(historyRow(app, "history.set.0").isHittable,
+                      "the first row should stay on screen under a long history")
 
-        // Walk to the last of LongHistoryRepository.setCount rows. Each swipe
-        // re-anchors on whatever row is on-screen by then.
+        // Walk to the last of LongHistoryRepository.setCount rows. `app.swipeUp()`
+        // is the mechanism the rest of the suite uses (see CustomExerciseFlowUITests
+        // .scrollTo): XCUITest won't auto-scroll a SwiftUI ScrollView, and a swipe
+        // anchored on a single ~40pt row is too short to move one.
         let last = historyRow(app, "history.set.29")
         var swipes = 0
-        while !last.isHittable, swipes < 15 {
-            guard let anchor = onScreenHistoryRows(app).first else { break }
-            anchor.swipeUp()
+        while !last.isHittable, swipes < 10 {
+            app.swipeUp()
             swipes += 1
         }
         XCTAssertTrue(last.isHittable, "the last row of a long history should scroll into reach")
@@ -235,13 +242,6 @@ final class ActiveWorkoutFlowTests: XCTestCase {
     /// is a SwiftUI implementation detail, and the row identifier is what matters.
     private func historyRow(_ app: XCUIApplication, _ id: String) -> XCUIElement {
         app.descendants(matching: .any).matching(identifier: id).firstMatch
-    }
-
-    private func onScreenHistoryRows(_ app: XCUIApplication) -> [XCUIElement] {
-        app.descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier BEGINSWITH 'history.set.'"))
-            .allElementsBoundByIndex
-            .filter(\.isHittable)
     }
 
     // AC7 / AC8 — logging a non-superset set shows rest; chips adjust; skip → active.
