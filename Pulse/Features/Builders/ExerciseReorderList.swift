@@ -51,16 +51,27 @@ struct ExerciseReorderList: View {
     private func row(_ item: BuilderExercise) -> some View {
         let lifted = draggingID == item.id
         return HStack(spacing: theme.spacing[2]) {
+            // The handle is its own accessibility element rather than a combined
+            // part of the row: dragging is unusable under VoiceOver, so it carries
+            // the equivalent Move up / Move down actions — and an element of its
+            // own is also the only way a UI test can aim a drag at it (a combined
+            // row element takes the union of its *visible* children's frames, so
+            // hiding the handle put it outside the row element's own frame).
             Image(systemName: "line.3.horizontal")
                 .foregroundStyle(lifted ? theme.accent : theme.inkFaint)
                 .frame(width: handleWidth, height: rowHeight)
                 .contentShape(Rectangle())
                 .gesture(drag(item))
-                .accessibilityHidden(true)
+                .accessibilityIdentifier("reorder-handle-\(item.exercise.name)")
+                .accessibilityLabel("Reorder \(item.exercise.name)")
+                .accessibilityHint("Drag to reorder, or use the move actions")
+                .accessibilityAction(named: "Move up") { shift(item, by: -1) }
+                .accessibilityAction(named: "Move down") { shift(item, by: 1) }
             Text(item.exercise.name)
                 .pulseStyle(.rowTitle)
                 .foregroundStyle(theme.ink)
                 .lineLimit(1)
+                .accessibilityIdentifier("reorder-row-\(item.exercise.name)")
             Spacer(minLength: 0)
         }
         .padding(.trailing, theme.spacing[3])
@@ -68,14 +79,6 @@ struct ExerciseReorderList: View {
         .background(theme.surface, in: RoundedRectangle(cornerRadius: theme.radiusChip))
         .overlay(RoundedRectangle(cornerRadius: theme.radiusChip)
             .stroke(lifted ? theme.accent : .clear, lineWidth: 2))
-        // Dragging is unusable under VoiceOver, so the move is also offered as a
-        // pair of custom actions on the (combined) row element.
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("reorder-row-\(item.exercise.name)")
-        .accessibilityLabel(item.exercise.name)
-        .accessibilityHint("Drag the handle to reorder")
-        .accessibilityAction(named: "Move up") { shift(item, by: -1) }
-        .accessibilityAction(named: "Move down") { shift(item, by: 1) }
     }
 
     private func drag(_ item: BuilderExercise) -> some Gesture {

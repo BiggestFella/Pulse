@@ -55,23 +55,32 @@ final class WorkoutReorderUITests: XCTestCase {
 
     func testDraggingTheBottomExerciseToTheTopReordersIt() {
         let app = launchInReorderMode()
-        let first = reorderRow(app, pushExercises[0])
-        let last = reorderRow(app, pushExercises[4])
-        XCTAssertTrue(first.waitForExistence(timeout: 5))
-        XCTAssertTrue(last.waitForExistence(timeout: 5))
-        if !last.isHittable { app.swipeUp() }
-        let firstTop = first.frame.minY
-        XCTAssertGreaterThan(last.frame.minY, firstTop, "the bottom row starts below the top row")
+        let firstRow = reorderRow(app, pushExercises[0])
+        let lastRow = reorderRow(app, pushExercises[4])
+        XCTAssertTrue(firstRow.waitForExistence(timeout: 5))
+        XCTAssertTrue(lastRow.waitForExistence(timeout: 5))
+        if !lastRow.isHittable { app.swipeUp() }
+        XCTAssertGreaterThan(lastRow.frame.minY, firstRow.frame.minY,
+                             "the bottom row should start below the top row")
 
-        // Drag by the ≡ handle (the leading edge of the row) up past the first row.
-        let handle = last.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.5))
-        let target = first.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.2))
-        handle.press(forDuration: 0.3, thenDragTo: target)
+        // Reordering is a drag on the row's ≡ handle (a separate element from the
+        // row label, so a drag elsewhere still scrolls the editor). Slow velocity
+        // and a hold at the end give SwiftUI intermediate touches to track and time
+        // to settle before the finger lifts.
+        let handle = app.descendants(matching: .any)
+            .matching(identifier: "reorder-handle-\(pushExercises[4])")
+            .firstMatch
+        XCTAssertTrue(handle.waitForExistence(timeout: 5), "the bottom row has no drag handle")
+        handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.3,
+                   thenDragTo: firstRow.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)),
+                   withVelocity: .slow,
+                   thenHoldForDuration: 0.3)
 
-        let movedUp = expectation(for: NSPredicate { element, _ in
-            guard let row = element as? XCUIElement else { return false }
-            return row.frame.minY <= firstTop
-        }, evaluatedWith: last)
-        wait(for: [movedUp], timeout: 5)
+        let movedAboveTheFirstRow = expectation(for: NSPredicate { element, _ in
+            guard let dragged = element as? XCUIElement else { return false }
+            return dragged.frame.minY < firstRow.frame.minY
+        }, evaluatedWith: lastRow)
+        wait(for: [movedAboveTheFirstRow], timeout: 5)
     }
 }
