@@ -13,9 +13,11 @@ import SwiftUI
 ///
 /// A plain `VStack` is sized by its content instead of by arithmetic and adds no
 /// nested scroll view, so every row is laid out and the editor scrolls normally.
-/// The drag below replaces the List's edit-mode reorder: press the ≡ handle and
-/// drag. The gesture is scoped to the handle so a drag anywhere else still
-/// scrolls the editor.
+/// Reorder replaces the List's edit-mode drag with two affordances: press-and-drag
+/// the ≡ handle (scoped to the handle, so a drag anywhere else still scrolls the
+/// editor), or tap a row's ▲ / ▼ buttons. The buttons are not just an
+/// accessibility fallback — a gesture nested in a scroll view is at the mercy of
+/// whichever recognizer claims the pan, and reordering must not be.
 struct ExerciseReorderList: View {
     let items: [BuilderExercise]
     /// Flat move in `items` coordinates: the element at `from` ends up at `to`.
@@ -64,7 +66,7 @@ struct ExerciseReorderList: View {
                 .gesture(drag(item))
                 .accessibilityIdentifier("reorder-handle-\(item.exercise.name)")
                 .accessibilityLabel("Reorder \(item.exercise.name)")
-                .accessibilityHint("Drag to reorder, or use the move actions")
+                .accessibilityHint("Press and drag to reorder, or use the move actions")
                 .accessibilityAction(named: "Move up") { shift(item, by: -1) }
                 .accessibilityAction(named: "Move down") { shift(item, by: 1) }
             Text(item.exercise.name)
@@ -73,6 +75,8 @@ struct ExerciseReorderList: View {
                 .lineLimit(1)
                 .accessibilityIdentifier("reorder-row-\(item.exercise.name)")
             Spacer(minLength: 0)
+            moveButton(item, by: -1, symbol: "chevron.up", label: "Move up")
+            moveButton(item, by: 1, symbol: "chevron.down", label: "Move down")
         }
         .padding(.trailing, theme.spacing[3])
         .frame(maxWidth: .infinity, minHeight: rowHeight, alignment: .leading)
@@ -81,30 +85,59 @@ struct ExerciseReorderList: View {
             .stroke(lifted ? theme.accent : .clear, lineWidth: 2))
     }
 
+    /// Step a row one place up or down. Dragging is the primary affordance, but
+    /// it is a gesture competing with the editor's ScrollView — these keep the
+    /// order changeable no matter who wins that contest, and give VoiceOver and
+    /// Switch Control a first-class way to reorder.
+    private func moveButton(_ item: BuilderExercise, by delta: Int,
+                            symbol: String, label: String) -> some View {
+        let from = items.firstIndex(where: { $0.id == item.id })
+        let enabled = from.map { items.indices.contains($0 + delta) } ?? false
+        return Button { shift(item, by: delta) } label: {
+            Image(systemName: symbol)
+                .foregroundStyle(enabled ? theme.accent : theme.inkFaint)
+                .frame(width: handleWidth, height: rowHeight)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .accessibilityIdentifier("reorder-\(delta < 0 ? "up" : "down")-\(item.exercise.name)")
+        .accessibilityLabel("\(label): \(item.exercise.name)")
+    }
+
+    /// A bare `DragGesture` inside the editor's `ScrollView` never fired — the
+    /// scroll view claims the pan. Sequencing it behind a long press claims the
+    /// touch before any movement, the same press-then-drag shape UIKit's own
+    /// reorder uses.
     private func drag(_ item: BuilderExercise) -> some Gesture {
-        DragGesture(minimumDistance: 2)
+        LongPressGesture(minimumDuration: 0.18)
+            .sequenced(before: DragGesture(minimumDistance: 0))
             .onChanged { value in
-                if draggingID != item.id {
-                    draggingID = item.id
-                    consumed = 0
-                }
-                guard let from = items.firstIndex(where: { $0.id == item.id }) else { return }
-                var offset = value.translation.height - consumed
-                // Commit a move once the finger has cleared half a row, then fold
-                // that distance into `consumed` so `offset` stays relative to the
-                // row's *new* slot.
-                let steps = Int((offset / step).rounded())
-                if steps != 0 {
-                    let to = min(max(from + steps, 0), items.count - 1)
-                    if to != from {
-                        onMove(from, to)
-                        consumed += CGFloat(to - from) * step
-                        offset = value.translation.height - consumed
-                    }
-                }
-                dragOffset = offset
+                guard case .second(true, let drag?) = value else { return }
+                track(drag, for: item)
             }
             .onEnded { _ in endDrag() }
+    }
+
+    private func track(_ value: DragGesture.Value, for item: BuilderExercise) {
+        if draggingID != item.id {
+            draggingID = item.id
+            consumed = 0
+        }
+        guard let from = items.firstIndex(where: { $0.id == item.id }) else { return }
+        var offset = value.translation.height - consumed
+        // Commit a move once the finger has cleared half a row, then fold that
+        // distance into `consumed` so `offset` stays relative to the row's *new* slot.
+        let steps = Int((offset / step).rounded())
+        if steps != 0 {
+            let to = min(max(from + steps, 0), items.count - 1)
+            if to != from {
+                onMove(from, to)
+                consumed += CGFloat(to - from) * step
+                offset = value.translation.height - consumed
+            }
+        }
+        dragOffset = offset
     }
 
     private func endDrag() {
