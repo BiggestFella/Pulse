@@ -8,13 +8,18 @@ import XCTest
 @MainActor
 final class MachineTaggingTests: XCTestCase {
 
+    // `machines` defaults to nil and is coalesced to a fresh MockMachineRepository
+    // in the body: MockMachineRepository is @MainActor, and a default-argument
+    // value is evaluated in a nonisolated context, so it can't be constructed
+    // there — only here, inside this @MainActor method. No test needs a truly
+    // nil machineRepo (supportsMachines == false).
     private func model(history: HistoryRepository = MockHistoryRepository(),
-                       machines: (any MachineRepository)? = MockMachineRepository())
+                       machines: (any MachineRepository)? = nil)
     -> ActiveWorkoutModel {
         let m = ActiveWorkoutModel(exerciseRepo: MockSwapAlternativesRepository(),
                                    historyRepo: history,
                                    sessionWriter: MockSessionWriter(),
-                                   machineRepo: machines)
+                                   machineRepo: machines ?? MockMachineRepository())
         m.startWorkout(ActiveWorkoutSample.workout)
         m.beginSets()
         return m
