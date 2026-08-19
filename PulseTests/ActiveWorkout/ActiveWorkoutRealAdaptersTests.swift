@@ -48,4 +48,39 @@ final class ActiveWorkoutRealAdaptersTests: XCTestCase {
         let sets = try await adapter.recentSets(exerciseID: UUID())
         XCTAssertTrue(sets.isEmpty)
     }
+
+    // BAK-310 — the grouped view keeps each session's identity and date (newest
+    // first), filters other exercises' sets, and drops sessions the filter
+    // empties, so the History sheet can date rows and tint them per session.
+    func testHistoryAdapterGroupsKeepSessionIdentityAndDropEmptiedSessions() async throws {
+        let store = MockStore(seeded: false)
+        let exID = UUID()
+        let otherID = UUID()
+        let cal = SampleData.calendar
+        let d1 = cal.date(from: DateComponents(year: 2026, month: 6, day: 10))!
+        let d2 = cal.date(from: DateComponents(year: 2026, month: 6, day: 14))!   // newer
+        let d3 = cal.date(from: DateComponents(year: 2026, month: 6, day: 12))!
+        let older = WorkoutSession(
+            workoutID: UUID(), startedAt: d1, endedAt: d1,
+            sets: [SessionSet(exerciseID: exID, order: 0, reps: 10, weight: 50, type: .working),
+                   SessionSet(exerciseID: exID, order: 1, reps: 8, weight: 52.5, type: .working)])
+        let newer = WorkoutSession(
+            workoutID: UUID(), startedAt: d2, endedAt: d2,
+            sets: [SessionSet(exerciseID: otherID, order: 0, reps: 5, weight: 99, type: .working),
+                   SessionSet(exerciseID: exID, order: 1, reps: 8, weight: 60, type: .working)])
+        let unrelated = WorkoutSession(
+            workoutID: UUID(), startedAt: d3, endedAt: d3,
+            sets: [SessionSet(exerciseID: otherID, order: 0, reps: 5, weight: 90, type: .working)])
+        store.sessions = [older, newer, unrelated]
+
+        let adapter = SessionHistory(sessions: InMemorySessionRepository(store: store))
+        let groups = try await adapter.recentSetGroups(exerciseID: exID)
+
+        XCTAssertEqual(groups.map(\.id), [newer.id, older.id])       // newest session first
+        XCTAssertEqual(groups.map(\.date), [d2, d1])                 // session dates survive
+        XCTAssertEqual(groups.map { $0.sets.map(\.weight) }, [[60], [50, 52.5]])
+        // The flat view is exactly the groups flattened — the pre-BAK-310 contract.
+        let flat = try await adapter.recentSets(exerciseID: exID)
+        XCTAssertEqual(flat, groups.flatMap(\.sets))
+    }
 }

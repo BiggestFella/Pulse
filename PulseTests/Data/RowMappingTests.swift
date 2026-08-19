@@ -160,6 +160,35 @@ final class RowMappingTests: XCTestCase {
         XCTAssertEqual(session.sets.map(\.rir), [2, nil])
     }
 
+    // BAK-311 — same shape as the `rir` case above: a tagged row maps its
+    // `machine_id`, and a legacy row that omits the key (pre-0023) decodes to
+    // nil rather than throwing.
+    func testSessionSetRowMapsMachineIDWhenPresentAndNilWhenAbsent() throws {
+        let machineID = "00000000-0000-0000-0000-00000000f0b1"
+        let json = #"""
+        {"id":"00000000-0000-0000-0000-00000000f001","workout_id":"00000000-0000-0000-0000-00000000f0aa",
+         "started_at":"2026-06-04T08:00:00+00:00","ended_at":"2026-06-04T09:00:00+00:00",
+         "session_sets":[
+           {"id":"00000000-0000-0000-0000-00000000f101","exercise_id":"00000000-0000-0000-0000-00000000f0e1",
+            "variation_id":null,"reps":8,"weight":100,"type":"working","order":0,"rir":2,
+            "machine_id":"00000000-0000-0000-0000-00000000f0b1"},
+           {"id":"00000000-0000-0000-0000-00000000f102","exercise_id":"00000000-0000-0000-0000-00000000f0e1",
+            "variation_id":null,"reps":5,"weight":60,"type":"warmup","order":1}]}
+        """#.data(using: .utf8)!
+        let session = try SupabaseDecoding.decoder.decode(SessionReadRow.self, from: json).toModel()
+        XCTAssertEqual(session.sets.map(\.machineID), [UUID(uuidString: machineID), nil])
+    }
+
+    /// BAK-311: like `rir`/`weight`, an untagged set's `machine_id` must encode
+    /// as an explicit `null` — PostgREST bulk upserts reject mixed key sets.
+    func testSessionSetWriteRowEncodesExplicitNullMachineID() throws {
+        let set = SessionSet(exerciseID: UUID(), order: 0, reps: 8, weight: 60, type: .working)
+        let row = SessionSetWriteRow(set: set, sessionID: UUID())
+        let json = try XCTUnwrap(String(data: SupabaseDecoding.encoder.encode(row),
+                                        encoding: .utf8))
+        XCTAssertTrue(json.contains(#""machine_id":null"#), "expected explicit null in \(json)")
+    }
+
     /// `defaultVariationId` must encode as an explicit `null` (a cleared default
     /// is a real user edit), while `archivedAt` isn't a field on this row at all
     /// — archiving is owned exclusively by `archiveExercise`, so a save must

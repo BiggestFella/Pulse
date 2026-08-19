@@ -67,11 +67,25 @@ struct SessionSetReadRow: Codable {
     let weight: Double
     let type: String
     let order: Int
-    let rir: Int?    // nullable; legacy rows (pre-0006) decode to nil
+    let rir: Int?          // nullable; legacy rows (pre-0006) decode to nil
+    let machineId: UUID?   // nullable; untagged/pre-0023 rows decode to nil
     func toModel() -> SessionSet {
         SessionSet(id: id, exerciseID: exerciseId, variationID: variationId,
                    order: order, reps: reps, weight: weight,
-                   type: SetType(rawValue: type) ?? .working, rir: rir)
+                   type: SetType(rawValue: type) ?? .working, rir: rir,
+                   machineID: machineId)
+    }
+}
+
+/// One `machines` row (BAK-311). Strictly user-owned; the owning `user_id`
+/// never reaches the domain layer (same stance as exercises/variations).
+struct MachineRow: Codable {
+    let id: UUID
+    let exerciseId: UUID
+    let name: String
+    let archivedAt: Date?
+    func toModel() -> Machine {
+        Machine(id: id, exerciseID: exerciseId, name: name, archivedAt: archivedAt)
     }
 }
 

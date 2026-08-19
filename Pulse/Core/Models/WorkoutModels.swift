@@ -136,6 +136,19 @@ extension Program {
     }
 }
 
+/// One physical machine a user has defined for an exercise (BAK-311). Strictly
+/// per-user and per-exercise; never curated. Weight across different machines
+/// isn't directly comparable (each stack calibrates differently), so logged
+/// sets can carry a machine tag. Archived (never deleted) so historical tags
+/// keep resolving to a name; the optional identification photo lives on-device
+/// in `MachinePhotoStoring`, keyed by `id` — never in this model.
+struct Machine: Codable, Equatable, Identifiable {
+    var id = UUID()
+    var exerciseID: Exercise.ID
+    var name: String
+    var archivedAt: Date? = nil
+}
+
 /// A logged set — actual performance against a Workout. `exerciseID` lets logged
 /// sets group per-exercise (Session Detail, History, PR derivation); `order`
 /// mirrors the SQL `"order"` column so round-trips preserve sequence.
@@ -153,6 +166,10 @@ struct SessionSet: Codable, Equatable, Identifiable {
     /// rows and the fast log path that never opens the selector). Matches the
     /// planned `SetSpec.rir` vocabulary (RIR, not RPE).
     var rir: Int? = nil
+    /// Which physical machine the set was performed on (BAK-311). `nil` = not
+    /// tagged (legacy rows, watch-logged sets, exercises with no machines).
+    /// Optional-typed so pre-0023 rows and old snapshots/buffers decode to nil.
+    var machineID: Machine.ID? = nil
 }
 
 struct WorkoutSession: Codable, Equatable, Identifiable {

@@ -2,9 +2,9 @@ import XCTest
 
 final class ActiveWorkoutFlowTests: XCTestCase {
 
-    private func launch() -> XCUIApplication {
+    private func launch(extraArguments: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments += ["-uiMock"]   // pin to the in-memory mock world
+        app.launchArguments += ["-uiMock"] + extraArguments   // pin to the in-memory mock world
         app.launch()
         return app
     }
@@ -188,6 +188,112 @@ final class ActiveWorkoutFlowTests: XCTestCase {
         app.buttons["jump.exercise.2"].tap()
         XCTAssertTrue(app.buttons["active.log"].waitForExistence(timeout: 3))
         XCTAssertNotEqual(app.staticTexts["active.exerciseName"].label, before)   // landed on a different exercise
+    }
+
+    // BAK-312 — a long history scrolls inside the History sheet instead of
+    // overflowing it and getting clipped at both ends. The header assertions are the
+    // regression guard proper: with the rows in a bare VStack, 30 of them overflowed
+    // the sheet and SwiftUI clipped it symmetrically, so the "RECENT" eyebrow was
+    // pushed off-screen entirely — visible, per the bug report, as a list cut off at
+    // the top. Reaching the last row covers the other half (the overflow was
+    // unreachable). `-uiTestLongHistory` supplies LongHistoryRepository's 30 sets.
+    func testHistorySheetScrollsThroughALongHistory() {
+        let app = launch(extraArguments: ["-uiTestLongHistory"])
+        startAndBegin(app)
+        // Swap to Back Squat first. The mock's resolved workout varies by weekday
+        // (BAK-64), and on an exercise with 2+ variations the sheet's pills filter
+        // history down to the selected variation — which would drop the mock's
+        // variation-less sets and leave nothing to scroll. Back Squat has no
+        // variations in the mock catalog, so the full 30 rows show on any day.
+        app.buttons["active.chip.swap"].tap()
+        XCTAssertTrue(app.buttons["picker-filter-All"].waitForExistence(timeout: 5))
+        app.buttons["picker-filter-All"].tap()
+        XCTAssertTrue(app.buttons["picker-row-Back Squat"].waitForExistence(timeout: 5))
+        app.buttons["picker-row-Back Squat"].tap()
+        XCTAssertTrue(app.buttons["active.chip.history"].waitForExistence(timeout: 5))
+
+        app.buttons["active.chip.history"].tap()
+
+        let header = app.staticTexts["history.header"]
+        XCTAssertTrue(header.waitForExistence(timeout: 5))
+        XCTAssertTrue(historyRow(app, "history.set.0").waitForExistence(timeout: 5),
+                      "the sheet should show history rows, not the empty state")
+        // The bug itself: 30 rows used to push the header out of the sheet.
+        XCTAssertTrue(header.isHittable, "the header should stay on screen under a long history")
+        XCTAssertTrue(historyRow(app, "history.set.0").isHittable,
+                      "the first row should stay on screen under a long history")
+        // BAK-310 — every row carries its session's date. The mock's newest
+        // session is two days ago; format mirrors `SessionDateLabel.row`. The
+        // app computed its "two days ago" at launch and this test computes its
+        // own now — accept the day either side so a run that straddles local
+        // midnight between the two reads can't flake (the BAK-64 lesson).
+        let dateFormatter = DateFormatter()
+        dateFormatter.calendar = Calendar.current
+        dateFormatter.locale = Locale(identifier: "en_US_POSIX")
+        dateFormatter.dateFormat = "EEE '·' MMM d"
+        let candidateDates = [-2, -3].map {
+            dateFormatter.string(from: Date(timeIntervalSinceNow: Double($0) * 86_400)).uppercased()
+        }
+        let rowLabel = historyRow(app, "history.set.0").label
+        XCTAssertTrue(candidateDates.contains { rowLabel.contains($0) },
+                      "each history row shows its session's date (BAK-310); got: \(rowLabel)")
+
+        // Walk to the last of LongHistoryRepository.setCount rows. `app.swipeUp()`
+        // is the mechanism the rest of the suite uses (see CustomExerciseFlowUITests
+        // .scrollTo): XCUITest won't auto-scroll a SwiftUI ScrollView, and a swipe
+        // anchored on a single ~40pt row is too short to move one.
+        let last = historyRow(app, "history.set.29")
+        var swipes = 0
+        while !last.isHittable, swipes < 10 {
+            app.swipeUp()
+            swipes += 1
+        }
+        XCTAssertTrue(last.isHittable, "the last row of a long history should scroll into reach")
+        XCTAssertGreaterThan(swipes, 0, "30 rows should not fit at once — the test would prove nothing")
+        XCTAssertTrue(header.isHittable, "the header stays pinned above the scrolling rows")
+    }
+
+    /// Queried type-agnostically: a combined accessibility element's reported type
+    /// is a SwiftUI implementation detail, and the row identifier is what matters.
+    private func historyRow(_ app: XCUIApplication, _ id: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+
+    // BAK-311 — the machine chip defaults to the last-used machine, the picker
+    // re-tags the slot, and History rows carry their machine tag. Swaps to
+    // Back Squat first for the same reason the BAK-312 scroll test does: on an
+    // exercise with 2+ variations the History sheet's pills would filter the
+    // variation-less mock sets away.
+    func testMachineChipPickerAndHistoryTag() {
+        let app = launch()
+        startAndBegin(app)
+        app.buttons["active.chip.swap"].tap()
+        XCTAssertTrue(app.buttons["picker-filter-All"].waitForExistence(timeout: 5))
+        app.buttons["picker-filter-All"].tap()
+        XCTAssertTrue(app.buttons["picker-row-Back Squat"].waitForExistence(timeout: 5))
+        app.buttons["picker-row-Back Squat"].tap()
+
+        // Seeding runs off the async suggestion load, so wait on the label —
+        // the mock's newest session was logged on Machine A.
+        let chip = app.buttons["active.machineChip"]
+        XCTAssertTrue(chip.waitForExistence(timeout: 5))
+        expectation(for: NSPredicate(format: "label CONTAINS 'Machine A'"), evaluatedWith: chip)
+        waitForExpectations(timeout: 5)
+
+        // Re-tag the slot via the picker; the chip reflects it.
+        chip.tap()
+        XCTAssertTrue(app.buttons["machine.row.Machine B"].waitForExistence(timeout: 5))
+        app.buttons["machine.row.Machine B"].tap()
+        XCTAssertTrue(chip.waitForExistence(timeout: 5))
+        expectation(for: NSPredicate(format: "label CONTAINS 'Machine B'"), evaluatedWith: chip)
+        waitForExpectations(timeout: 5)
+
+        // History rows show the machine their session was logged on.
+        app.buttons["active.chip.history"].tap()
+        let firstRow = historyRow(app, "history.set.0")
+        XCTAssertTrue(firstRow.waitForExistence(timeout: 5))
+        XCTAssertTrue(firstRow.label.contains("MACHINE A"),
+                      "history row should carry its machine tag, got: \(firstRow.label)")
     }
 
     // AC7 / AC8 — logging a non-superset set shows rest; chips adjust; skip → active.

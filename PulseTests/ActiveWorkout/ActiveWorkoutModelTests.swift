@@ -327,21 +327,26 @@ final class ActiveWorkoutModelTests: XCTestCase {
         XCTAssertEqual(m.historyVariations(forExercise: 0).map(\.name), ["A", "B"])
     }
 
-    // Filtering a fetched slice keeps only the selected variation's
-    // sets; a nil selection matches untagged (legacy / bare) sets.
+    // Filtering a fetched slice keeps only the selected variation's sets; a nil
+    // selection matches untagged (legacy / bare) sets. The pill filter lives in
+    // `HistorySheetGrouping` since BAK-310 (see HistorySheetGroupingTests for
+    // the session-grouping half).
     func testHistorySetsFilterByVariation() {
-        let m = started()
         let a = UUID(), b = UUID()
         let ex = UUID()
-        let sets = [
+        let group = HistoricSetGroup(id: UUID(), date: .now, sets: [
             SessionSet(exerciseID: ex, variationID: a, order: 0, reps: 10, weight: 40, type: .working),
             SessionSet(exerciseID: ex, variationID: b, order: 1, reps: 8,  weight: 50, type: .working),
             SessionSet(exerciseID: ex, variationID: a, order: 2, reps: 6,  weight: 55, type: .working),
             SessionSet(exerciseID: ex, variationID: nil, order: 3, reps: 12, weight: 30, type: .working),
-        ]
-        XCTAssertEqual(m.historySets(sets, forVariation: a).map(\.order), [0, 2])
-        XCTAssertEqual(m.historySets(sets, forVariation: b).map(\.order), [1])
-        XCTAssertEqual(m.historySets(sets, forVariation: nil).map(\.order), [3])
+        ])
+        func orders(_ v: UUID?) -> [Int] {
+            HistorySheetGrouping.sections([group], forVariation: v, filtered: true)
+                .flatMap { $0.sets.map(\.order) }
+        }
+        XCTAssertEqual(orders(a), [0, 2])
+        XCTAssertEqual(orders(b), [1])
+        XCTAssertEqual(orders(nil), [3])
     }
 
     // AC13 — set-type labels cover all five
@@ -890,13 +895,15 @@ final class ActiveWorkoutModelTests: XCTestCase {
 /// exercise hit its working target (12 @ 60) so an autoProgress suggestion bumps.
 private struct PerExerciseHistoryRepository: HistoryRepository {
     let withHistory: Exercise.ID
-    func recentSets(exerciseID: Exercise.ID) async throws -> [SessionSet] {
+    func recentSetGroups(exerciseID: Exercise.ID) async throws -> [HistoricSetGroup] {
         guard exerciseID == withHistory else { return [] }
         // Realistic *global* step orders, as production `logSet` writes them —
         // never 0-based per-exercise values (BAK-207).
-        return [SessionSet(exerciseID: exerciseID, order: 4, reps: 15, weight: 40, type: .warmup),
-                SessionSet(exerciseID: exerciseID, order: 5, reps: 12, weight: 60, type: .working),
-                SessionSet(exerciseID: exerciseID, order: 6, reps: 10, weight: 60, type: .working),
-                SessionSet(exerciseID: exerciseID, order: 7, reps: 8,  weight: 60, type: .working)]
+        return [HistoricSetGroup(
+            id: UUID(), date: Date.now.addingTimeInterval(-2 * 86_400),
+            sets: [SessionSet(exerciseID: exerciseID, order: 4, reps: 15, weight: 40, type: .warmup),
+                   SessionSet(exerciseID: exerciseID, order: 5, reps: 12, weight: 60, type: .working),
+                   SessionSet(exerciseID: exerciseID, order: 6, reps: 10, weight: 60, type: .working),
+                   SessionSet(exerciseID: exerciseID, order: 7, reps: 8,  weight: 60, type: .working)])]
     }
 }
