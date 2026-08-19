@@ -129,7 +129,20 @@ predicted failure (`testMinusStepperDecrementsWeight`) is deterministic on
 that head, consistent with the red check. The fixes above push a new head;
 the next `build-test` run is the confirmation either way.
 
-## Round 2
+## Round 2 — outcome
 
-Pending: green `build-test` + `migration-checks` on the fixed head, plus the
-security lens (and re-verification of its findings, if any).
+All three lenses' blockers fixed on head `578c4f5`; `migration-checks` green
+there (RLS smoke, incl. the two new mutation-tested assertions, passed in
+CI). `build-test` on `578c4f5` then failed on a **single test-only compile
+error** the panel's code-reading couldn't have caught without a compiler:
+`MachineTaggingTests.model()` defaulted a parameter to
+`MockMachineRepository()`, and a default-argument value is evaluated in a
+nonisolated context while that mock is `@MainActor`. The app target compiled
+clean — only the test helper. Fixed on `9b66cd5` (default to nil, coalesce in
+the `@MainActor` body). No behavioral change; every call site unchanged.
+
+Lesson logged: with no local Swift toolchain, the fresh-context + panel
+code-reads verify logic and SQL (the SQL was even validated on a real PG16
+cluster with mutation tests), but only CI's `build-test` is the compiler.
+The two CI failures this run were both real, both fixed, both re-pushed —
+no test was skipped or disabled to get green.
