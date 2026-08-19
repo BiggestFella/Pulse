@@ -448,8 +448,11 @@ final class ActiveWorkoutModel {
                    uniquingKeysWith: { first, _ in first })
     }
 
-    func history(for exIdx: Int) async -> [SessionSet] {
-        (try? await historyRepo.recentSets(
+    /// Recent history for a slot's displayed exercise, one group per prior
+    /// session — the History sheet dates each row and tints rows per session
+    /// from these bounds (BAK-310).
+    func historyGroups(for exIdx: Int) async -> [HistoricSetGroup] {
+        (try? await historyRepo.recentSetGroups(
             exerciseID: displayedExercise(forExercise: exIdx).id)) ?? []
     }
 
@@ -463,15 +466,6 @@ final class ActiveWorkoutModel {
     func historyVariations(forExercise exIdx: Int) -> [Variation] {
         let variations = displayedExercise(forExercise: exIdx).variations
         return variations.count > 1 ? variations : []
-    }
-
-    /// The subset of a fetched recent-history slice logged under one variation —
-    /// the unit the History sheet's pills select. `nil` matches sets logged
-    /// without a variation (legacy rows / bare exercises). Pure so the sheet
-    /// fetches the slice once (`history(for:)`) and re-filters as the pills
-    /// change, never re-hitting the repository.
-    func historySets(_ sets: [SessionSet], forVariation variationID: Variation.ID?) -> [SessionSet] {
-        sets.filter { $0.variationID == variationID }
     }
 
     /// Seed per-exercise PR baselines (best prior est-1RM) from history so the

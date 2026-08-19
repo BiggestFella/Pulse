@@ -14,9 +14,28 @@ protocol SwapCatalogProviding {
     func catalog() async throws -> [Exercise]
 }
 
-/// Recent logged sets for the History sheet.
+/// One prior session's sets for an exercise, keeping the session identity the
+/// old flat `recentSets` used to discard — the History sheet dates each row and
+/// tints rows per session/day, which needs to know where sessions begin (BAK-310).
+struct HistoricSetGroup: Equatable, Identifiable {
+    var id: WorkoutSession.ID
+    var date: Date
+    var sets: [SessionSet]
+}
+
+/// Recent logged sets for the History sheet, grouped per prior session
+/// (newest first). Progression suggestions and PR baselines consume the
+/// flattened `recentSets` view and don't care about session bounds.
 protocol HistoryRepository {
-    func recentSets(exerciseID: Exercise.ID) async throws -> [SessionSet]
+    func recentSetGroups(exerciseID: Exercise.ID) async throws -> [HistoricSetGroup]
+}
+
+extension HistoryRepository {
+    /// Flat view of `recentSetGroups`, newest session first — identical to the
+    /// pre-BAK-310 contract, so every flat consumer is untouched.
+    func recentSets(exerciseID: Exercise.ID) async throws -> [SessionSet] {
+        try await recentSetGroups(exerciseID: exerciseID).flatMap(\.sets)
+    }
 }
 
 /// Persists a finished session. Real wiring is BAK-6's `SessionRepository`; this
@@ -41,15 +60,17 @@ struct CatalogSwapAlternatives: SwapCatalogProviding {
 }
 
 /// Progression history from the real session log: the user's recently-logged sets
-/// for an exercise (newest session first), flattened to drive suggestions + PR
-/// baselines.
+/// for an exercise (newest session first), one group per session — flattened by
+/// the protocol extension to drive suggestions + PR baselines.
 struct SessionHistory: HistoryRepository {
     let sessions: any SessionRepository
     var sessionLimit: Int = 10
-    func recentSets(exerciseID: Exercise.ID) async throws -> [SessionSet] {
+    func recentSetGroups(exerciseID: Exercise.ID) async throws -> [HistoricSetGroup] {
         let recent = try await sessions.lastSessions(forExercise: exerciseID, limit: sessionLimit)
         return recent
             .sorted { $0.startedAt > $1.startedAt }   // newest session first
-            .flatMap { $0.sets.filter { $0.exerciseID == exerciseID } }
+            .map { HistoricSetGroup(id: $0.id, date: $0.startedAt,
+                                    sets: $0.sets.filter { $0.exerciseID == exerciseID }) }
+            .filter { !$0.sets.isEmpty }
     }
 }

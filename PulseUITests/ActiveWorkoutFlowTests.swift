@@ -222,6 +222,15 @@ final class ActiveWorkoutFlowTests: XCTestCase {
         XCTAssertTrue(header.isHittable, "the header should stay on screen under a long history")
         XCTAssertTrue(historyRow(app, "history.set.0").isHittable,
                       "the first row should stay on screen under a long history")
+        // BAK-310 — every row carries its session's date. The mock's newest
+        // session is two days ago; format mirrors `SessionDateLabel.row`.
+        let dateFormatter = DateFormatter()
+        dateFormatter.calendar = Calendar.current
+        dateFormatter.locale = Locale(identifier: "en_US_POSIX")
+        dateFormatter.dateFormat = "EEE '·' MMM d"
+        let expectedDate = dateFormatter.string(from: Date(timeIntervalSinceNow: -2 * 86_400)).uppercased()
+        XCTAssertTrue(historyRow(app, "history.set.0").label.contains(expectedDate),
+                      "each history row shows its session's date (BAK-310)")
 
         // Walk to the last of LongHistoryRepository.setCount rows. `app.swipeUp()`
         // is the mechanism the rest of the suite uses (see CustomExerciseFlowUITests

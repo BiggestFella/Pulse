@@ -60,14 +60,20 @@ struct MockSwapAlternativesRepository: SwapCatalogProviding {
 }
 
 struct MockHistoryRepository: HistoryRepository {
-    func recentSets(exerciseID: Exercise.ID) async throws -> [SessionSet] {
+    func recentSetGroups(exerciseID: Exercise.ID) async throws -> [HistoricSetGroup] {
         // `order` values are realistic *global* step indices (production `logSet`
         // stamps the workout-wide step index, not a per-exercise 0-based one), as
         // if this exercise came mid-workout — nothing may compare them against a
-        // per-exercise set index (BAK-207).
-        [SessionSet(exerciseID: exerciseID, order: 4, reps: 10, weight: 55, type: .working),
-         SessionSet(exerciseID: exerciseID, order: 5, reps: 8,  weight: 60, type: .working),
-         SessionSet(exerciseID: exerciseID, order: 6, reps: 6,  weight: 62.5, type: .working)]
+        // per-exercise set index (BAK-207). Two sessions so the History sheet's
+        // per-session date + tint grouping is exercisable under `-uiMock`
+        // (BAK-310); the flattened `recentSets` view reads exactly as before.
+        [HistoricSetGroup(
+            id: UUID(), date: Date.now.addingTimeInterval(-2 * 86_400),
+            sets: [SessionSet(exerciseID: exerciseID, order: 4, reps: 10, weight: 55, type: .working),
+                   SessionSet(exerciseID: exerciseID, order: 5, reps: 8,  weight: 60, type: .working)]),
+         HistoricSetGroup(
+            id: UUID(), date: Date.now.addingTimeInterval(-4 * 86_400),
+            sets: [SessionSet(exerciseID: exerciseID, order: 6, reps: 6,  weight: 62.5, type: .working)])]
     }
 }
 
@@ -82,37 +88,47 @@ struct LongHistoryRepository: HistoryRepository {
     /// the contract with `ActiveWorkoutFlowTests`.
     static let setCount = 30
 
-    func recentSets(exerciseID: Exercise.ID) async throws -> [SessionSet] {
-        // The leading three sets match MockHistoryRepository so progression
+    func recentSetGroups(exerciseID: Exercise.ID) async throws -> [HistoricSetGroup] {
+        // The leading sessions match MockHistoryRepository so progression
         // suggestions and warmup seeding behave identically under either mock
         // (positional slot matching only reads the first sets, BAK-207); the rest
-        // are older sessions, descending in weight as the history recedes.
-        let recent = try await MockHistoryRepository().recentSets(exerciseID: exerciseID)
-        let older = (recent.count..<Self.setCount).map { i in
-            SessionSet(exerciseID: exerciseID, order: 4 + i,
-                       reps: 12 - (i % 6), weight: 60 - Double(i % 5) * 2.5, type: .working)
+        // are older three-set sessions, descending in weight and receding two
+        // days per session, so the sheet's per-session dates/tints stay visible
+        // all the way down the scroll (BAK-310).
+        var groups = try await MockHistoryRepository().recentSetGroups(exerciseID: exerciseID)
+        let recentCount = groups.reduce(0) { $0 + $1.sets.count }
+        var date = groups.last?.date ?? .now
+        for start in stride(from: recentCount, to: Self.setCount, by: 3) {
+            let sets = (start..<min(start + 3, Self.setCount)).map { i in
+                SessionSet(exerciseID: exerciseID, order: 4 + i,
+                           reps: 12 - (i % 6), weight: 60 - Double(i % 5) * 2.5, type: .working)
+            }
+            date = date.addingTimeInterval(-2 * 86_400)
+            groups.append(HistoricSetGroup(id: UUID(), date: date, sets: sets))
         }
-        return recent + older
+        return groups
     }
 }
 
 /// History where the most-recent session hit the working target at a known
 /// weight — used to assert `progressionSuggestion` bumps by the increment.
 struct MetTargetHistoryRepository: HistoryRepository {
-    func recentSets(exerciseID: Exercise.ID) async throws -> [SessionSet] {
+    func recentSetGroups(exerciseID: Exercise.ID) async throws -> [HistoricSetGroup] {
         // The first working slot is planned at 12 reps; "met" → 12 @ 60. `order`
         // carries realistic global step indices (see MockHistoryRepository) so
         // slot matching can only work positionally (BAK-207).
-        [SessionSet(exerciseID: exerciseID, order: 4, reps: 15, weight: 40, type: .warmup),
-         SessionSet(exerciseID: exerciseID, order: 5, reps: 12, weight: 60, type: .working),
-         SessionSet(exerciseID: exerciseID, order: 6, reps: 10, weight: 60, type: .working),
-         SessionSet(exerciseID: exerciseID, order: 7, reps: 8,  weight: 60, type: .working)]
+        [HistoricSetGroup(
+            id: UUID(), date: Date.now.addingTimeInterval(-2 * 86_400),
+            sets: [SessionSet(exerciseID: exerciseID, order: 4, reps: 15, weight: 40, type: .warmup),
+                   SessionSet(exerciseID: exerciseID, order: 5, reps: 12, weight: 60, type: .working),
+                   SessionSet(exerciseID: exerciseID, order: 6, reps: 10, weight: 60, type: .working),
+                   SessionSet(exerciseID: exerciseID, order: 7, reps: 8,  weight: 60, type: .working)])]
     }
 }
 
 /// History repo with nothing logged yet — drives the "no suggestion" path.
 struct EmptyHistoryRepository: HistoryRepository {
-    func recentSets(exerciseID: Exercise.ID) async throws -> [SessionSet] { [] }
+    func recentSetGroups(exerciseID: Exercise.ID) async throws -> [HistoricSetGroup] { [] }
 }
 
 final class MockSessionWriter: SessionWriter {
