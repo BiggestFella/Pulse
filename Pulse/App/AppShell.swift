@@ -38,9 +38,17 @@ struct AppShell: View {
         let swaps: SwapCatalogProviding = useMock
             ? MockSwapAlternativesRepository()
             : CatalogSwapAlternatives(exercises: container.exercises)
-        let history: HistoryRepository = useMock
-            ? MockHistoryRepository()
-            : SessionHistory(sessions: container.sessions)
+        // `-uiTestLongHistory` swaps in many sessions' worth of sets so the History
+        // sheet's scrolling is exercisable from a UI test (BAK-312) — the three-set
+        // default can't overflow the sheet.
+        let history: HistoryRepository
+        if useMock {
+            history = CommandLine.arguments.contains("-uiTestLongHistory")
+                ? LongHistoryRepository()
+                : MockHistoryRepository()
+        } else {
+            history = SessionHistory(sessions: container.sessions)
+        }
         // BAK-265: the live path persists the in-progress session to Application
         // Support so a background termination can be resumed. Gated out of the
         // `-uiMock` UI-test path (like the Live Activity / rest cues) so the suite

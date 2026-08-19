@@ -28,15 +28,16 @@ struct HistorySheet: View {
             Text("RECENT")
                 .pulseStyle(.monoBody)
                 .foregroundStyle(theme.inkSoft)
+                .accessibilityIdentifier("history.header")
             Text(model.displayName(forExercise: exIdx))
                 .font(.title3.bold()).foregroundStyle(theme.ink)
             if showsPills { variationPills }
             if loaded && visibleSets.isEmpty {
                 emptyState
+                Spacer()
             } else {
                 setRows
             }
-            Spacer()
         }
         .padding(theme.spacing[5])
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -72,19 +73,31 @@ struct HistorySheet: View {
         .accessibilityIdentifier("history.variationPills")
     }
 
+    /// Scrollable: an exercise can carry many sessions' worth of sets (see
+    /// `SessionHistory.sessionLimit`), which overflowed and clipped the sheet —
+    /// header and all — when the rows sat directly in the outer VStack (BAK-312).
     private var setRows: some View {
-        ForEach(Array(visibleSets.enumerated()), id: \.offset) { _, s in
-            HStack {
-                Text("\(s.reps) reps").foregroundStyle(theme.ink)
-                Spacer()
-                Text(WeightFormat.weight(s.weight, unit: model.units))
-                    .pulseStyle(.monoBody)
-                    .foregroundStyle(theme.inkSoft)
+        ScrollView {
+            VStack(spacing: theme.spacing[2]) {
+                ForEach(Array(visibleSets.enumerated()), id: \.offset) { idx, s in
+                    HStack {
+                        Text("\(s.reps) reps").foregroundStyle(theme.ink)
+                        Spacer()
+                        Text(WeightFormat.weight(s.weight, unit: model.units))
+                            .pulseStyle(.monoBody)
+                            .foregroundStyle(theme.inkSoft)
+                    }
+                    .padding(theme.spacing[2])
+                    .frame(maxWidth: .infinity)
+                    .background(theme.surface, in: RoundedRectangle(cornerRadius: theme.radiusCard))
+                    // One element per row: VoiceOver reads "10 reps, 55 kg" as a
+                    // unit, and the scrolling test can address a row by position.
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("history.set.\(idx)")
+                }
             }
-            .padding(theme.spacing[2])
-            .frame(maxWidth: .infinity)
-            .background(theme.surface, in: RoundedRectangle(cornerRadius: theme.radiusCard))
         }
+        .scrollBounceBehavior(.basedOnSize)
     }
 
     private var emptyState: some View {
