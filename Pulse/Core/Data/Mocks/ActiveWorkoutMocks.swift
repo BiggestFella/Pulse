@@ -67,13 +67,59 @@ struct MockHistoryRepository: HistoryRepository {
         // per-exercise set index (BAK-207). Two sessions so the History sheet's
         // per-session date + tint grouping is exercisable under `-uiMock`
         // (BAK-310); the flattened `recentSets` view reads exactly as before.
+        // The newest session is tagged with MockMachineRepository's first
+        // machine so the last-used default and history machine tags are
+        // exercisable too (BAK-311).
         [HistoricSetGroup(
             id: UUID(), date: Date.now.addingTimeInterval(-2 * 86_400),
-            sets: [SessionSet(exerciseID: exerciseID, order: 4, reps: 10, weight: 55, type: .working),
-                   SessionSet(exerciseID: exerciseID, order: 5, reps: 8,  weight: 60, type: .working)]),
+            sets: [SessionSet(exerciseID: exerciseID, order: 4, reps: 10, weight: 55, type: .working,
+                              machineID: MockMachineRepository.machineAID),
+                   SessionSet(exerciseID: exerciseID, order: 5, reps: 8,  weight: 60, type: .working,
+                              machineID: MockMachineRepository.machineAID)]),
          HistoricSetGroup(
             id: UUID(), date: Date.now.addingTimeInterval(-4 * 86_400),
             sets: [SessionSet(exerciseID: exerciseID, order: 6, reps: 6,  weight: 62.5, type: .working)])]
+    }
+}
+
+/// Machines for the `-uiMock` active flow (BAK-311): every exercise answers
+/// with the same two machines, so the machine chip/picker is exercisable no
+/// matter which weekday's workout the mock resolves or what the test swaps to
+/// (the swap catalog mints fresh exercise ids per launch, so per-id seeding
+/// can't work here). Ids are stable within a launch — part of the contract
+/// with `MockHistoryRepository`'s tagged sets. A class so quick-adds from the
+/// picker sheet persist for the session.
+@MainActor
+final class MockMachineRepository: MachineRepository {
+    static let machineAID = UUID(uuidString: "AAAAAAAA-0000-0000-0000-000000000001")!
+    static let machineBID = UUID(uuidString: "AAAAAAAA-0000-0000-0000-000000000002")!
+
+    private var added: [Exercise.ID: [Machine]] = [:]
+    private var archived: Set<Machine.ID> = []
+
+    func machines(forExercise exerciseID: Exercise.ID) async throws -> [Machine] {
+        let standard = [Machine(id: Self.machineAID, exerciseID: exerciseID, name: "Machine A"),
+                        Machine(id: Self.machineBID, exerciseID: exerciseID, name: "Machine B")]
+        return (standard + (added[exerciseID] ?? [])).map { m in
+            var m = m
+            if archived.contains(m.id) { m.archivedAt = m.archivedAt ?? .now }
+            return m
+        }
+    }
+
+    func saveMachine(_ machine: Machine) async throws -> Machine {
+        var list = added[machine.exerciseID] ?? []
+        if let i = list.firstIndex(where: { $0.id == machine.id }) {
+            list[i] = machine
+        } else {
+            list.append(machine)
+        }
+        added[machine.exerciseID] = list
+        return machine
+    }
+
+    func archiveMachine(id: Machine.ID) async throws {
+        archived.insert(id)
     }
 }
 

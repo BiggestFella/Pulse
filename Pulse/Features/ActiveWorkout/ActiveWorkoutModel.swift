@@ -20,7 +20,7 @@ final class ActiveWorkoutModel {
     /// `String`-backed + `Codable` so the current phase can be snapshotted to
     /// disk and restored after a background termination (BAK-265).
     enum Phase: String, Codable { case pre, active, rest, summary }
-    enum ActiveSheet: Identifiable { case swap, history, jump; var id: Self { self } }
+    enum ActiveSheet: Identifiable { case swap, history, jump, machine; var id: Self { self } }
 
     /// Persisting the finished session (BAK-31). The summary drives the Done
     /// button off this so a failed save is *visible* and *retryable* instead of
@@ -56,6 +56,21 @@ final class ActiveWorkoutModel {
     private(set) var doneSteps: Set<Int> = []
     private(set) var swaps: [Int: ExerciseSelection] = [:]
     private(set) var loggedSets: [Int: SessionSet] = [:]
+
+    // machine tagging (BAK-311)
+    /// Machines repository, when the host has one to give. nil (previews, most
+    /// unit-test wirings) hides every machine affordance.
+    private let machineRepo: (any MachineRepository)?
+    /// Fetched machines per displayed-exercise id, archived included (history
+    /// rows resolve archived names); pickers filter to active. Cached for the
+    /// session — `refreshMachines` reloads after picker-sheet writes.
+    private(set) var machinesByExercise: [Exercise.ID: [Machine]] = [:]
+    /// The machine tag each exercise *slot* will stamp on its logged sets.
+    /// Slot-keyed like `swaps`: you rarely change machines between sets, so a
+    /// selection sticks for the exercise's remaining sets. Absent slot = not
+    /// yet seeded; a stored nil (via `selectMachine(nil,...)`) = explicitly
+    /// untagged, which the default seeding must not overwrite.
+    private(set) var machineSelections: [Int: Machine.ID?] = [:]
 
     // Full exercise catalog for the Swap picker (grouped by muscle). Loaded lazily
     // when the sheet first opens; mirrors the builder's picker state.
@@ -125,7 +140,8 @@ final class ActiveWorkoutModel {
          store: ActiveSessionPersisting = NoopActiveSessionStore(),
          soundOnRestEnd: Bool = true,
          autoProgress: Bool = true,
-         editorRepo: (any ExerciseRepository)? = nil) {
+         editorRepo: (any ExerciseRepository)? = nil,
+         machineRepo: (any MachineRepository)? = nil) {
         self.exerciseRepo = exerciseRepo
         self.editorRepo = editorRepo
         self.historyRepo = historyRepo
@@ -135,6 +151,7 @@ final class ActiveWorkoutModel {
         self.store = store
         self.soundOnRestEnd = soundOnRestEnd
         self.autoProgress = autoProgress
+        self.machineRepo = machineRepo
     }
 
     // MARK: - lifecycle
@@ -152,6 +169,7 @@ final class ActiveWorkoutModel {
         stepIdx = 0
         doneSteps = []
         swaps = [:]
+        machineSelections = [:]
         loggedSets = [:]
         startedAt = .now
         restEndsAt = nil
@@ -187,6 +205,7 @@ final class ActiveWorkoutModel {
         stepIdx = min(max(snapshot.stepIdx, 0), builtSteps.count - 1)
         doneSteps = snapshot.doneSteps
         swaps = snapshot.swaps
+        machineSelections = snapshot.machineSelections
         loggedSets = snapshot.loggedSets
         startedAt = snapshot.startedAt
         restEndsAt = snapshot.restEndsAt
@@ -206,7 +225,8 @@ final class ActiveWorkoutModel {
     var snapshot: ActiveSessionSnapshot {
         ActiveSessionSnapshot(workout: workout, phase: phase, stepIdx: stepIdx,
                               doneSteps: doneSteps, swaps: swaps, loggedSets: loggedSets,
-                              startedAt: startedAt, restEndsAt: restEndsAt)
+                              startedAt: startedAt, restEndsAt: restEndsAt,
+                              machineSelections: machineSelections)
     }
 
     /// Persist the running session after a state change. Guarded on `isActive` so
@@ -283,7 +303,8 @@ final class ActiveWorkoutModel {
         let exID = displayedExercise(forExercise: step.exIdx).id
         let varID = displayedVariationID(forExercise: step.exIdx)
         loggedSets[stepIdx] = SessionSet(exerciseID: exID, variationID: varID, order: stepIdx,
-                                         reps: reps, weight: weight, type: type, rir: rir)
+                                         reps: reps, weight: weight, type: type, rir: rir,
+                                         machineID: selectedMachineID(forExercise: step.exIdx))
         doneSteps.insert(stepIdx)
 
         if stepIdx == steps.count - 1 {
@@ -401,6 +422,10 @@ final class ActiveWorkoutModel {
     func swap(exerciseIndex exIdx: Int, to alt: Exercise, variationID: Variation.ID? = nil) {
         swaps[exIdx] = ExerciseSelection(exercise: alt,
                                          variationID: variationID ?? alt.defaultVariationID)
+        // Machines belong to the displayed exercise: the old slot selection is
+        // meaningless for the swapped-in one. Drop it so the suggestion reload
+        // re-seeds the default from the new exercise's machines (BAK-311).
+        machineSelections.removeValue(forKey: exIdx)
         activeSheet = nil
         reloadSuggestion()   // the displayed exercise (and its history) changed
         persist()
@@ -452,8 +477,132 @@ final class ActiveWorkoutModel {
     /// session — the History sheet dates each row and tints rows per session
     /// from these bounds (BAK-310).
     func historyGroups(for exIdx: Int) async -> [HistoricSetGroup] {
-        (try? await historyRepo.recentSetGroups(
-            exerciseID: displayedExercise(forExercise: exIdx).id)) ?? []
+        let exerciseID = displayedExercise(forExercise: exIdx).id
+        // The sheet's rows resolve machine tags to names (BAK-311).
+        await ensureMachines(forExercise: exerciseID)
+        return (try? await historyRepo.recentSetGroups(exerciseID: exerciseID)) ?? []
+    }
+
+    // MARK: - machines (BAK-311)
+
+    /// Fetch-and-cache the machines for an exercise (archived included). One
+    /// fetch per exercise per session; picker-sheet writes keep the cache in
+    /// step through their own paths.
+    private func ensureMachines(forExercise exerciseID: Exercise.ID) async {
+        guard let machineRepo, machinesByExercise[exerciseID] == nil else { return }
+        machinesByExercise[exerciseID] =
+            (try? await machineRepo.machines(forExercise: exerciseID)) ?? []
+    }
+
+    /// Seed a slot's machine tag when the user hasn't chosen yet: the machine
+    /// used most recently for this exercise (the "usual" one), else the only
+    /// active machine, else stay unseeded. Never overwrites a stored choice —
+    /// including an explicit "no machine".
+    private func seedDefaultMachine(forSlot exIdx: Int, exerciseID: Exercise.ID,
+                                    history: [SessionSet]) {
+        guard machineSelections[exIdx] == nil else { return }
+        let active = machineOptions(forExercise: exIdx)
+        guard !active.isEmpty else { return }
+        let activeIDs = Set(active.map(\.id))
+        // `history` is newest-first, so the first tagged set is the last-used
+        // machine; an archived machine no longer wins the default.
+        if let lastUsed = history.compactMap(\.machineID).first(where: { activeIDs.contains($0) }) {
+            machineSelections[exIdx] = .some(lastUsed)
+        } else if active.count == 1 {
+            machineSelections[exIdx] = .some(active[0].id)
+        }
+    }
+
+    /// History narrowed to the slot's machine tag when one is selected and has
+    /// prior sets; the full slice otherwise. Pure given the fetched history.
+    func machineScopedHistory(_ history: [SessionSet], forSlot exIdx: Int) -> [SessionSet] {
+        guard let id = selectedMachineID(forExercise: exIdx) else { return history }
+        let scoped = history.filter { $0.machineID == id }
+        return scoped.isEmpty ? history : scoped
+    }
+
+    /// Active (non-archived) machines for a slot's displayed exercise — the
+    /// picker's rows. Empty until `ensureMachines` has run for the exercise.
+    func machineOptions(forExercise exIdx: Int) -> [Machine] {
+        (machinesByExercise[displayedExercise(forExercise: exIdx).id] ?? [])
+            .filter { $0.archivedAt == nil }
+    }
+
+    /// The machine the slot will stamp on logged sets (nil = untagged).
+    func selectedMachineID(forExercise exIdx: Int) -> Machine.ID? {
+        machineSelections[exIdx] ?? nil
+    }
+
+    func selectedMachineName(forExercise exIdx: Int) -> String? {
+        selectedMachineID(forExercise: exIdx).flatMap { machineName($0, forExercise: exIdx) }
+    }
+
+    /// Resolve a machine tag to its name, archived machines included (history
+    /// rows outlive archiving). nil while machines haven't loaded or for an
+    /// unknown id — callers render no tag.
+    func machineName(_ id: Machine.ID, forExercise exIdx: Int) -> String? {
+        machinesByExercise[displayedExercise(forExercise: exIdx).id]?
+            .first { $0.id == id }?.name
+    }
+
+    /// Whether machine tagging is available at all: only when the host injected
+    /// a repository. The chip is also the only management entry point, so it
+    /// shows even while an exercise has zero machines defined.
+    var supportsMachines: Bool { machineRepo != nil }
+
+    /// User picked a machine (or explicitly "no machine") in the picker sheet.
+    /// Stored per-slot, like `swaps`; re-scopes the suggestion since weights
+    /// only compare within one machine.
+    func selectMachine(_ id: Machine.ID?, forExercise exIdx: Int) {
+        machineSelections[exIdx] = .some(id)
+        reloadSuggestion()
+        persist()
+    }
+
+    /// Create a machine for the slot's displayed exercise and select it.
+    /// Returns nil (state untouched) when the name is blank or the write
+    /// fails; the sheet keeps its field so nothing typed is lost.
+    @discardableResult
+    func addMachine(named name: String, forExercise exIdx: Int) async -> Machine? {
+        guard let machineRepo else { return nil }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let exID = displayedExercise(forExercise: exIdx).id
+        guard let saved = try? await machineRepo.saveMachine(
+            Machine(exerciseID: exID, name: trimmed)) else { return nil }
+        machinesByExercise[exID, default: []].append(saved)
+        selectMachine(saved.id, forExercise: exIdx)
+        return saved
+    }
+
+    func renameMachine(_ id: Machine.ID, to name: String, forExercise exIdx: Int) async {
+        guard let machineRepo else { return }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let exID = displayedExercise(forExercise: exIdx).id
+        guard !trimmed.isEmpty,
+              var machine = machinesByExercise[exID]?.first(where: { $0.id == id }) else { return }
+        machine.name = trimmed
+        guard let saved = try? await machineRepo.saveMachine(machine) else { return }
+        if let i = machinesByExercise[exID]?.firstIndex(where: { $0.id == id }) {
+            machinesByExercise[exID]?[i] = saved
+        }
+    }
+
+    /// Archive a machine. Any slot currently tagged with it drops to an
+    /// explicit "no machine" (history keeps its tags — archived machines still
+    /// resolve to a name).
+    func archiveMachine(_ id: Machine.ID, forExercise exIdx: Int) async {
+        guard let machineRepo else { return }
+        guard (try? await machineRepo.archiveMachine(id: id)) != nil else { return }
+        let exID = displayedExercise(forExercise: exIdx).id
+        if let i = machinesByExercise[exID]?.firstIndex(where: { $0.id == id }) {
+            machinesByExercise[exID]?[i].archivedAt = .now
+        }
+        for (slot, selection) in machineSelections where selection == id {
+            machineSelections[slot] = .some(nil)
+        }
+        reloadSuggestion()
+        persist()
     }
 
     /// Variations offered as History-sheet pills for a slot: the *displayed*
@@ -539,13 +688,20 @@ final class ActiveWorkoutModel {
         // (reps/type) still comes from the planned slot in `suggestion(forStep:)`.
         let exID = displayedExercise(forExercise: step.exIdx).id
         let history = (try? await historyRepo.recentSets(exerciseID: exID)) ?? []
+        await ensureMachines(forExercise: exID)
         // The step moved on (or this load was superseded by a newer reload)
         // while the fetch was in flight — the result belongs to a step we've
         // left, and writing it would resurrect exactly the stale-suggestion
         // race the synchronous clear prevents (BAK-229).
         guard i == stepIdx, !Task.isCancelled else { return }
-        if let top = Self.topWorkingWeight(in: history) { lastWorkingWeights[exID] = top }
-        currentSuggestion = suggestion(forStep: step, history: history)
+        seedDefaultMachine(forSlot: step.exIdx, exerciseID: exID, history: history)
+        // Weights only compare within one machine (BAK-311): a tagged slot
+        // derives its suggestion and seed weight from that machine's own
+        // history, falling back to the full slice when the machine has no
+        // prior sets (first session on it).
+        let scoped = machineScopedHistory(history, forSlot: step.exIdx)
+        if let top = Self.topWorkingWeight(in: scoped) { lastWorkingWeights[exID] = top }
+        currentSuggestion = suggestion(forStep: step, history: scoped)
     }
 
     /// The step (or its displayed exercise) changed: the old suggestion must

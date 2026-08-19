@@ -19,6 +19,7 @@ final class RepositoryContainer {
     let user: any UserRepository
     let settings: any SettingsRepository
     let folders: any FolderRepository
+    let machines: any MachineRepository
     /// Apple Health seam: pulls in steps + bodyweight and exports finished workouts.
     /// Mock path uses the no-op (Health reads as unavailable) so `-uiMock`/preview
     /// runs are unchanged; the live path uses the real HealthKit-backed service.
@@ -76,6 +77,7 @@ final class RepositoryContainer {
             stats = InMemoryStatsRepository(store: mockStore)
             prs = InMemoryPRRepository(store: mockStore)
             folders = InMemoryFolderRepository(store: mockStore)
+            machines = InMemoryMachineRepository(store: mockStore)
             user = InMemoryUserRepository()
             settings = InMemorySettingsRepository()
             // `-uiTestSaveFail` makes the first save throw so the summary's
@@ -125,6 +127,7 @@ final class RepositoryContainer {
             stats = SupabaseStatsRepository(client: client)
             prs = SupabasePRRepository(client: client)
             folders = SupabaseFolderRepository(client: client)
+            machines = SupabaseMachineRepository(client: client)
             user = SupabaseUserRepository(client: client)
             settings = SupabaseSettingsRepository(client: client)
             health = HealthKitService()

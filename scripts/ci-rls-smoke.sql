@@ -702,6 +702,88 @@ begin
   end if;
 end $$;
 
+-- ── Machines (0023) ──────────────────────────────────────────────────────────
+-- machines are strictly user-owned (no curated tier). Fixtures reference a
+-- curated exercise on purpose: machines.exercise_id is NO ACTION, so a machine
+-- on user A's own exercise would block the cascade test below, which deletes
+-- that exercise. (Still impersonating user A here.)
+do $$
+declare
+  curated_ex uuid;
+  a_machine uuid;
+begin
+  select id into curated_ex from exercises where user_id is null limit 1;
+  if curated_ex is null then
+    raise exception 'smoke setup: no curated exercise found for machine fixtures';
+  end if;
+
+  -- A defines a machine for themselves — must succeed.
+  insert into machines (user_id, exercise_id, name)
+    values ('aaaaaaaa-0000-0000-0000-000000000001', curated_ex, 'A machine')
+    returning id into a_machine;
+  perform set_config('smoke.a_machine', a_machine::text, true);
+  perform set_config('smoke.machines_curated_ex', curated_ex::text, true);
+
+  -- A must not mint a machine owned by B.
+  begin
+    insert into machines (user_id, exercise_id, name)
+      values ('bbbbbbbb-0000-0000-0000-000000000001', curated_ex, 'smuggled machine');
+    raise exception 'RLS hole: user A inserted a machine owned by user B';
+  exception when insufficient_privilege then null; -- expected
+  end;
+
+  -- Happy path for the 0023 session_sets clause: tagging your own set with
+  -- your own machine works.
+  insert into session_sets (session_id, exercise_id, machine_id, reps, weight, type, "order")
+    values ('aaaaaaaa-0000-0000-0000-0000000000c0', curated_ex, a_machine, 10, 50, 'working', 0);
+end $$;
+
+-- ── Become user B: machines isolation ────────────────────────────────────────
+do $$ begin
+  perform set_config('request.jwt.claims',
+    '{"sub":"bbbbbbbb-0000-0000-0000-000000000001","role":"authenticated"}', true);
+end $$;
+
+do $$
+declare
+  a_machine uuid := current_setting('smoke.a_machine')::uuid;
+  curated_ex uuid := current_setting('smoke.machines_curated_ex')::uuid;
+begin
+  -- B can't see A's machine at all.
+  if exists (select 1 from machines where id = a_machine) then
+    raise exception 'RLS leak: user B can read user A''s machines';
+  end if;
+
+  -- B must not tag their set with A's machine — the 0023 WITH CHECK clause on
+  -- own_session_sets. The machine row is invisible to B, so the reference is
+  -- rejected (FK checks alone would pass: they bypass RLS).
+  begin
+    insert into session_sets (session_id, exercise_id, machine_id, reps, weight, type, "order")
+      values ('bbbbbbbb-0000-0000-0000-0000000000c0', curated_ex, a_machine, 10, 50, 'working', 0);
+    raise exception 'RLS hole: user B tagged a set with user A''s machine';
+  exception when insufficient_privilege then null; -- expected
+  end;
+
+  -- B defacing A's machine matches zero visible rows (silent no-op, not an
+  -- error) — the follow-up block as A asserts the name survived.
+  update machines set name = 'defaced' where id = a_machine;
+end $$;
+
+-- back to user A (also the impersonation the cascade section below expects)
+do $$ begin
+  perform set_config('request.jwt.claims',
+    '{"sub":"aaaaaaaa-0000-0000-0000-000000000001","role":"authenticated"}', true);
+end $$;
+
+do $$
+declare
+  a_machine uuid := current_setting('smoke.a_machine')::uuid;
+begin
+  if not exists (select 1 from machines where id = a_machine and name = 'A machine') then
+    raise exception 'RLS hole: user B defaced (or removed) user A''s machine';
+  end if;
+end $$;
+
 -- ── The cascade (last: it destroys fixtures) ─────────────────────────────────
 -- `variations.exercise_id` is ON DELETE CASCADE and the cascade runs as table
 -- owner, bypassing RLS. Deleting an exercise you own must therefore take your

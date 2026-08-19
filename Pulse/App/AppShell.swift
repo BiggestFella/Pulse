@@ -77,7 +77,12 @@ struct AppShell: View {
             // repository. The saved exercise is swapped in directly (by value),
             // so it doesn't matter that the mock swap catalog is a different
             // source from `container.exercises`.
-            editorRepo: container.exercises)
+            editorRepo: container.exercises,
+            // Machine tagging (BAK-311). The mock path uses the flow-local
+            // MockMachineRepository (exercise-id-agnostic, stable ids) rather
+            // than the container's InMemory one: the mock swap catalog mints
+            // fresh exercise ids per launch, so per-id seeding can't reach it.
+            machineRepo: useMock ? MockMachineRepository() : container.machines)
         _session = State(initialValue: session)
 
         let writer = WidgetSnapshotWriter()
@@ -152,6 +157,12 @@ struct AppShell: View {
         // Injected here — a View body, where @Observable reads are tracked — so
         // every display surface below re-renders the moment the unit changes.
         .environment(\.weightUnit, unitsStore.unit)
+        // Machine photos (BAK-311) live in a temp dir under `-uiMock` so UI
+        // tests never touch (or pollute) the simulator's Application Support.
+        .environment(\.machinePhotoStore,
+                     RepositoryContainer.useMock()
+                        ? InMemoryMachinePhotoStore() as any MachinePhotoStoring
+                        : FileMachinePhotoStore())
         .task {
             await container.bootstrap()
             await container.flushPending()   // BAK-32: drain any buffered session at launch

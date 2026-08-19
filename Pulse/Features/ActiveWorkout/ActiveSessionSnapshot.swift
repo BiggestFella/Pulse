@@ -26,4 +26,41 @@ struct ActiveSessionSnapshot: Codable, Equatable {
     var loggedSets: [Int: SessionSet]
     var startedAt: Date
     var restEndsAt: Date?
+    /// Per-slot machine tags (BAK-311). Absent slot = not yet seeded;
+    /// stored nil = the user explicitly chose "no machine".
+    var machineSelections: [Int: Machine.ID?] = [:]
+
+    private enum CodingKeys: String, CodingKey {
+        case version, workout, phase, stepIdx, doneSteps, swaps, loggedSets,
+             startedAt, restEndsAt, machineSelections
+    }
+
+    init(workout: Workout, phase: ActiveWorkoutModel.Phase, stepIdx: Int,
+         doneSteps: Set<Int>, swaps: [Int: ExerciseSelection],
+         loggedSets: [Int: SessionSet], startedAt: Date, restEndsAt: Date?,
+         machineSelections: [Int: Machine.ID?] = [:]) {
+        self.workout = workout; self.phase = phase; self.stepIdx = stepIdx
+        self.doneSteps = doneSteps; self.swaps = swaps; self.loggedSets = loggedSets
+        self.startedAt = startedAt; self.restEndsAt = restEndsAt
+        self.machineSelections = machineSelections
+    }
+
+    /// Hand-written so a snapshot persisted before machine tagging existed
+    /// (BAK-311) still decodes — same stance as `Exercise`/`Variation`'s
+    /// tolerant decoders — instead of discarding an in-progress session on the
+    /// first launch after the update.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try c.decode(Int.self, forKey: .version)
+        workout = try c.decode(Workout.self, forKey: .workout)
+        phase = try c.decode(ActiveWorkoutModel.Phase.self, forKey: .phase)
+        stepIdx = try c.decode(Int.self, forKey: .stepIdx)
+        doneSteps = try c.decode(Set<Int>.self, forKey: .doneSteps)
+        swaps = try c.decode([Int: ExerciseSelection].self, forKey: .swaps)
+        loggedSets = try c.decode([Int: SessionSet].self, forKey: .loggedSets)
+        startedAt = try c.decode(Date.self, forKey: .startedAt)
+        restEndsAt = try c.decodeIfPresent(Date.self, forKey: .restEndsAt)
+        machineSelections = try c.decodeIfPresent([Int: Machine.ID?].self,
+                                                  forKey: .machineSelections) ?? [:]
+    }
 }

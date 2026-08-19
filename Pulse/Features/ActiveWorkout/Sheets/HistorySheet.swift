@@ -99,6 +99,15 @@ struct HistorySheet: View {
                 Text(SessionDateLabel.row(section.date))
                     .pulseStyle(.rowSub)
                     .foregroundStyle(theme.inkSoft)
+                // Machine tag (BAK-311) — accent2 is fine here (never on an
+                // accent-filled card); archived machines still resolve.
+                if let machineID = s.machineID,
+                   let machineName = model.machineName(machineID, forExercise: exIdx) {
+                    Text(machineName.uppercased())
+                        .pulseStyle(.rowSub)
+                        .foregroundStyle(theme.accent2)
+                        .lineLimit(1)
+                }
                 Spacer()
                 Text(WeightFormat.weight(s.weight, unit: model.units))
                     .pulseStyle(.monoBody)

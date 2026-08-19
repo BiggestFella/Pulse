@@ -253,6 +253,43 @@ final class ActiveWorkoutFlowTests: XCTestCase {
         app.descendants(matching: .any).matching(identifier: id).firstMatch
     }
 
+    // BAK-311 — the machine chip defaults to the last-used machine, the picker
+    // re-tags the slot, and History rows carry their machine tag. Swaps to
+    // Back Squat first for the same reason the BAK-312 scroll test does: on an
+    // exercise with 2+ variations the History sheet's pills would filter the
+    // variation-less mock sets away.
+    func testMachineChipPickerAndHistoryTag() {
+        let app = launch()
+        startAndBegin(app)
+        app.buttons["active.chip.swap"].tap()
+        XCTAssertTrue(app.buttons["picker-filter-All"].waitForExistence(timeout: 5))
+        app.buttons["picker-filter-All"].tap()
+        XCTAssertTrue(app.buttons["picker-row-Back Squat"].waitForExistence(timeout: 5))
+        app.buttons["picker-row-Back Squat"].tap()
+
+        // Seeding runs off the async suggestion load, so wait on the label —
+        // the mock's newest session was logged on Machine A.
+        let chip = app.buttons["active.machineChip"]
+        XCTAssertTrue(chip.waitForExistence(timeout: 5))
+        expectation(for: NSPredicate(format: "label CONTAINS 'Machine A'"), evaluatedWith: chip)
+        waitForExpectations(timeout: 5)
+
+        // Re-tag the slot via the picker; the chip reflects it.
+        chip.tap()
+        XCTAssertTrue(app.buttons["machine.row.Machine B"].waitForExistence(timeout: 5))
+        app.buttons["machine.row.Machine B"].tap()
+        XCTAssertTrue(chip.waitForExistence(timeout: 5))
+        expectation(for: NSPredicate(format: "label CONTAINS 'Machine B'"), evaluatedWith: chip)
+        waitForExpectations(timeout: 5)
+
+        // History rows show the machine their session was logged on.
+        app.buttons["active.chip.history"].tap()
+        let firstRow = historyRow(app, "history.set.0")
+        XCTAssertTrue(firstRow.waitForExistence(timeout: 5))
+        XCTAssertTrue(firstRow.label.contains("MACHINE A"),
+                      "history row should carry its machine tag, got: \(firstRow.label)")
+    }
+
     // AC7 / AC8 — logging a non-superset set shows rest; chips adjust; skip → active.
     func testRestAppearsAndChipsAdjust() {
         let app = launch()

@@ -132,7 +132,8 @@ struct SessionSetWriteRow: Encodable {
     let weight: Double
     let type: String
     let order: Int
-    let rir: Int?    // Reps In Reserve; nil → SQL NULL (migration 0006)
+    let rir: Int?          // Reps In Reserve; nil → SQL NULL (migration 0006)
+    let machineId: UUID?   // machine tag; nil → SQL NULL (migration 0023)
 
     init(set: SessionSet, sessionID: WorkoutSession.ID) {
         self.id = set.id
@@ -144,10 +145,11 @@ struct SessionSetWriteRow: Encodable {
         self.type = set.type.rawValue
         self.order = set.order
         self.rir = set.rir
+        self.machineId = set.machineID
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, sessionId, exerciseId, variationId, reps, weight, type, order, rir
+        case id, sessionId, exerciseId, variationId, reps, weight, type, order, rir, machineId
     }
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
@@ -160,6 +162,7 @@ struct SessionSetWriteRow: Encodable {
         try c.encode(type, forKey: .type)
         try c.encode(order, forKey: .order)
         try c.encode(rir, forKey: .rir)                   // null when nil
+        try c.encode(machineId, forKey: .machineId)       // null when nil
     }
 }
 
@@ -270,6 +273,22 @@ struct ExerciseNoteWriteRow: Encodable {
     let exerciseId: UUID
     let text: String
     let updatedAt: Date
+}
+
+/// One `machines` row for writes (BAK-311). `archived_at` is never written
+/// here — `ArchiveStamp` owns that column, same as exercises/variations.
+struct MachineWriteRow: Encodable {
+    let id: UUID
+    let userId: UUID
+    let exerciseId: UUID
+    let name: String
+
+    init(machine: Machine, userID: UUID) {
+        self.id = machine.id
+        self.userId = userID
+        self.exerciseId = machine.exerciseID
+        self.name = machine.name
+    }
 }
 
 /// Sets `archived_at` on `exercises`/`variations`. The only writer of that

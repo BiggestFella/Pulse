@@ -56,6 +56,15 @@ struct ActiveSetView: View {
                 weight = model.seedWeight
             }
         }
+        // A machine change re-scopes the suggestion to that machine's history
+        // (weights differ per machine — BAK-311); re-seed like a swap does.
+        .onChange(of: model.machineSelections) {
+            Task {
+                await model.awaitSuggestion()
+                reps = model.seedReps
+                weight = model.seedWeight
+            }
+        }
     }
 
     /// Optional Reps-In-Reserve chips (0,1,2,3,4+). Tapping toggles; logging
@@ -142,13 +151,31 @@ struct ActiveSetView: View {
                     .accessibilityIdentifier("active.exerciseName")
             }
             Spacer()
-            if let varName = model.displayedVariationName(forExercise: exIdx) {
-                Button { model.activeSheet = .swap } label: {
-                    Text("\(varName) ⇆").pulseStyle(.monoLabel).foregroundStyle(theme.ink)
+            VStack(alignment: .trailing, spacing: 4) {
+                if let varName = model.displayedVariationName(forExercise: exIdx) {
+                    Button { model.activeSheet = .swap } label: {
+                        Text("\(varName) ⇆").pulseStyle(.monoLabel).foregroundStyle(theme.ink)
+                    }
+                    .accessibilityIdentifier("active.variationChip")
                 }
-                .accessibilityIdentifier("active.variationChip")
+                if model.supportsMachines { machineChip }
             }
         }
+    }
+
+    /// Which physical machine this slot's sets are tagged with (BAK-311).
+    /// Visible whenever the host provides machines — the picker sheet is also
+    /// where machines are created, so the chip is the entry point even before
+    /// any exist for this exercise. Untagged renders quieter (inkSoft).
+    private var machineChip: some View {
+        let name = model.selectedMachineName(forExercise: exIdx)
+        return Button { model.activeSheet = .machine } label: {
+            Text("▣ \(name ?? "Machine")")
+                .pulseStyle(.monoLabel)
+                .foregroundStyle(name == nil ? theme.inkSoft : theme.ink)
+                .lineLimit(1)
+        }
+        .accessibilityIdentifier("active.machineChip")
     }
 
     private var eyebrowText: String {

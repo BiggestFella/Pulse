@@ -10,6 +10,10 @@ final class MockStore {
     var exercises: [Exercise]
     var sessions: [WorkoutSession]
     var schedule: [Date: DayPlan]
+    /// User-defined machines (BAK-311). Unseeded — machines only exist once the
+    /// user creates them, and the active flow's `-uiMock` path uses the
+    /// flow-local `MockMachineRepository` instead of this store.
+    var machines: [Machine] = []
     /// Library folders (in-memory). Membership of workouts/programs in a folder is
     /// tracked by id-maps rather than on the domain models (which don't carry folder_id).
     var folders: [Folder] = []

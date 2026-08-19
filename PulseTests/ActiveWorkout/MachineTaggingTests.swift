@@ -1,0 +1,160 @@
+import XCTest
+@testable import Pulse
+
+// BAK-311 — machine tagging in the active-workout engine: last-used default
+// seeding, explicit "no machine", per-slot stamping on logged sets, swap
+// resets, archive fallout, machine-scoped suggestion history, and snapshot
+// persistence (including a pre-BAK-311 snapshot decoding cleanly).
+@MainActor
+final class MachineTaggingTests: XCTestCase {
+
+    private func model(history: HistoryRepository = MockHistoryRepository(),
+                       machines: (any MachineRepository)? = MockMachineRepository())
+    -> ActiveWorkoutModel {
+        let m = ActiveWorkoutModel(exerciseRepo: MockSwapAlternativesRepository(),
+                                   historyRepo: history,
+                                   sessionWriter: MockSessionWriter(),
+                                   machineRepo: machines)
+        m.startWorkout(ActiveWorkoutSample.workout)
+        m.beginSets()
+        return m
+    }
+
+    // The newest mock session's sets are tagged with Machine A, so the slot
+    // seeds to it — the "usual machine, zero taps" case.
+    func testDefaultsToLastUsedMachineFromHistory() async {
+        let m = model()
+        await m.loadSuggestion(forStepIndex: 0)
+        XCTAssertEqual(m.selectedMachineID(forExercise: 0), MockMachineRepository.machineAID)
+        XCTAssertEqual(m.selectedMachineName(forExercise: 0), "Machine A")
+    }
+
+    func testLogSetStampsTheSlotSelection() async {
+        let m = model()
+        await m.loadSuggestion(forStepIndex: 0)
+        m.logSet(reps: 10, weight: 55)
+        XCTAssertEqual(m.loggedSets[0]?.machineID, MockMachineRepository.machineAID)
+    }
+
+    // An explicit "No machine" must survive later suggestion loads (the
+    // default seeding must not resurrect the last-used machine) and stamp nil.
+    func testExplicitNoMachineIsNotReseeded() async {
+        let m = model()
+        await m.loadSuggestion(forStepIndex: 0)
+        m.selectMachine(nil, forExercise: 0)
+        await m.loadSuggestion(forStepIndex: 0)
+        XCTAssertNil(m.selectedMachineID(forExercise: 0))
+        m.logSet(reps: 10, weight: 55)
+        XCTAssertNil(m.loggedSets[0]?.machineID)
+    }
+
+    // With no tagged history, a single active machine is the obvious default.
+    func testSeedsOnlyMachineWhenHistoryHasNoTags() async {
+        struct OneMachineRepo: MachineRepository {
+            let id: Machine.ID
+            func machines(forExercise exerciseID: Exercise.ID) async throws -> [Machine] {
+                [Machine(id: id, exerciseID: exerciseID, name: "Only one")]
+            }
+            func saveMachine(_ machine: Machine) async throws -> Machine { machine }
+            func archiveMachine(id: Machine.ID) async throws {}
+        }
+        let only = UUID()
+        let m = model(history: EmptyHistoryRepository(), machines: OneMachineRepo(id: only))
+        await m.loadSuggestion(forStepIndex: 0)
+        XCTAssertEqual(m.selectedMachineID(forExercise: 0), only)
+    }
+
+    // Two machines and no tagged history: no safe default — stay untagged.
+    func testNoDefaultWhenSeveralMachinesAndNoTaggedHistory() async {
+        let m = model(history: EmptyHistoryRepository())
+        await m.loadSuggestion(forStepIndex: 0)
+        XCTAssertNil(m.selectedMachineID(forExercise: 0))
+    }
+
+    func testSwapClearsTheSlotSelectionAndReseeds() async {
+        let m = model()
+        await m.loadSuggestion(forStepIndex: 0)
+        XCTAssertEqual(m.selectedMachineID(forExercise: 0), MockMachineRepository.machineAID)
+        m.selectMachine(MockMachineRepository.machineBID, forExercise: 0)
+        m.swap(exerciseIndex: 0,
+               to: Exercise(name: "Barbell Bench", muscleGroup: "Chest", variations: []))
+        // The swap dropped the manual pick; the reload re-seeds from the
+        // swapped-in exercise's history (same mock: last-used = Machine A).
+        await m.awaitSuggestion()
+        XCTAssertEqual(m.selectedMachineID(forExercise: 0), MockMachineRepository.machineAID)
+    }
+
+    // Archiving the selected machine drops the slot to an explicit "no
+    // machine" — never silently re-tagging with something else.
+    func testArchivingSelectedMachineUntagsTheSlot() async {
+        let m = model()
+        await m.loadSuggestion(forStepIndex: 0)
+        await m.archiveMachine(MockMachineRepository.machineAID, forExercise: 0)
+        XCTAssertNil(m.selectedMachineID(forExercise: 0))
+        await m.loadSuggestion(forStepIndex: 0)   // must not re-seed: choice was explicit
+        XCTAssertNil(m.selectedMachineID(forExercise: 0))
+        XCTAssertEqual(m.machineOptions(forExercise: 0).map(\.name), ["Machine B"])
+        // History rows still resolve the archived machine's name.
+        XCTAssertEqual(m.machineName(MockMachineRepository.machineAID, forExercise: 0), "Machine A")
+    }
+
+    func testMachineScopedHistoryFiltersAndFallsBack() async {
+        let m = model()
+        await m.loadSuggestion(forStepIndex: 0)   // seeds Machine A
+        let exID = ActiveWorkoutSample.bench.id
+        let tagged = [SessionSet(exerciseID: exID, order: 0, reps: 10, weight: 50, type: .working,
+                                 machineID: MockMachineRepository.machineAID),
+                      SessionSet(exerciseID: exID, order: 1, reps: 8, weight: 80, type: .working,
+                                 machineID: MockMachineRepository.machineBID),
+                      SessionSet(exerciseID: exID, order: 2, reps: 8, weight: 60, type: .working)]
+        // Slot tagged Machine A → only Machine A's sets drive suggestions.
+        XCTAssertEqual(m.machineScopedHistory(tagged, forSlot: 0).map(\.weight), [50])
+        // No prior sets on the selected machine → full slice (first session on it).
+        let untagged = [SessionSet(exerciseID: exID, order: 0, reps: 10, weight: 50, type: .working)]
+        XCTAssertEqual(m.machineScopedHistory(untagged, forSlot: 0).map(\.weight), [50])
+        // Untagged slot → full slice.
+        m.selectMachine(nil, forExercise: 0)
+        XCTAssertEqual(m.machineScopedHistory(tagged, forSlot: 0).count, 3)
+    }
+
+    func testAddMachineSelectsIt() async {
+        let m = model(history: EmptyHistoryRepository())
+        await m.loadSuggestion(forStepIndex: 0)
+        let added = await m.addMachine(named: "  Hammer press  ", forExercise: 0)
+        XCTAssertEqual(added?.name, "Hammer press")
+        XCTAssertEqual(m.selectedMachineID(forExercise: 0), added?.id)
+        XCTAssertTrue(m.machineOptions(forExercise: 0).contains { $0.id == added?.id })
+        // Blank names are rejected without touching state.
+        let blank = await m.addMachine(named: "   ", forExercise: 0)
+        XCTAssertNil(blank)
+    }
+
+    // The per-slot tags survive a background termination (BAK-265 snapshot).
+    func testSnapshotRoundTripsMachineSelections() throws {
+        let m = model()
+        m.selectMachine(MockMachineRepository.machineBID, forExercise: 0)
+        m.selectMachine(nil, forExercise: 1)
+        let data = try JSONEncoder().encode(m.snapshot)
+        let decoded = try JSONDecoder().decode(ActiveSessionSnapshot.self, from: data)
+        XCTAssertEqual(decoded.machineSelections[0], .some(MockMachineRepository.machineBID))
+        XCTAssertEqual(decoded.machineSelections[1], .some(nil))
+
+        let restored = model()
+        restored.restore(from: decoded)
+        XCTAssertEqual(restored.selectedMachineID(forExercise: 0), MockMachineRepository.machineBID)
+        XCTAssertNil(restored.selectedMachineID(forExercise: 1))
+    }
+
+    // A snapshot written before machine tagging existed must still decode —
+    // discarding an in-progress session on update is exactly what BAK-265 is
+    // there to prevent.
+    func testPreMachineSnapshotDecodesWithEmptySelections() throws {
+        let m = model()
+        let data = try JSONEncoder().encode(m.snapshot)
+        var json = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        json.removeValue(forKey: "machineSelections")
+        let legacy = try JSONSerialization.data(withJSONObject: json)
+        let decoded = try JSONDecoder().decode(ActiveSessionSnapshot.self, from: legacy)
+        XCTAssertTrue(decoded.machineSelections.isEmpty)
+    }
+}

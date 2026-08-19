@@ -34,6 +34,7 @@ struct ActiveWorkoutFlowView: View {
                 case .swap:    SwapSheet(model: model)
                 case .history: HistorySheet(model: model)
                 case .jump:    JumpSheet(model: model)
+                case .machine: MachinePickerSheet(model: model)
                 }
             }
             // The Swap sheet hosts the full exercise picker (its own grabber +
