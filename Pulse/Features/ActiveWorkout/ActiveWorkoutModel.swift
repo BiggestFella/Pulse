@@ -62,8 +62,10 @@ final class ActiveWorkoutModel {
     /// unit-test wirings) hides every machine affordance.
     private let machineRepo: (any MachineRepository)?
     /// Fetched machines per displayed-exercise id, archived included (history
-    /// rows resolve archived names); pickers filter to active. Cached for the
-    /// session — `refreshMachines` reloads after picker-sheet writes.
+    /// rows resolve archived names); pickers filter to active. Fetched once per
+    /// exercise (`ensureMachines`) and kept for the model's lifetime; the
+    /// picker-sheet write paths (`addMachine`/`renameMachine`/`archiveMachine`)
+    /// patch it in place, so it never goes stale within a run.
     private(set) var machinesByExercise: [Exercise.ID: [Machine]] = [:]
     /// The machine tag each exercise *slot* will stamp on its logged sets.
     /// Slot-keyed like `swaps`: you rarely change machines between sets, so a
@@ -629,8 +631,19 @@ final class ActiveWorkoutModel {
         for idx in workout.exercises.indices {
             let id = displayedExercise(forExercise: idx).id
             let prior = (try? await historyRepo.recentSets(exerciseID: id)) ?? []
+            // PR baselines stay per-exercise, machine-agnostic (design doc) —
+            // only the seed weight below is machine-scoped.
             if let best = bestEpley(in: prior) { base[id] = best }
-            if let top = Self.topWorkingWeight(in: prior) { weights[id] = top }
+            // Seed the slot's machine tag before scoping, so this writer and
+            // `loadSuggestion` compute the same machine-scoped weight for the
+            // same key: they run as independent tasks racing on
+            // `lastWorkingWeights`, and mismatched scoping let whichever
+            // finished last leak another machine's numbers into the seeds
+            // (BAK-311 deep review).
+            await ensureMachines(forExercise: id)
+            seedDefaultMachine(forSlot: idx, exerciseID: id, history: prior)
+            let scoped = machineScopedHistory(prior, forSlot: idx)
+            if let top = Self.topWorkingWeight(in: scoped) { weights[id] = top }
         }
         prBaseline = base
         lastWorkingWeights.merge(weights) { _, new in new }

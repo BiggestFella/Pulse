@@ -158,6 +158,9 @@ struct MachinePickerSheet: View {
     /// The optional identification photo, or a quiet placeholder. Stored
     /// on-device only (see `MachinePhotoStoring`).
     @ViewBuilder private func thumbnail(for machine: Machine) -> some View {
+        // 40pt: glanceable identification thumbnail — deliberately under the
+        // 44pt HIG hit-target minimum because the whole row is the tap target,
+        // not the image.
         if let url = photoStore.photoURL(for: machine.id),
            let image = UIImage(contentsOfFile: url.path) {
             Image(uiImage: image)

@@ -67,9 +67,12 @@ struct MockHistoryRepository: HistoryRepository {
         // per-exercise set index (BAK-207). Two sessions so the History sheet's
         // per-session date + tint grouping is exercisable under `-uiMock`
         // (BAK-310); the flattened `recentSets` view reads exactly as before.
-        // The newest session is tagged with MockMachineRepository's first
-        // machine so the last-used default and history machine tags are
-        // exercisable too (BAK-311).
+        // EVERY set is tagged with MockMachineRepository's first machine so the
+        // last-used default and history tags are exercisable (BAK-311) while
+        // machine-scoped filtering stays a no-op under `-uiMock` — a partial
+        // tagging dropped the untagged 62.5 top set from the scoped slice and
+        // shifted seed weights every pre-existing UI test relies on (deep
+        // review, B1).
         [HistoricSetGroup(
             id: UUID(), date: Date.now.addingTimeInterval(-2 * 86_400),
             sets: [SessionSet(exerciseID: exerciseID, order: 4, reps: 10, weight: 55, type: .working,
@@ -78,7 +81,8 @@ struct MockHistoryRepository: HistoryRepository {
                               machineID: MockMachineRepository.machineAID)]),
          HistoricSetGroup(
             id: UUID(), date: Date.now.addingTimeInterval(-4 * 86_400),
-            sets: [SessionSet(exerciseID: exerciseID, order: 6, reps: 6,  weight: 62.5, type: .working)])]
+            sets: [SessionSet(exerciseID: exerciseID, order: 6, reps: 6,  weight: 62.5, type: .working,
+                              machineID: MockMachineRepository.machineAID)])]
     }
 }
 
@@ -100,7 +104,12 @@ final class MockMachineRepository: MachineRepository {
     func machines(forExercise exerciseID: Exercise.ID) async throws -> [Machine] {
         let standard = [Machine(id: Self.machineAID, exerciseID: exerciseID, name: "Machine A"),
                         Machine(id: Self.machineBID, exerciseID: exerciseID, name: "Machine B")]
-        return (standard + (added[exerciseID] ?? [])).map { m in
+        let extras = added[exerciseID] ?? []
+        // A save whose id matches a standard machine is an override (rename),
+        // not an extra row — ids must stay unique per exercise.
+        let overridden = standard.map { std in extras.first { $0.id == std.id } ?? std }
+        let created = extras.filter { extra in !standard.contains { $0.id == extra.id } }
+        return (overridden + created).map { m in
             var m = m
             if archived.contains(m.id) { m.archivedAt = m.archivedAt ?? .now }
             return m

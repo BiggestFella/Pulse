@@ -23,6 +23,23 @@ identity is an orthogonal attribute.
 | PR scoping: per-machine PRs vs annotation? | **PRs stay per-exercise (unchanged); the machine is surfaced in history rows, and *progression suggestions* are machine-scoped.** | Suggestion scoping is where mis-calibration actually bites (seeded weights); changing PR identity retroactively re-labels old celebrations. Per-machine PRs are a follow-up. |
 | Photo capture flow? | **Attach/replace from the photo library (PhotosPicker) via the machine row's context menu, any time.** In-app camera capture is a follow-up (needs `NSCameraUsageDescription`, can't be exercised in CI). | |
 
+## Surface scoping (BAK-310 and BAK-311 share this)
+
+Per-set history lines exist in exactly one place: the **in-workout History
+sheet** — the surface both tickets describe (BAK-310's example is consecutive
+per-set lines from different days; BAK-311 wants the tag "against each
+entry"). The other history surfaces already carry their own date treatment
+and aggregate differently, so they are deliberately out of scope here:
+
+- **History tab** (`WorkoutHistoryView`): one row per *session*, already
+  dated and grouped by week — "alternating tint per session" is meaningless
+  when every row is its own session.
+- **Session Detail** (`SessionDetailView`): a single session, dated once in
+  the header; its rows aggregate per *exercise* (a rep string), so a per-set
+  machine tag doesn't fit the row shape. Machine visibility here is filed as
+  a follow-up rather than silently squeezed in.
+- **Exercise Detail** "LAST 4 SESSIONS": per-session summaries, already dated.
+
 ## Decisions beyond the ticket
 
 - **Default tag = the machine the exercise was last logged on** (newest tagged
@@ -65,3 +82,8 @@ identity is an orthogonal attribute.
 2. Machine photo cloud sync (Supabase Storage bucket + RLS).
 3. Per-machine PR scoping (and PR badge annotation).
 4. History filtering by machine (pills, like variations).
+5. Machine visibility in Session Detail (per-exercise rows would need a
+   per-set or dominant-machine treatment) and, if wanted, the History tab.
+6. UI-level coverage for the picker sheet's context-menu actions (rename
+   alert, archive) — model-level logic is unit-tested; the menu plumbing
+   isn't.

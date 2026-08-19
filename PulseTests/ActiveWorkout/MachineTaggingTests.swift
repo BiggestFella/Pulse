@@ -117,6 +117,24 @@ final class MachineTaggingTests: XCTestCase {
         XCTAssertEqual(m.machineScopedHistory(tagged, forSlot: 0).count, 3)
     }
 
+    func testRenameMachineTrimsAndUpdatesTheCache() async {
+        let m = model()
+        await m.loadSuggestion(forStepIndex: 0)
+        await m.renameMachine(MockMachineRepository.machineAID, to: "  Left rack  ", forExercise: 0)
+        XCTAssertEqual(m.machineName(MockMachineRepository.machineAID, forExercise: 0), "Left rack")
+        // The chip reads through the same cache.
+        XCTAssertEqual(m.selectedMachineName(forExercise: 0), "Left rack")
+    }
+
+    func testRenameMachineRejectsBlankAndUnknownWithoutTouchingState() async {
+        let m = model()
+        await m.loadSuggestion(forStepIndex: 0)
+        await m.renameMachine(MockMachineRepository.machineAID, to: "   ", forExercise: 0)
+        XCTAssertEqual(m.machineName(MockMachineRepository.machineAID, forExercise: 0), "Machine A")
+        await m.renameMachine(UUID(), to: "Ghost", forExercise: 0)   // unknown id: no-op
+        XCTAssertEqual(m.machineOptions(forExercise: 0).map(\.name), ["Machine A", "Machine B"])
+    }
+
     func testAddMachineSelectsIt() async {
         let m = model(history: EmptyHistoryRepository())
         await m.loadSuggestion(forStepIndex: 0)

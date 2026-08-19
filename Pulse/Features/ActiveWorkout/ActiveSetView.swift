@@ -151,7 +151,7 @@ struct ActiveSetView: View {
                     .accessibilityIdentifier("active.exerciseName")
             }
             Spacer()
-            VStack(alignment: .trailing, spacing: 4) {
+            VStack(alignment: .trailing, spacing: theme.spacing[0]) {
                 if let varName = model.displayedVariationName(forExercise: exIdx) {
                     Button { model.activeSheet = .swap } label: {
                         Text("\(varName) ⇆").pulseStyle(.monoLabel).foregroundStyle(theme.ink)
