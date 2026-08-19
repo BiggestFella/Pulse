@@ -31,9 +31,31 @@ No task labels set on the Linear tickets (no `risk:*` labels present).
 **None performed by this PR.** One is *pending after merge* and stops for
 Leon per `.agent-loop/risk.yml` (`apply_supabase_migration` is
 `always_confirm`): `supabase/migrations/0023_machines.sql` must be applied to
-the live Supabase project by hand. Until it is, the app's session save writes
-`machine_id` and session reads select it, which the live schema will reject —
-same merge-first/apply-after posture as 0022 (see digest entry for PR #81).
+the live Supabase project by hand. Until it is, **every finished workout
+fails to save** — `SessionSetWriteRow` always encodes `machine_id`
+(explicit null for untagged sets, required for uniform bulk keys), so
+PostgREST rejects the write with PGRST204 for all users, not only those who
+tag a machine (a strictly larger blast radius than 0022, which only broke
+catalog *reads*). Session *reads* are unaffected (`SessionSetReadRow.machineId`
+is optional → `decodeIfPresent` → nil). No data loss: `BufferedSessionWriter`
+buffers to the durable `PendingSessionStore` before the remote write and
+quarantines a hard error with the pending-sync banner + user retry — but
+nothing syncs until the migration is applied. Treat merge + apply as one
+ordered step. Same merge-first/apply-after posture as 0022 (digest, PR #81).
+
+## Pre-existing bug found mid-work (file as Backlog, not fixed here)
+
+The security deep-review, standing up a real Postgres cluster, found that
+`delete from auth.users` (account deletion) **already fails on `main`** for
+any user who put a custom exercise (0022) into one of their workouts:
+`workout_exercises.exercise_id` is NO ACTION and, by cascade-event ordering,
+its check fires before the nested `programs → workouts → workout_exercises`
+cascade clears the row (FK 23503). 0023 does **not** worsen this (machines
+are safe by the same ordering analysis — their cascade is a top-level event),
+so it is not a blocker for this PR, but per CLAUDE.md it must be filed as its
+own Backlog issue (candidate fix: `on delete cascade` on
+`workout_exercises.exercise_id`, or a `before delete on auth.users` cleanup).
+**Linear write access was denied in this session — flagged to Leon to file.**
 
 ## Task-vs-diff risk match
 

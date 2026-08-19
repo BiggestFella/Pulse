@@ -122,6 +122,11 @@ struct MachinePickerSheet: View {
                 }
             }
             Button("Archive", role: .destructive) {
+                // An archived machine never reappears in any picker, so its
+                // on-device photo is unreachable from here on — delete it so
+                // archiving doesn't leak storage that nothing can ever surface.
+                photoStore.deletePhoto(for: machine.id)
+                photoVersion += 1
                 Task { await model.archiveMachine(machine.id, forExercise: exIdx) }
             }
         }

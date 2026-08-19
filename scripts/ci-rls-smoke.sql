@@ -710,9 +710,11 @@ end $$;
 do $$
 declare
   curated_ex uuid;
+  b_ex uuid := current_setting('smoke.b_exercise')::uuid;   -- B's private custom exercise
   a_machine uuid;
 begin
-  select id into curated_ex from exercises where user_id is null limit 1;
+  -- Deterministic pick (ORDER BY, not a bare LIMIT) so the fixture is stable.
+  select id into curated_ex from exercises where user_id is null order by id limit 1;
   if curated_ex is null then
     raise exception 'smoke setup: no curated exercise found for machine fixtures';
   end if;
@@ -732,10 +734,44 @@ begin
   exception when insufficient_privilege then null; -- expected
   end;
 
+  -- A must not pin a machine to B's PRIVATE exercise. This is the load-bearing
+  -- reference-ownership clause of own_machines: without it the NO ACTION
+  -- exercise_id FK (invisible to B under RLS) blocks B's exercise delete — and,
+  -- via the auth.users cascade, B's account deletion — forever. Mirrors 0022's
+  -- variation re-parent assertion.
+  begin
+    insert into machines (user_id, exercise_id, name)
+      values ('aaaaaaaa-0000-0000-0000-000000000001', b_ex, 'pin on B private exercise');
+    raise exception 'RLS hole: user A pinned a machine to user B''s private exercise';
+  exception when insufficient_privilege then null; -- expected
+  end;
+
+  -- …and can't reach there by UPDATE either (WITH CHECK re-validates the new
+  -- exercise_id, USING alone would let the row escape).
+  begin
+    update machines set exercise_id = b_ex where id = a_machine;
+    raise exception 'RLS hole: user A re-pointed their machine at user B''s exercise';
+  exception when insufficient_privilege then null; -- expected
+  end;
+
   -- Happy path for the 0023 session_sets clause: tagging your own set with
   -- your own machine works.
   insert into session_sets (session_id, exercise_id, machine_id, reps, weight, type, "order")
     values ('aaaaaaaa-0000-0000-0000-0000000000c0', curated_ex, a_machine, 10, 50, 'working', 0);
+
+  -- A must not tag a set logged for a DIFFERENT exercise with this machine —
+  -- the composite (machine_id, exercise_id) FK (0023). RLS passes (A owns the
+  -- session, the exercise and the machine); the composite FK is what rejects
+  -- it, so this is a foreign_key_violation, not insufficient_privilege. Without
+  -- the composite key a mismatched tag would silently skew machine-scoped
+  -- history/seed math.
+  begin
+    insert into session_sets (session_id, exercise_id, machine_id, reps, weight, type, "order")
+      values ('aaaaaaaa-0000-0000-0000-0000000000c0',
+              current_setting('smoke.a_exercise')::uuid, a_machine, 8, 40, 'working', 1);
+    raise exception 'integrity hole: a machine tagged a set for a different exercise';
+  exception when foreign_key_violation then null; -- expected
+  end;
 end $$;
 
 -- ── Become user B: machines isolation ────────────────────────────────────────
@@ -764,9 +800,13 @@ begin
   exception when insufficient_privilege then null; -- expected
   end;
 
-  -- B defacing A's machine matches zero visible rows (silent no-op, not an
-  -- error) — the follow-up block as A asserts the name survived.
-  update machines set name = 'defaced' where id = a_machine;
+  -- B defacing A's machine matches zero visible rows. Wrapped like every other
+  -- mutation assertion in this file: a policy variant that *rejects* rather than
+  -- silently no-ops must still fail with a named assertion, not a raw 42501.
+  begin
+    update machines set name = 'defaced' where id = a_machine;
+  exception when insufficient_privilege then null; -- either outcome is fine; the A block confirms survival
+  end;
 end $$;
 
 -- back to user A (also the impersonation the cascade section below expects)

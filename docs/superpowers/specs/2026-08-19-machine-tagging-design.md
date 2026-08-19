@@ -87,3 +87,10 @@ and aggregate differently, so they are deliberately out of scope here:
 6. UI-level coverage for the picker sheet's context-menu actions (rename
    alert, archive) — model-level logic is unit-tested; the menu plumbing
    isn't.
+7. Cap / downscale machine photos before writing them on-device — the picker
+   currently stores the picked image bytes as-is (a large RAW is written
+   verbatim), and the store is iCloud-backed by default.
+8. (Separate ticket, pre-existing, not caused by machine tagging) Account
+   deletion fails when a user's custom exercise is used in one of their
+   workouts (`workout_exercises.exercise_id` NO ACTION + cascade-event
+   ordering, from 0022). See the run's risk report.

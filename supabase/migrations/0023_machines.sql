@@ -11,13 +11,22 @@
 -- split to police: the 0022 server-generated-id and immutable-id triggers are
 -- deliberately not replicated here. A cross-user id collision on upsert fails
 -- loudly instead (the conflicting row is invisible under RLS, so
--- `on conflict do update` raises rather than hijacks).
+-- `on conflict do update` raises rather than hijacks). Machine ids stay mutable
+-- (no 0022-style immutable-id trigger): the row's PK blocks relocating onto
+-- another user's id, `session_sets_machine_id_fkey` (NO ACTION) blocks re-iding
+-- a machine that history references, and there is no derivable/shared machine
+-- id space — so id mutability is inert. Revisit if machines ever gain one.
+--
+-- Idempotent + safe to re-run (0016/0018/0022 convention): the hand-apply to
+-- the live project (`apply_supabase_migration`, an always-confirm action) may
+-- retry, and RLS is never left off mid-run — the table is created before its
+-- policy and a partial run re-runs cleanly.
 
 -- ── 1. machines ──────────────────────────────────────────────────────────────
 -- Archive, never delete: session_sets.machine_id references these rows and
 -- history must keep rendering its machine label after the machine is retired
 -- (same stance as exercises/variations archiving in 0022).
-create table machines (
+create table if not exists machines (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references auth.users(id) on delete cascade,
   exercise_id uuid not null references exercises(id),
@@ -27,6 +36,20 @@ create table machines (
   constraint machines_name_not_blank check (length(btrim(name)) > 0)
 );
 
+-- A machine tag on a logged set must belong to that set's exercise, not just to
+-- the caller (the `own_session_sets` WITH CHECK only validates ownership). This
+-- composite key + FK (0019's `exercises_default_variation_same_exercise`
+-- pattern) makes `session_sets (machine_id, exercise_id)` reference a real
+-- (machine, its exercise) pair, so a machine defined for exercise X can't tag a
+-- set logged for exercise Y — which would silently corrupt the machine-scoped
+-- history/seed math. MATCH SIMPLE leaves untagged rows (`machine_id null`)
+-- unchecked, so every pre-0023 row is unaffected. Guarded so a re-run is a no-op.
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'machines_id_exercise_id_key') then
+    alter table machines add constraint machines_id_exercise_id_key unique (id, exercise_id);
+  end if;
+end $$;
+
 alter table machines enable row level security;
 
 -- Strictly private (no curated tier): visible and writable only to the owner.
@@ -34,6 +57,7 @@ alter table machines enable row level security;
 -- reference-ownership rule — FK checks run as table owner and bypass RLS, so
 -- without this a user could pin their machine to another user's private
 -- exercise and (via the NO ACTION FK) block that exercise's delete forever.
+drop policy if exists "own_machines" on machines;
 create policy "own_machines" on machines
   for all
   to authenticated
@@ -54,6 +78,16 @@ create index if not exists idx_machines_user_id on machines (user_id);
 -- with no machines defined) stay meaningful. NO ACTION FK + archive-only UI
 -- keeps historical tags resolvable.
 alter table session_sets add column if not exists machine_id uuid references machines(id);
+
+-- Composite FK binding the tag to the set's own exercise (see the unique key
+-- above). Separate from the simple `machine_id` FK so the column keeps its own
+-- reference/index; guarded for re-run.
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'session_sets_machine_same_exercise') then
+    alter table session_sets add constraint session_sets_machine_same_exercise
+      foreign key (machine_id, exercise_id) references machines (id, exercise_id);
+  end if;
+end $$;
 
 create index if not exists idx_session_sets_machine_id on session_sets (machine_id);
 

@@ -59,9 +59,67 @@ justified in a comment. Minor (accepted): taller header region under
 `-uiMock` is exercised by the existing UI suite rather than a dedicated
 hittability assertion.
 
-### Security / RLS attacker lens — pending
+### Security / RLS attacker lens — FAIL → fixed
 
-Report to be appended when the lens completes; merge remains held on it.
+The lens stood up a real PostgreSQL 16 cluster, applied 0001→0023 verbatim,
+ran the actual `ci-rls-smoke.sql` (green), then ran every attack as a real
+`authenticated` role. **The shipped policy text is sound** — nothing lets one
+user reach another's data. FAIL was for defenses that were undefended by the
+gate, proven by mutation testing (CI green with the clause deleted while the
+exploit works):
+
+**BLOCKER (fixed):** the `own_machines` reference-ownership WITH CHECK clause
+is load-bearing — without it, user A can `POST /machines` pinned to user B's
+*private* exercise (row invisible to B under RLS), and the NO ACTION
+`exercise_id` FK then blocks B's exercise delete and, via the `auth.users`
+cascade, **B's account deletion — permanently**. The lens proved
+`ci-rls-smoke.sql` passed with the clause deleted (the 0022 failure mode, one
+iteration on). **Fix applied:** added two smoke assertions — A pinning a
+machine to B's private exercise (INSERT) and re-pointing via UPDATE — both
+`insufficient_privilege`, both fail with the clause removed. Corrected the
+risk-report's false "covered both directions" claim.
+
+**MAJOR (fixed):** nothing bound a machine tag to the set's exercise — a
+machine defined for exercise X could tag a set logged for exercise Y (RLS
+passes; only ownership was checked), silently skewing machine-scoped
+history/seed math (the invisible-corruption class 0019 exists for). **Fix
+applied:** composite `machines (id, exercise_id)` unique key + a
+`session_sets (machine_id, exercise_id)` composite FK (0019's
+`*_same_exercise` pattern; MATCH SIMPLE leaves untagged rows unchecked), plus
+a smoke assertion that a cross-exercise tag is a `foreign_key_violation`.
+
+**MAJOR (fixed):** 0023 was the first non-idempotent migration in the repo
+(bare `create table`/`create policy`) — a hand-apply dying mid-file could
+leave `machines` with no RLS, and a re-run aborted on line 1. **Fix
+applied:** `create table if not exists`, `drop policy if exists` before
+create, guarded constraint adds, and a header note claiming idempotency like
+0016/0022 do.
+
+**MAJOR (documentation, fixed):** the merge-before-apply window breaks *every*
+session save (not just reads, as the risk report had it backwards). **Fix
+applied:** corrected the risk report + PR body; no data loss (buffered +
+quarantined).
+
+**MAJOR (pre-existing, filed not fixed):** account deletion already fails on
+`main` for a custom exercise used in a workout (0022's
+`workout_exercises.exercise_id`); 0023 doesn't worsen it. Recorded in the
+risk report + design-doc follow-up #8 for Leon to file (Linear write denied
+this session).
+
+**MINORs:** machine-id mutability is inert today but now noted in the
+migration header (undefended+unasserted otherwise); archived machines' photos
+leaked on-device → `deletePhoto` on archive added; photo size uncapped →
+follow-up #7; smoke-test hygiene (ORDER BY, wrapped defaced-update) fixed.
+
+Dead angles the lens verified and cleared: upsert hijack (raises, doesn't
+hijack), UPDATE re-pointing user_id/exercise_id (both 42501), missing `to
+authenticated` on `own_session_sets` (auth.uid() null for anon → matches
+nothing; matches 0022 precedent), `own_session_sets` clause drift (byte-equal
+to 0022 + the machine clause), machines cascade at account deletion (safe by
+event ordering), photo path traversal (typed UUID, no string reaches the
+path), lost-in-progress-session decode (tolerant `init(from:)`), offline
+ghost-machine references (addMachine is server-confirmed-only, no sign-out
+path).
 
 ## CI correlation
 
