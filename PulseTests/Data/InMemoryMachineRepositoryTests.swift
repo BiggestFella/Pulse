@@ -28,7 +28,10 @@ final class InMemoryMachineRepositoryTests: XCTestCase {
         try await repo.archiveMachine(id: saved.id)
 
         // Reads include archived rows (history resolves names through this).
-        let archived = try XCTUnwrap(try await repo.machines(forExercise: exerciseID).first)
+        // The async fetch is hoisted out of XCTUnwrap: its autoclosure isn't
+        // async, so `await` can't live inside it.
+        let afterArchive = try await repo.machines(forExercise: exerciseID)
+        let archived = try XCTUnwrap(afterArchive.first)
         XCTAssertNotNil(archived.archivedAt)
 
         // A rename round-trips but must not clear archived_at.
