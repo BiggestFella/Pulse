@@ -83,7 +83,12 @@ chooser, exercise detail menu, active-workout swap sheet.
 **Deep-review panel:** round 1 FAIL (6 blocking findings) → fixed → round 2 PASS,
 all three lenses clear. Report: `.agent-loop/runs/20260726-custom-exercises/`.
 
-### ⚠️ OUTSTANDING: migration 0022 is NOT applied to the live project
+### ✅ RESOLVED 2026-08-20: migration 0022 applied to the live project
+
+Applied by Leon on 2026-08-20 together with 0023 — see the 2026-08-20 entry at
+the end of this file. The historical note follows.
+
+> ⚠️ WAS OUTSTANDING: migration 0022 is NOT applied to the live project
 
 `apply_supabase_migration` is an `always_confirm` outward action. Leon chose
 merge-first, apply-after. **Until `supabase/migrations/0022_custom_exercises.sql`
@@ -118,3 +123,52 @@ idempotent; safe to re-run.
 4. **`build-test` is an unreliable gate.** Four consecutive failures were the
    self-hosted runner losing communication or wedging under load, never a test
    failure. Three runners share one Mac; the 19-minute UI job is the first casualty.
+
+## 2026-08-20 — APPLIED: Supabase migrations 0022 + 0023 to the live project
+
+Not a merge — a manual outward action, recorded here because two earlier entries
+flagged it outstanding and the repo otherwise still reads as if it were.
+
+- **What:** `supabase/migrations/0022_custom_exercises.sql` (custom exercises,
+  variations, notes) and `supabase/migrations/0023_machines.sql` (machine tagging,
+  BAK-311) pasted into the Supabase dashboard SQL editor and run, followed by
+  `notify pgrst, 'reload schema';`. 0023 depends on 0022 — its `own_session_sets`
+  policy reads `exercises.user_id` / `variations.user_id`, which 0022 adds.
+- **Clears:** the 0022 OUTSTANDING note under the 2026-07-26 entry, and the
+  OUTSTANDING note in `79d277a`'s commit body (PR #84) warning that every session
+  save fails while 0023 is unapplied.
+- **Confirmed by:** Leon, who ran the paste. Not machine-verified from this session —
+  there is no psql/docker path to the live DB from here (see the repo's standing
+  note on migration drift). To re-check from the dashboard:
+
+  ```sql
+  select to_regclass('public.machines') is not null as machines_table,
+         exists (select 1 from information_schema.columns
+                 where table_schema='public' and table_name='session_sets'
+                   and column_name='machine_id') as sets_machine_id,
+         exists (select 1 from information_schema.columns
+                 where table_schema='public' and table_name='exercises'
+                   and column_name='user_id') as exercises_user_id;
+  ```
+
+- **Still open:** migrations 0013–0020 and the `supabase migration repair` for the
+  0013/0014 renames, listed as manual steps under the 2026-07-13 PR #76 entry, were
+  not part of this apply and their state is unconfirmed. 0022/0023 do not depend on
+  them.
+- **Revert:** none offered. Both migrations are additive and idempotent; unwinding
+  them means dropping `machines`, `session_sets.machine_id` and the 0022 columns by
+  hand, which would destroy any data logged against them. Roll back only
+  deliberately.
+
+## 2026-08-20 — CLOSED (superseded, not merged): PR #82 History-sheet scroll fix
+
+`fix(active): scroll the in-workout History sheet's set rows` — closed unmerged.
+PR #84 (`79d277a`) had already landed the whole of it: the `ScrollView` +
+`scrollBounceBehavior` fix, `history.header`, `LongHistoryRepository`, the
+`-uiTestLongHistory` flag and `testHistorySheetScrollsThroughALongHistory` in its
+final swipe-the-app form. Every remaining delta was a *reversion* of newer work —
+it would have rolled the history mocks back from `recentSetGroups` to `recentSets`
+and deleted `MockMachineRepository` and the BAK-310/311 coverage. BAK-312 is fixed
+on `main`; no work lost.
+
+**Undo:** `gh pr reopen 82` (branch `claude/history-display-cutoff-iso9m1` untouched).
