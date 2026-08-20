@@ -154,6 +154,16 @@ final class WorkoutBuilderModel {
         items.move(fromOffsets: source, toOffset: destination)
     }
 
+    /// Reorder by final position: the row at `from` ends up at index `to`.
+    /// `move(from:to:)` above takes SwiftUI's *pre-removal* insertion offset,
+    /// which is one higher than the landing index when moving down — the reorder
+    /// list thinks in landing indices, so the translation lives here rather than
+    /// in the view.
+    func moveItem(from: Int, to: Int) {
+        guard items.indices.contains(from), items.indices.contains(to), from != to else { return }
+        items.move(fromOffsets: IndexSet(integer: from), toOffset: to > from ? to + 1 : to)
+    }
+
     /// Toggle the link between row `idx` and `idx+1`. No-op on the last row.
     func toggleLink(at idx: Int) {
         guard idx >= 0, idx + 1 < items.count else { return }

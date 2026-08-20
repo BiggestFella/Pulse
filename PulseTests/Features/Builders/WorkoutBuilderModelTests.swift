@@ -216,6 +216,39 @@ final class WorkoutBuilderModelTests: XCTestCase {
         XCTAssertEqual(model.items.count, 2)
     }
 
+    /// `moveItem(from:to:)` takes a *landing* index, not SwiftUI's pre-removal
+    /// insertion offset — moving down must not land one row short.
+    private func makeThreeItemModel() -> WorkoutBuilderModel {
+        let model = makeModel()          // seeded with two items
+        var third = model.items[0]
+        third.id = UUID()
+        model.items.append(third)
+        return model
+    }
+
+    func testMoveItemDownLandsOnTargetIndex() {
+        let model = makeThreeItemModel()
+        let ids = model.items.map(\.id)
+        model.moveItem(from: 0, to: 2)          // top row to the bottom
+        XCTAssertEqual(model.items.map(\.id), [ids[1], ids[2], ids[0]])
+    }
+
+    func testMoveItemUpLandsOnTargetIndex() {
+        let model = makeThreeItemModel()
+        let ids = model.items.map(\.id)
+        model.moveItem(from: 2, to: 0)          // bottom row to the top
+        XCTAssertEqual(model.items.map(\.id), [ids[2], ids[0], ids[1]])
+    }
+
+    func testMoveItemIgnoresNoOpAndOutOfRangeMoves() {
+        let model = makeThreeItemModel()
+        let ids = model.items.map(\.id)
+        model.moveItem(from: 1, to: 1)
+        model.moveItem(from: 0, to: 3)
+        model.moveItem(from: -1, to: 0)
+        XCTAssertEqual(model.items.map(\.id), ids)
+    }
+
     func testAddExercisesPreservesPassedOrder() async {
         let model = makeModel()
         await model.loadCatalog()

@@ -19,7 +19,6 @@ struct WorkoutBuilderView: View {
     @State private var editorReplacesItemID: BuilderExercise.ID?
     @Environment(Theme.self) private var theme
     @Environment(\.dismiss) private var dismiss
-    @ScaledMetric private var reorderRowHeight: CGFloat = 48
 
     init(model: WorkoutBuilderModel, settingsModel: @escaping () -> WorkoutSettingsModel) {
         _model = State(initialValue: model)
@@ -176,36 +175,17 @@ struct WorkoutBuilderView: View {
 
     // MARK: Exercise list — runs of linked rows render as one superset card.
 
-    /// Flat, drag-to-reorder list shown only in edit mode. Uses a plain List so
-    /// `.onMove` works; superset grouping is suspended here and recomputed from
-    /// `items` when the user leaves edit mode.
+    /// Flat, drag-to-reorder list shown only in reorder mode; superset grouping is
+    /// suspended here and recomputed from `items` when the user leaves it.
+    ///
+    /// `ExerciseReorderList` is a self-sizing `VStack`, not a `List`: a nested List
+    /// needs a guessed fixed height, clips whatever it lays out past it, and
+    /// swallows the editor's scroll on top of that — which is what hid the bottom
+    /// exercise here (BAK-55 patched the row heights; the row still disappeared).
     private var reorderList: some View {
-        List {
-            ForEach(model.items) { item in
-                HStack(spacing: theme.spacing[2]) {
-                    Image(systemName: "line.3.horizontal").foregroundStyle(theme.inkFaint)
-                    Text(item.exercise.name)
-                        .foregroundStyle(theme.ink)
-                        .pulseStyle(.rowTitle)
-                    Spacer()
-                }
-                // Pin each row to reorderRowHeight (zero insets) so the List's row
-                // height matches the `count * reorderRowHeight` frame below. Without
-                // this, taller edit-mode rows overflow the fixed, scroll-disabled
-                // frame and the last row gets clipped (BAK-55).
-                .frame(maxWidth: .infinity, minHeight: reorderRowHeight,
-                       maxHeight: reorderRowHeight, alignment: .leading)
-                .listRowInsets(EdgeInsets())
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-                .accessibilityIdentifier("reorder-row-\(item.exercise.name)")
-            }
-            .onMove { model.move(from: $0, to: $1) }
+        ExerciseReorderList(items: model.items) { from, to in
+            model.moveItem(from: from, to: to)
         }
-        .listStyle(.plain)
-        .scrollDisabled(true)
-        .frame(height: CGFloat(model.items.count) * reorderRowHeight)
-        .environment(\.editMode, .constant(.active))
     }
 
     private var exerciseList: some View {
