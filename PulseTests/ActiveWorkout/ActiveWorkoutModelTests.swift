@@ -535,6 +535,65 @@ final class ActiveWorkoutModelTests: XCTestCase {
         XCTAssertEqual(m.seedReps, 12)
     }
 
+    /// Two prior sessions: the newest is lighter than an older one, and its
+    /// `order` values sort AFTER the older session's (production stamps the
+    /// workout-wide step index, so this happens whenever the exercise moved
+    /// later in the workout). Flattening the slice used to interleave the old
+    /// session into the positional match and let the top-set fallback pick the
+    /// historic max.
+    private struct TwoSessionHistoryRepository: HistoryRepository {
+        func recentSetGroups(exerciseID: Exercise.ID) async throws -> [HistoricSetGroup] {
+            [HistoricSetGroup(
+                id: UUID(), date: Date.now.addingTimeInterval(-2 * 86_400),
+                sets: [SessionSet(exerciseID: exerciseID, order: 5, reps: 12, weight: 60,
+                                  type: .working)]),
+             HistoricSetGroup(
+                id: UUID(), date: Date.now.addingTimeInterval(-16 * 86_400),
+                sets: [SessionSet(exerciseID: exerciseID, order: 2, reps: 12, weight: 100,
+                                  type: .working),
+                       SessionSet(exerciseID: exerciseID, order: 3, reps: 10, weight: 90,
+                                  type: .working)])]
+        }
+    }
+
+    // "Last time" is the most recent session ONLY: progression builds on the 60 kg
+    // the user actually lifted last session (12 reps ≥ target → 62.5), never on the
+    // heavier sets of an older session (100 kg + 2.5 was the old, broken read).
+    func testSuggestionDerivesFromMostRecentSessionOnly() async throws {
+        let m = ActiveWorkoutModel(
+            exerciseRepo: MockSwapAlternativesRepository(),
+            historyRepo: TwoSessionHistoryRepository(),
+            sessionWriter: MockSessionWriter(),
+            autoProgress: true)
+        m.startWorkout(ActiveWorkoutSample.workout); m.beginSets()
+        m.skipSet() // warmup → step 1 (bench working slot 0, target 12)
+        await m.loadSuggestion(forStepIndex: m.stepIdx)
+        let s = try XCTUnwrap(m.currentSuggestion)
+        XCTAssertEqual(s.weight, 62.5, accuracy: 0.001,
+                       "must progress from last session's 60, not an older session's 100")
+        // The seed-weight cache reads the same single session: its top is 60.
+        XCTAssertEqual(m.seedWeight, 62.5, accuracy: 0.001)
+    }
+
+    // The top-set fallback (planned slot has more working sets than last session)
+    // also stays inside the last session — never the multi-session max.
+    func testSlotFallbackUsesLastSessionTopSetNotHistoricMax() throws {
+        let m = started()
+        let lastSession = m.lastSessionSets(
+            [HistoricSetGroup(id: UUID(), date: .now.addingTimeInterval(-86_400),
+                              sets: [SessionSet(exerciseID: ActiveWorkoutSample.bench.id,
+                                                order: 5, reps: 12, weight: 60, type: .working)]),
+             HistoricSetGroup(id: UUID(), date: .now.addingTimeInterval(-8 * 86_400),
+                              sets: [SessionSet(exerciseID: ActiveWorkoutSample.bench.id,
+                                                order: 2, reps: 8, weight: 100, type: .working)])],
+            forSlot: 0)
+        XCTAssertEqual(lastSession.map(\.weight), [60])
+        // Slot index 2 has no positional match in a one-set session → falls back
+        // to that session's top set, not the 100 kg of the week before.
+        let matched = m.matchingLastSets(lastSession, setIndex: 2)
+        XCTAssertEqual(matched.map(\.weight), [60])
+    }
+
     // Spec AC7 — no history → no suggestion → reps seed from the SetSpec; the weight
     // seeds 0 for a never-logged exercise, never the sample table (BAK-185).
     func testNoSuggestionNoHistorySeedsSpecRepsAndZeroWeight() async {
@@ -553,12 +612,14 @@ final class ActiveWorkoutModelTests: XCTestCase {
 
     // BAK-185 — a step with no suggestion (warmup) seeds the weight from the
     // exercise's last logged working weight in history, never the sample table.
-    func testWeightSeedFallsBackToHistoryTopWorkingWeight() async {
-        let m = makeModel()  // MockHistoryRepository: working sets @ 55 / 60 / 62.5
+    // "Last" means the most recent session's top set (60), not the heaviest set
+    // anywhere in the recent slice (the older session's 62.5).
+    func testWeightSeedFallsBackToLastSessionTopWorkingWeight() async {
+        let m = makeModel()  // MockHistoryRepository: newest session 55/60, older 62.5
         m.startWorkout(ActiveWorkoutSample.workout); m.beginSets() // step 0 = warmup
         await m.loadSuggestion(forStepIndex: m.stepIdx)
-        XCTAssertNil(m.currentSuggestion)                   // warmups get no suggestion
-        XCTAssertEqual(m.seedWeight, 62.5, accuracy: 0.001) // top working weight in history
+        XCTAssertNil(m.currentSuggestion)                 // warmups get no suggestion
+        XCTAssertEqual(m.seedWeight, 60, accuracy: 0.001) // last session's top working weight
     }
 
     // BAK-185 — with no history at all, a working set already logged this session
@@ -579,10 +640,10 @@ final class ActiveWorkoutModelTests: XCTestCase {
     // the same history cache, seeded by loadPRBaselines for every exercise, and
     // startWorkout clears it for the next session.
     func testPlannedWeightUsesHistoryCacheAndResetsOnStart() async throws {
-        let m = started()                 // MockHistoryRepository (top working 62.5)
+        let m = started()                 // MockHistoryRepository (last session top 60)
         await m.loadPRBaselines()
         let inclineStep = try XCTUnwrap(m.steps.firstIndex { $0.exIdx == 1 })
-        XCTAssertEqual(m.plannedWeight(forStepIndex: inclineStep), 62.5, accuracy: 0.001)
+        XCTAssertEqual(m.plannedWeight(forStepIndex: inclineStep), 60, accuracy: 0.001)
         m.startWorkout(ActiveWorkoutSample.workout)   // fresh session → cache cleared
         XCTAssertEqual(m.plannedWeight(forStepIndex: inclineStep), 0, accuracy: 0.001)
     }
@@ -598,13 +659,13 @@ final class ActiveWorkoutModelTests: XCTestCase {
     }
 
     // BAK-235 — with no suggestion (warmups get none), the slot's planned target
-    // beats the exercise's history weight (MockHistoryRepository top working 62.5).
+    // beats the exercise's history weight (MockHistoryRepository last session top 60).
     func testPlannedTargetBeatsHistoryWeight() async {
         let m = makeModel()
         m.startWorkout(plannedWorkout([SetSpec(reps: 15, rir: 3, type: .warmup, weight: 40),
                                        SetSpec(reps: 12, rir: 2, type: .working)]))
         m.beginSets()
-        await m.loadSuggestion(forStepIndex: m.stepIdx)   // caches history (62.5), no suggestion
+        await m.loadSuggestion(forStepIndex: m.stepIdx)   // caches history (60), no suggestion
         XCTAssertNil(m.currentSuggestion)
         XCTAssertEqual(m.seedWeight, 40, accuracy: 0.001)   // planned target wins
     }

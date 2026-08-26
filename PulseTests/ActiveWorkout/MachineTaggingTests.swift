@@ -103,23 +103,36 @@ final class MachineTaggingTests: XCTestCase {
         XCTAssertEqual(m.machineName(MockMachineRepository.machineAID, forExercise: 0), "Machine A")
     }
 
-    func testMachineScopedHistoryFiltersAndFallsBack() async {
+    func testLastSessionSetsScopesToSelectedMachineAndFallsBack() async {
         let m = model()
         await m.loadSuggestion(forStepIndex: 0)   // seeds Machine A
         let exID = ActiveWorkoutSample.bench.id
-        let tagged = [SessionSet(exerciseID: exID, order: 0, reps: 10, weight: 50, type: .working,
-                                 machineID: MockMachineRepository.machineAID),
-                      SessionSet(exerciseID: exID, order: 1, reps: 8, weight: 80, type: .working,
-                                 machineID: MockMachineRepository.machineBID),
-                      SessionSet(exerciseID: exID, order: 2, reps: 8, weight: 60, type: .working)]
-        // Slot tagged Machine A → only Machine A's sets drive suggestions.
-        XCTAssertEqual(m.machineScopedHistory(tagged, forSlot: 0).map(\.weight), [50])
-        // No prior sets on the selected machine → full slice (first session on it).
-        let untagged = [SessionSet(exerciseID: exID, order: 0, reps: 10, weight: 50, type: .working)]
-        XCTAssertEqual(m.machineScopedHistory(untagged, forSlot: 0).map(\.weight), [50])
-        // Untagged slot → full slice.
+        func set(order: Int, weight: Double, machine: Machine.ID? = nil) -> SessionSet {
+            SessionSet(exerciseID: exID, order: order, reps: 10, weight: weight,
+                       type: .working, machineID: machine)
+        }
+        // Newest session on Machine B, older session on Machine A: a slot
+        // tagged Machine A reads its "last time" from the newest session ON
+        // MACHINE A — never Machine B's numbers, never a flattened mix.
+        let groups = [
+            HistoricSetGroup(id: UUID(), date: .now.addingTimeInterval(-86_400),
+                             sets: [set(order: 1, weight: 80,
+                                        machine: MockMachineRepository.machineBID)]),
+            HistoricSetGroup(id: UUID(), date: .now.addingTimeInterval(-3 * 86_400),
+                             sets: [set(order: 2, weight: 50,
+                                        machine: MockMachineRepository.machineAID),
+                                    set(order: 3, weight: 55,
+                                        machine: MockMachineRepository.machineBID)]),
+        ]
+        XCTAssertEqual(m.lastSessionSets(groups, forSlot: 0).map(\.weight), [50])
+        // No prior sets on the selected machine anywhere → the newest session
+        // unfiltered (first session on this machine).
+        let untagged = [HistoricSetGroup(id: UUID(), date: .now,
+                                         sets: [set(order: 0, weight: 50)])]
+        XCTAssertEqual(m.lastSessionSets(untagged, forSlot: 0).map(\.weight), [50])
+        // Untagged slot → the newest session, unfiltered but still one session.
         m.selectMachine(nil, forExercise: 0)
-        XCTAssertEqual(m.machineScopedHistory(tagged, forSlot: 0).count, 3)
+        XCTAssertEqual(m.lastSessionSets(groups, forSlot: 0).map(\.weight), [80])
     }
 
     func testRenameMachineTrimsAndUpdatesTheCache() async {
