@@ -515,12 +515,30 @@ final class ActiveWorkoutModel {
         }
     }
 
-    /// History narrowed to the slot's machine tag when one is selected and has
-    /// prior sets; the full slice otherwise. Pure given the fetched history.
-    func machineScopedHistory(_ history: [SessionSet], forSlot exIdx: Int) -> [SessionSet] {
-        guard let id = selectedMachineID(forExercise: exIdx) else { return history }
-        let scoped = history.filter { $0.machineID == id }
-        return scoped.isEmpty ? history : scoped
+    /// The single-session "last time" slice the progression engine expects:
+    /// the most recent prior session's sets, narrowed to the slot's machine
+    /// tag when one is selected ("last time" then means the newest session
+    /// *on that machine* — weights only compare within one machine, BAK-311),
+    /// falling back to the newest session unfiltered when the machine has no
+    /// prior sets anywhere (first session on it). Pure given the fetched
+    /// groups.
+    ///
+    /// One session, never a flattened slice: `matchingLastSets` sorts by
+    /// `order`, which is only meaningful within a single session, so a
+    /// multi-session slice interleaves weeks-old sets into the positional
+    /// match and lets its top-set fallback (and the seed-weight cache) climb
+    /// to the heaviest set of the whole slice — after a lighter session the
+    /// app then recommended the historic max + increment instead of
+    /// progressing from what the user actually lifted last time.
+    func lastSessionSets(_ groups: [HistoricSetGroup], forSlot exIdx: Int) -> [SessionSet] {
+        let ordered = groups.filter { !$0.sets.isEmpty }.sorted { $0.date > $1.date }
+        if let id = selectedMachineID(forExercise: exIdx) {
+            for group in ordered {
+                let scoped = group.sets.filter { $0.machineID == id }
+                if !scoped.isEmpty { return scoped }
+            }
+        }
+        return ordered.first?.sets ?? []
     }
 
     /// Active (non-archived) machines for a slot's displayed exercise — the
@@ -630,9 +648,10 @@ final class ActiveWorkoutModel {
         // `swaps` changes.
         for idx in workout.exercises.indices {
             let id = displayedExercise(forExercise: idx).id
-            let prior = (try? await historyRepo.recentSets(exerciseID: id)) ?? []
+            let groups = (try? await historyRepo.recentSetGroups(exerciseID: id)) ?? []
+            let prior = groups.flatMap(\.sets)
             // PR baselines stay per-exercise, machine-agnostic (design doc) —
-            // only the seed weight below is machine-scoped.
+            // only the seed weight below is machine- and session-scoped.
             if let best = bestEpley(in: prior) { base[id] = best }
             // Seed the slot's machine tag before scoping, so this writer and
             // `loadSuggestion` compute the same machine-scoped weight for the
@@ -642,8 +661,8 @@ final class ActiveWorkoutModel {
             // (BAK-311 deep review).
             await ensureMachines(forExercise: id)
             seedDefaultMachine(forSlot: idx, exerciseID: id, history: prior)
-            let scoped = machineScopedHistory(prior, forSlot: idx)
-            if let top = Self.topWorkingWeight(in: scoped) { weights[id] = top }
+            let lastSession = lastSessionSets(groups, forSlot: idx)
+            if let top = Self.topWorkingWeight(in: lastSession) { weights[id] = top }
         }
         prBaseline = base
         lastWorkingWeights.merge(weights) { _, new in new }
@@ -654,6 +673,9 @@ final class ActiveWorkoutModel {
     /// Pick the prior `SessionSet` that best represents "last time" for a given
     /// working-set slot: sort the working sets by their logged `order` and match
     /// positionally, else fall back to the heaviest working set in the slice.
+    /// `history` must be a SINGLE prior session's sets (`lastSessionSets`) —
+    /// `order` only sorts meaningfully within one session, and the top-set
+    /// fallback on a multi-session slice would resurrect the historic max.
     /// `logSet` stamps `order` with the *global* step index across the whole
     /// workout, so the stored value only means anything as a sort key — never
     /// compare it against a per-exercise index (BAK-207). Returns the chosen
@@ -700,21 +722,23 @@ final class ActiveWorkoutModel {
         // History follows the swapped-in exercise (BAK-81); the set prescription
         // (reps/type) still comes from the planned slot in `suggestion(forStep:)`.
         let exID = displayedExercise(forExercise: step.exIdx).id
-        let history = (try? await historyRepo.recentSets(exerciseID: exID)) ?? []
+        let groups = (try? await historyRepo.recentSetGroups(exerciseID: exID)) ?? []
         await ensureMachines(forExercise: exID)
         // The step moved on (or this load was superseded by a newer reload)
         // while the fetch was in flight — the result belongs to a step we've
         // left, and writing it would resurrect exactly the stale-suggestion
         // race the synchronous clear prevents (BAK-229).
         guard i == stepIdx, !Task.isCancelled else { return }
-        seedDefaultMachine(forSlot: step.exIdx, exerciseID: exID, history: history)
-        // Weights only compare within one machine (BAK-311): a tagged slot
-        // derives its suggestion and seed weight from that machine's own
-        // history, falling back to the full slice when the machine has no
-        // prior sets (first session on it).
-        let scoped = machineScopedHistory(history, forSlot: step.exIdx)
-        if let top = Self.topWorkingWeight(in: scoped) { lastWorkingWeights[exID] = top }
-        currentSuggestion = suggestion(forStep: step, history: scoped)
+        // The last-used-machine default reads the full flat slice (a machine
+        // is "usual" across sessions); groups arrive newest-session-first, so
+        // flattening preserves the newest-first contract the seeding relies on.
+        seedDefaultMachine(forSlot: step.exIdx, exerciseID: exID,
+                           history: groups.flatMap(\.sets))
+        // The suggestion and seed weight read exactly one prior session,
+        // machine-scoped when the slot is tagged (see `lastSessionSets`).
+        let lastSession = lastSessionSets(groups, forSlot: step.exIdx)
+        if let top = Self.topWorkingWeight(in: lastSession) { lastWorkingWeights[exID] = top }
+        currentSuggestion = suggestion(forStep: step, history: lastSession)
     }
 
     /// The step (or its displayed exercise) changed: the old suggestion must

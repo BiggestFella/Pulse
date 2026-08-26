@@ -75,15 +75,16 @@ final class ActiveWorkoutFlowTests: XCTestCase {
     // BAK-29 — the − stepper reliably decrements (regression for the slow/
     // unresponsive minus button; the fix gives both buttons a full 44pt target).
     // Step 0 (warmup) seeds from history since BAK-185 removed the hardcoded
-    // sample-weight table: the mock history's top working weight is 62.5 kg.
+    // sample-weight table: the mock's LAST session's top working weight is 60 kg
+    // (the older session's 62.5 must not leak in — progression reads one session).
     func testMinusStepperDecrementsWeight() {
         let app = launch()
         startAndBegin(app)
         let value = app.staticTexts["active.stepper.weight.value"]
         XCTAssertTrue(value.waitForExistence(timeout: 3))
-        XCTAssertEqual(value.label, "62.5 kg")
-        app.buttons["active.stepper.weight.dec"].tap()
         XCTAssertEqual(value.label, "60 kg")
+        app.buttons["active.stepper.weight.dec"].tap()
+        XCTAssertEqual(value.label, "57.5 kg")
     }
 
     // BAK-28 — tap the value and type an exact weight (off the 2.5 boundary).

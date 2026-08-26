@@ -58,11 +58,11 @@ final class WorkoutLiveActivityContentTests: XCTestCase {
     // logged working weight (via the model's cache), never the sample table.
     func testTargetWeightComesFromLoadedHistory() async {
         let m = makeModel()
-        await m.loadPRBaselines()        // MockHistoryRepository: top working = 62.5
-        m.logSet(reps: 15, weight: 60)   // log warmup → rest
+        await m.loadPRBaselines()        // MockHistoryRepository: last session top = 60
+        m.logSet(reps: 15, weight: 40)   // log warmup → rest (warmups don't seed)
         m.afterRest()                    // advance → step1 (bench working)
         let s = WorkoutLiveActivityContent.make(from: m, palette: .coastal)
-        XCTAssertEqual(s.targetWeight, 62.5)
+        XCTAssertEqual(s.targetWeight, 60)
     }
 
     // AC2: rest phase → restEndsAt + fraction from restTotal
