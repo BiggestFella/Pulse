@@ -124,6 +124,72 @@ idempotent; safe to re-run.
    self-hosted runner losing communication or wedging under load, never a test
    failure. Three runners share one Mac; the 19-minute UI job is the first casualty.
 
+## 2026-08-19 — MERGED — BAK-310 History dates + session colours, BAK-311 machine tagging, BAK-312 scroll fix (PR #84)
+
+- **Run:** `20260819-backlog-completion`
+- **PR:** https://github.com/BAKERSLCB/Pulse/pull/84 — squash-merged as `79d277a`.
+  Supersedes PR #82, closed unmerged (see the 2026-08-20 entry below).
+- **Gate:** high risk → auto-merge after the `deep-review` panel passed. Required
+  checks green on `2ed5a2c`.
+- **Summary:** Completes the remaining Pulse backlog.
+  **BAK-312** — the in-workout History sheet's rows scroll instead of overflowing
+  and clipping the sheet (PR #82's diff, merged in as the base BAK-310 builds on).
+  **BAK-310** — `HistoryRepository` vends `recentSetGroups`: one group per prior
+  session, keeping the session `id`/`startedAt` the old flat `recentSets` dropped at
+  its `flatMap`. The flat view is derived in a protocol extension, so progression and
+  PR baselines saw byte-identical history at merge time. The sheet dates every row
+  (`SessionDateLabel`, moved to `Core/Workout`) and tints rows per visible session,
+  alternating `surface`/`surface2`; row ids stay `history.set.<n>`, numbered
+  continuously, preserving BAK-312's scroll-test contract.
+  **BAK-311** — machines are defined per exercise in the log-time picker sheet (name
+  + optional on-device photo), the chip defaults to the last-used machine, logging
+  stamps `session_sets.machine_id`, history rows show the tag, and suggestions/seed
+  weights derive from the selected machine's own history. Migration `0023` adds the
+  user-owned `machines` table (archive-only, 0016/0022-style reference-ownership RLS,
+  idempotent) plus a composite `(machine_id, exercise_id)` FK so a tag can't point at
+  another exercise's machine.
+- **Checks:** `migration-checks` PASS (`supabase db reset` over 0023 + the new machine
+  RLS smoke assertions). `build-test` PASS — build, strict unit tests, UI suite.
+  Also validated locally: all 23 migrations + `ci-rls-smoke.sql` on a scratch PG16
+  cluster, with mutation tests proving each new smoke assertion fails when the clause
+  it guards is removed.
+- **Risk:** high (`supabase/`, `pulse/core/data/`). The one irreversible outward
+  action — applying 0023 to the live project — was left for Leon and is recorded in
+  the 2026-08-20 APPLIED entry below.
+- **Fresh-context review:** PASS after two advisories fixed (midnight-tolerant UI date
+  assertion; `machine_id` row-mapping coverage).
+- **Deep-review panel (3 lenses):** round 1 FAIL → fixed → PASS.
+  - *Correctness:* `loadPRBaselines` and `loadSuggestion` raced on
+    `lastWorkingWeights` with **mismatched machine scoping** — the unscoped writer
+    could leak another machine's numbers into the weight seeds, and under `-uiMock`
+    it deterministically broke the untouched BAK-29 stepper test. Both writers now
+    scope identically, so the residual race is idempotent.
+  - *Security:* the `own_machines` reference-ownership WITH CHECK clause is
+    load-bearing (without it a user can pin a machine to another user's private
+    exercise and permanently block that user's exercise **and account** deletion via
+    the NO ACTION FK) — and `ci-rls-smoke.sql` **passed with the clause deleted**.
+    Proved by mutation testing; smoke now asserts it on INSERT and UPDATE. Also
+    closed a cross-exercise machine-tag hole and made 0023 re-runnable.
+  - *Spec/test:* `renameMachine` had zero coverage; surface scoping was undocumented.
+- **Linear:** BAK-310 → Done, BAK-311 → Done, BAK-312 → Done.
+- **Known limitations / follow-ups** (design doc §Follow-ups):
+  1. Machine photos are on-device only — no camera capture, no cloud sync, no size cap.
+  2. PRs stay per-exercise; per-machine PR scoping deferred.
+  3. History filtering by machine, and machine visibility in Session Detail, deferred.
+  4. Picker-sheet context-menu actions (rename/archive) have model-level tests only.
+  5. **Pre-existing, not caused by this PR:** account deletion already fails on `main`
+     for a user whose custom exercise is used in one of their workouts
+     (`workout_exercises.exercise_id` NO ACTION + cascade-event ordering, from 0022).
+     Found by the security lens; needs its own ticket.
+- **CI note:** three red `build-test` runs before green — two were real test-only
+  compile errors (a `@MainActor` mock in a default argument; `await` inside an
+  `XCTUnwrap` autoclosure), both fixed. The third was the shared Mac runner wedging
+  mid-UI-step (step frozen ~18 min, no log uploaded, post-steps never ran); the same
+  commit passed on re-run. Consistent with the 2026-07-26 entry's follow-up #4.
+- **Revert:** `git revert 79d277a` (then `xcodegen generate`). Note this reverts the
+  app code only — migration 0023 is already applied to the live project and would
+  have to be unwound by hand (see the APPLIED entry below).
+
 ## 2026-08-20 — APPLIED: Supabase migrations 0022 + 0023 to the live project
 
 Not a merge — a manual outward action, recorded here because two earlier entries
