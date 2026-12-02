@@ -56,7 +56,8 @@ enum CoverageCalculator {
         let attribution = Dictionary(exercises.compactMap { exercise in
             TrainingMuscle.primary(for: exercise, settings: settings).map { (exercise.id, $0) }
         }, uniquingKeysWith: { first, _ in first })
-        let start = calendar.date(byAdding: .day, value: -settings.lookbackDays, to: asOf) ?? asOf
+        let today = calendar.startOfDay(for: asOf)
+        let start = calendar.date(byAdding: .day, value: -settings.lookbackDays, to: today) ?? today
         var counts: [TrainingMuscle: MuscleCoverage] = [:]
         var credited = Set<UUID>()
         for session in sessions where session.endedAt != nil && session.startedAt <= asOf {

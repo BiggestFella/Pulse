@@ -33,3 +33,29 @@ as $$
 $$;
 revoke all on function public.last_position_performance(uuid,uuid,uuid) from public, anon;
 grant execute on function public.last_position_performance(uuid,uuid,uuid) to authenticated;
+
+-- Lock the slot and update its movement and incompatible weight targets together.
+create function public.set_usual_workout_position(workout uuid, slot uuid, exercise uuid, variation uuid)
+returns void language plpgsql security invoker set search_path = ''
+as $$
+declare
+    original public.workout_exercises%rowtype;
+begin
+    select * into strict original from public.workout_exercises w
+    where w.workout_id = workout and w.id = slot for update;
+
+    if original.exercise_id is not distinct from exercise
+        and original.variation_id is not distinct from variation then
+        return;
+    end if;
+    if not exists (select 1 from public.exercises e where e.id = exercise and e.archived_at is null)
+        or (variation is not null and not exists (select 1 from public.variations v
+            where v.id = variation and v.exercise_id = exercise and v.archived_at is null)) then
+        raise exception 'The selected movement is unavailable';
+    end if;
+    update public.workout_exercises set exercise_id = exercise, variation_id = variation where id = slot;
+    update public.set_specs set weight = null where workout_exercise_id = slot and weight is not null;
+end;
+$$;
+revoke all on function public.set_usual_workout_position(uuid,uuid,uuid,uuid) from public, anon;
+grant execute on function public.set_usual_workout_position(uuid,uuid,uuid,uuid) to authenticated;

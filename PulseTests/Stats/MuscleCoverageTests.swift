@@ -66,7 +66,9 @@ final class MuscleCoverageTests: XCTestCase {
     }
 
     func testThreeCurlSessionsAndMissedDaysUseActualWorkingSetsAndDates() {
-        let first = session(daysAgo: 7, curl, [.working,.working,.working,.warmup])
+        var first = session(daysAgo: 7, curl, [.working,.working,.working,.warmup])
+        first.startedAt = calendar.startOfDay(for: first.startedAt)
+        first.endedAt = first.startedAt.addingTimeInterval(600)
         let mid = session(daysAgo: 4, curl, [.working,.working,.working])
         let last = session(daysAgo: 1, curl, [.working,.working,.failure,.dropset])
         let olderCrunch = session(daysAgo: 13, crunch, [.working])

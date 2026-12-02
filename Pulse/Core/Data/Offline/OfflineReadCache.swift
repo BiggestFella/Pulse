@@ -11,27 +11,34 @@ import Observation
 @MainActor
 final class OfflineReadCache {
     private let directory: URL
+    private let account: (() -> UUID?)?
+
+    /// A nil scope means an account was required but has signed out.
+    var scope: URL? {
+        guard let account else { return directory }
+        return account().map { directory.appendingPathComponent($0.uuidString, isDirectory: true) }
+    }
 
     /// `directory` is injectable so tests can point at a temp dir; production
     /// uses Application Support (persists across launches; not purged like Caches).
-    init(directory: URL? = nil) {
+    init(directory: URL? = nil, account: (() -> UUID?)? = nil) {
         let dir = directory ?? FileManager.default
             .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("offline-read-cache", isDirectory: true)
         self.directory = dir
+        self.account = account
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     }
 
-    private func url(for key: String) -> URL {
-        directory.appendingPathComponent("\(key).json")
+    private func url(for key: String) -> URL? {
+        scope?.appendingPathComponent("\(key).json")
     }
 
     /// Reads a snapshot; nil on miss. A corrupt/undecodable file is set aside
     /// (original bytes preserved, timestamped) and removed — it is never served
     /// and never crashes the caller.
     func load<T: Decodable>(_ type: T.Type, key: String) -> T? {
-        let url = url(for: key)
-        guard let data = try? Data(contentsOf: url) else { return nil }
+        guard let url = url(for: key), let data = try? Data(contentsOf: url) else { return nil }
         do {
             return try JSONDecoder().decode(T.self, from: data)
         } catch {
@@ -47,17 +54,22 @@ final class OfflineReadCache {
 
     /// Persists a snapshot atomically, replacing any previous one for `key`.
     func save<T: Encodable>(_ value: T, key: String) {
-        do { try JSONEncoder().encode(value).write(to: url(for: key), options: .atomic) }
+        guard let url = url(for: key) else { return }
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try JSONEncoder().encode(value).write(to: url, options: .atomic)
+        }
         catch { print("[Pulse] OfflineReadCache: save failed for \(key): \(error)") }
     }
 
     func remove(key: String) {
-        try? FileManager.default.removeItem(at: url(for: key))
+        if let url = url(for: key) { try? FileManager.default.removeItem(at: url) }
     }
 
     /// Drops every snapshot whose key starts with `prefix` — write-through
     /// invalidation for dynamic key families (e.g. `"schedule."`).
     func remove(prefix: String) {
+        guard let directory = scope else { return }
         let files = (try? FileManager.default
             .contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
         for file in files where file.lastPathComponent.hasPrefix(prefix) {
@@ -65,9 +77,7 @@ final class OfflineReadCache {
         }
     }
 
-    /// Wipes the whole cache. Cached reads are per-account data — a future
-    /// sign-out path (BAK-8) must call this so snapshots never survive an
-    /// account switch (no sign-out exists today; `AuthGateway` only signs in).
+    /// Wipes snapshots in the active account’s directory.
     func removeAll() {
         remove(prefix: "")
     }

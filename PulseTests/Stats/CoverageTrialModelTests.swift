@@ -3,6 +3,24 @@ import XCTest
 
 @MainActor
 final class CoverageTrialModelTests: XCTestCase {
+    func testBufferedSetsCountOnceAndAConfirmedCorrectionWins() async {
+        let store = MockStore(seeded: false)
+        let curl = Exercise(name: "Leg Curl", muscleGroup: "Legs", variations: [])
+        let crunch = Exercise(name: "Crunch", muscleGroup: "Other", variations: [])
+        store.exercises = [curl, crunch]
+        let sets = (0..<3).map { SessionSet(exerciseID: curl.id, order: $0, reps: 8, weight: 30, type: .working) }
+        let pending = WorkoutSession(workoutID: UUID(), startedAt: .now, endedAt: .now, sets: sets)
+        var confirmed = pending
+        confirmed.sets = [sets[0]]
+        confirmed.sets[0].exerciseID = crunch.id
+        store.sessions = [confirmed]
+        let model = CoverageTrialModel(preferences: InMemoryCoverageRepository(), sessions: InMemorySessionRepository(store: store),
+                                      catalog: InMemoryExerciseRepository(store: store), bufferedSessions: { [pending] })
+        await model.load(details: true)
+        XCTAssertEqual(model.counts[.hamstrings]?.sets, 2)
+        XCTAssertEqual(model.counts[.abs]?.sets, 1)
+    }
+
     func testSavingTrialResponsesKeepsOriginalPlanAndRecordsItsEvidence() async throws {
         let store = MockStore(seeded: false)
         let exercise = Exercise(name: "Leg Curl", muscleGroup: "Legs", variations: [])

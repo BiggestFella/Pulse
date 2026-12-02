@@ -851,6 +851,39 @@ begin
   end if;
 end $$;
 
+-- A lasting change preserves the slot and its reps and clears incompatible loads.
+do $$
+declare
+  workout uuid := 'aaaaaaaa-0000-0000-0000-0000000000b0';
+  curl uuid := 'a2ed8c67-645e-5a50-a6fd-9017525ffdf5';
+  seated uuid := '5c41a9c9-aff0-56af-a6d5-5192a9814c4d';
+  lying uuid := '67137172-4eb2-43c7-ad18-49443c292956';
+  slot_id uuid := gen_random_uuid();
+  spec_id uuid := gen_random_uuid();
+begin
+  insert into workout_exercises(id, workout_id, exercise_id, variation_id, "order")
+    values (slot_id, workout, curl, seated, 32);
+  insert into set_specs(id, workout_exercise_id, reps, rir, type, "order", weight)
+    values (spec_id, slot_id, 12, 2, 'working', 0, 62);
+  perform public.set_usual_workout_position(workout, slot_id, curl, lying);
+  if not exists (select 1 from set_specs where id = spec_id and reps = 12 and weight is null)
+      or not exists (select 1 from workout_exercises where id = slot_id and variation_id = lying) then
+    raise exception 'The changed position inherited an incompatible load or lost the prescription';
+  end if;
+  update set_specs set weight = 31 where id = spec_id;
+  perform public.set_usual_workout_position(workout, slot_id, curl, lying);
+  if not exists (select 1 from set_specs where id = spec_id and weight = 31) then
+    raise exception 'The same position lost its prescribed load';
+  end if;
+  perform set_config('request.jwt.claims','{"sub":"bbbbbbbb-0000-0000-0000-000000000001","role":"authenticated"}',true);
+  begin
+    perform public.set_usual_workout_position(workout, slot_id, curl, seated);
+    raise exception 'Another account changed a workout position';
+  exception when no_data_found then null;
+  end;
+  perform set_config('request.jwt.claims','{"sub":"aaaaaaaa-0000-0000-0000-000000000001","role":"authenticated"}',true);
+end $$;
+
 -- A real curl swap, a personal target and an experimental response belong to A.
 insert into position_pairs (user_id, exercise_id, first_id, second_id) values
   (auth.uid(), 'a2ed8c67-645e-5a50-a6fd-9017525ffdf5',

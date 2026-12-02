@@ -43,7 +43,7 @@ final class PositionRotationTests: XCTestCase {
     func testExplicitPairAndLastingSwapPreserveTheOtherWorkoutAndSets() async throws {
         let old = Exercise(name: "Raise", muscleGroup: "Shoulders", variations: [])
         let replacement = Exercise(name: "Curl", muscleGroup: "Legs", variations: [seated, lying, standing])
-        let slot = WorkoutExercise(exercise: old, sets: [SetSpec(reps: 12, rir: 2, type: .working)])
+        let slot = WorkoutExercise(exercise: old, sets: [SetSpec(reps: 12, rir: 2, type: .working, weight: 100)])
         let a = Workout(name: "Lower A", order: 0, exercises: [slot])
         let b = Workout(name: "Lower B", order: 1, exercises: [WorkoutExercise(exercise: old, sets: slot.sets)])
         let store = MockStore(seeded: false)
@@ -55,7 +55,12 @@ final class PositionRotationTests: XCTestCase {
         try await repo.save(pair: pair, for: replacement.id)
         XCTAssertNil(pair.other(than: standing.id))
         try await repo.makeUsual(ExerciseSelection(exercise: replacement, variationID: lying.id), slot: slot.id, workout: a.id)
-        XCTAssertEqual(store.allWorkouts[0].exercises[0].sets, slot.sets)
+        var cleared = slot.sets
+        cleared[0].weight = nil
+        XCTAssertEqual(store.allWorkouts[0].exercises[0].sets, cleared)
+        store.programs[0].workouts[0].exercises[0].sets[0].weight = 27
+        try await repo.makeUsual(ExerciseSelection(exercise: replacement, variationID: lying.id), slot: slot.id, workout: a.id)
+        XCTAssertEqual(store.allWorkouts[0].exercises[0].sets[0].weight, 27)
         XCTAssertEqual(store.allWorkouts[0].exercises[0].variationID, lying.id)
         XCTAssertEqual(store.allWorkouts[1], b)
         try await repo.save(pair: nil, for: replacement.id)

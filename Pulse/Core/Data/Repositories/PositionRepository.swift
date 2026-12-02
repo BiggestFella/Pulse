@@ -62,8 +62,13 @@ final class InMemoryPositionRepository: PositionRepository {
         for p in store.programs.indices {
             guard let w = store.programs[p].workouts.firstIndex(where: { $0.id == workout }),
                   let s = store.programs[p].workouts[w].exercises.firstIndex(where: { $0.id == slot }) else { continue }
-            store.programs[p].workouts[w].exercises[s].exercise = selection.exercise
-            store.programs[p].workouts[w].exercises[s].variationID = selection.variationID
+            var item = store.programs[p].workouts[w].exercises[s]
+            if item.exercise.id != selection.exercise.id || item.variationID != selection.variationID {
+                item.exercise = selection.exercise
+                item.variationID = selection.variationID
+                for index in item.sets.indices { item.sets[index].weight = nil }
+                store.programs[p].workouts[w].exercises[s] = item
+            }
             return
         }
         throw RepositoryError.notFound

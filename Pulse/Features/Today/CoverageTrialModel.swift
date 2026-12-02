@@ -7,6 +7,7 @@ final class CoverageTrialModel {
     private let preferences: any CoverageRepository
     private let sessions: any SessionRepository
     private let catalog: any ExerciseRepository
+    private let bufferedSessions: () -> [WorkoutSession]
     private(set) var settings = CoverageSettings()
     private(set) var counts: [TrainingMuscle: MuscleCoverage] = [:]
     private(set) var weeklyCounts: [TrainingMuscle: MuscleCoverage] = [:]
@@ -20,7 +21,9 @@ final class CoverageTrialModel {
     private var asOf: Date = .now
     private var pendingResponse: CoverageResponse?
 
-    init(preferences: any CoverageRepository, sessions: any SessionRepository, catalog: any ExerciseRepository) {
+    init(preferences: any CoverageRepository, sessions: any SessionRepository, catalog: any ExerciseRepository,
+         bufferedSessions: @escaping () -> [WorkoutSession] = { [] }) {
+        self.bufferedSessions = bufferedSessions
         self.preferences = preferences
         self.sessions = sessions
         self.catalog = catalog
@@ -39,7 +42,8 @@ final class CoverageTrialModel {
                 async let recorded = sessions.fetchSessions(limit: nil)
                 async let list = catalog.fetchCatalog()
                 async let decisions = preferences.recentResponses()
-                let (completed, available, feedback) = try await (recorded, list, decisions)
+                let (synced, available, feedback) = try await (recorded, list, decisions)
+                let completed = WorkoutSession.mergingBuffered(bufferedSessions(), into: synced)
                 let archived = Set(completed.flatMap { $0.sets.map(\.exerciseID) }).subtracting(available.map(\.id))
                 let missing = archived.isEmpty ? [] : try await catalog.fetchExercises(ids: Array(archived))
                 try Task.checkCancellation()

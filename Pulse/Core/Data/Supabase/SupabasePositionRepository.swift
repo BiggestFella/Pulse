@@ -38,14 +38,12 @@ struct SupabasePositionRepository: PositionRepository {
     }
 
     func makeUsual(_ selection: ExerciseSelection, slot: UUID, workout: UUID) async throws {
-        struct ID: Decodable { let id: UUID }
         let change: [String: AnyJSON] = [
-            "exercise_id": .string(selection.exercise.id.uuidString),
-            "variation_id": selection.variationID.map { .string($0.uuidString) } ?? .null
+            "workout": .string(workout.uuidString), "slot": .string(slot.uuidString),
+            "exercise": .string(selection.exercise.id.uuidString),
+            "variation": selection.variationID.map { .string($0.uuidString) } ?? .null
         ]
-        let rows: [ID] = try await client.from("workout_exercises").update(change)
-            .eq("workout_id", value: workout).eq("id", value: slot).select("id").execute().value
-        guard rows.first?.id == slot else { throw RepositoryError.notFound }
+        try await client.rpc("set_usual_workout_position", params: change).execute()
         cache.remove(prefix: "workouts.")
         cache.remove(prefix: "programs.")
     }

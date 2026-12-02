@@ -30,13 +30,15 @@ private func serveRemoteFirst<T: Codable>(
     status: OfflineReadStatus,
     fetch: () async throws -> T
 ) async throws -> T {
+    guard let scope = cache.scope else { throw RepositoryError.notFound }
     do {
         let fresh = try await fetch()
+        guard cache.scope == scope else { throw RepositoryError.notFound }
         cache.save(fresh, key: key)
         status.servedFresh()
         return fresh
     } catch {
-        guard SaveClassification.isOffline(error),
+        guard cache.scope == scope, SaveClassification.isOffline(error),
               let cached = cache.load(T.self, key: key) else { throw error }
         status.servedFromCache()
         return cached

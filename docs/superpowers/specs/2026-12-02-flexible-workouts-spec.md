@@ -107,4 +107,19 @@ The lifter wants to see which muscles are below their personal set targets and d
 
 Record when the lifter would accept, ignore or dismiss the suggestion and why. Recommend whether to implement, revise or defer it, with evidence for a lookback period, a threshold for surfacing a suggestion and cases where staying quiet worked better. Those settings are trial variables.
 
+### Trial recommendation, 2 December 2026
+
+Keep **Planned workout alone** as the default and defer automatic missed-day suggestions. The replay establishes how to count sets. It cannot establish whether a lifter welcomes a change of plan.
+
+| Seven-day lookback fixture on day 8 | Working sets | Last trained | What the trial should offer |
+| --- | ---: | --- | --- |
+| Three curl sets each on days 1, 4 and 7 | 9 | 1 day ago | With an eight-set target, keep Upper A first and show no hamstring suggestion. |
+| Days 4 and 7 held out | 3 | 7 days ago | With the same target, the five-set shortfall qualifies for an optional Lower under Upper A. |
+| Crunch scheduled on day 7 and skipped | 0 new sets | Earlier completed crunch | The skipped slot supplies no evidence of training. |
+| Incomplete history | Unknown recency | No completed set | The recency mode waits for a recorded date. The shortfall-only mode can still be compared when other history is available. |
+
+The seven-day window includes training on the boundary calendar date, even when a morning session is reviewed that evening. A one-set minimum deficit and a three-day minimum since training are starting values for the comparison. In the mixed fixture, a recently trained muscle still qualified under shortfall alone, while the recency rule preferred a muscle trained six days ago. A muscle at its target produced no suggestion. All three thresholds remain adjustable.
+
+Evaluate the options against the lifter’s saved accept, ignore and dismiss choices and their reasons. Compare how often a suggestion helped after missed days with how often it interrupted a workout they preferred. Physical gym responses are still needed to choose a default, a threshold or a different lookback.
+
 [Linear ticket](https://linear.app/bakinglions/issue/BAK-350/track-working-sets-per-muscle-and-test-missed-day-workout-suggestions)

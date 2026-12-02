@@ -21,6 +21,24 @@ final class CachedReadRepositoriesTests: XCTestCase {
 
     // MARK: - Workouts: core semantics
 
+    func testPrivateWorkoutSnapshotsFollowTheSignedInAccount() async throws {
+        let directory = tempDir()
+        let owner = UUID()
+        var current: UUID? = owner
+        let cache = OfflineReadCache(directory: directory, account: { current })
+        let inner = StubWorkoutRepo(workouts: [workout("Personal workout")])
+        let repo = CachedWorkoutRepository(wrapping: inner, cache: cache, status: OfflineReadStatus())
+        let original = try await repo.fetchWorkouts()
+        inner.failAlways = offline
+        current = UUID()
+        do { _ = try await repo.fetchWorkouts(); XCTFail("Read a different account’s workout") } catch {}
+        current = nil
+        XCTAssertNil(cache.load([Workout].self, key: "workouts.list"))
+        current = owner
+        let restored = try await repo.fetchWorkouts()
+        XCTAssertEqual(restored, original)
+    }
+
     func testServesCachedWorkoutsWhenOffline() async throws {
         let inner = StubWorkoutRepo(workouts: [workout()])
         let status = OfflineReadStatus()
