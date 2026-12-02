@@ -257,8 +257,9 @@ final class WatchSyncBridgeTests: XCTestCase {
     }
 
     // AC5 (logic half): sync() broadcasts the current snapshot.
-    func testSyncBroadcastsSnapshot() {
+    func testSyncBroadcastsSnapshot() async {
         let m = started()
+        await m.awaitSuggestion()
         let ch = MockWorkoutSyncChannel()
         let bridge = WatchSyncBridge(model: m, channel: ch, soundOnRestEnd: { true })
         bridge.sync()
