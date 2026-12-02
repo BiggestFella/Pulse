@@ -82,7 +82,7 @@ struct AppShell: View {
             // MockMachineRepository (exercise-id-agnostic, stable ids) rather
             // than the container's InMemory one: the mock swap catalog mints
             // fresh exercise ids per launch, so per-id seeding can't reach it.
-            machineRepo: useMock ? MockMachineRepository() : container.machines)
+            machineRepo: container.machines)
         session.positionRepository = container.positions
         _session = State(initialValue: session)
 

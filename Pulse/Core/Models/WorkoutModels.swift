@@ -190,10 +190,27 @@ struct SessionSet: Codable, Equatable, Identifiable {
     var machineID: Machine.ID? = nil
     /// Legacy sets used the total-load convention.
     var loadConvention: LoadConvention? = nil
+    /// Position in the original prescription. Nil for unplanned work and legacy rows.
+    var templateOrder: Int? = nil
+    /// Additional lengthened partials explicitly confirmed by the lifter.
+    var partialReps: Int? = nil
 }
 
 extension SessionSet {
     var countsAsDirectWorkingSet: Bool { reps > 0 && (type == .working || type == .amrap || type == .failure) }
+
+    /// Preserve the performed identity, sequence, prescription and effort metadata.
+    func applyingCorrection(_ changes: SessionSet) -> SessionSet {
+        var result = self
+        result.exerciseID = changes.exerciseID
+        result.variationID = changes.variationID
+        result.machineID = changes.machineID
+        result.loadConvention = changes.loadConvention ?? result.loadConvention
+        result.weight = changes.weight
+        result.reps = changes.reps
+        result.partialReps = changes.partialReps
+        return result
+    }
 }
 
 struct WorkoutSession: Codable, Equatable, Identifiable {

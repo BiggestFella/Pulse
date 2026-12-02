@@ -37,6 +37,34 @@ struct SupabaseSessionRepository: SessionRepository {
         await setupCache?.invalidate("target.\(set.exerciseID.uuidString).", for: user)
     }
 
+    /// A correction only changes the fields the lifter can edit. Explicit nulls
+    /// clear an old variation, machine, or partial count on the same result.
+    private struct SetCorrection: Encodable {
+        let set: SessionSet
+        enum CodingKeys: String, CodingKey { case exerciseId, variationId, machineId, loadConvention, reps, weight, partialReps }
+
+        func encode(to encoder: Encoder) throws {
+            var values = encoder.container(keyedBy: CodingKeys.self)
+            try values.encode(set.exerciseID, forKey: .exerciseId)
+            try values.encode(set.variationID, forKey: .variationId)
+            try values.encode(set.machineID, forKey: .machineId)
+            try values.encode(set.loadConvention ?? .total, forKey: .loadConvention)
+            try values.encode(set.reps, forKey: .reps)
+            try values.encode(set.weight, forKey: .weight)
+            try values.encode(set.partialReps, forKey: .partialReps)
+        }
+    }
+
+    func correctSet(_ set: SessionSet, in sessionID: WorkoutSession.ID) async throws {
+        let user = client.auth.currentUser?.id
+        let updated: [SessionIDRow] = try await client.from("session_sets")
+            .update(SetCorrection(set: set))
+            .eq("id", value: set.id.uuidString).eq("session_id", value: sessionID.uuidString)
+            .select("id").execute().value
+        guard updated.count == 1 else { throw RepositoryError.notFound }
+        await setupCache?.invalidate("target.", for: user)
+    }
+
     func finishSession(id: WorkoutSession.ID, endedAt: Date) async throws -> WorkoutSession {
         try await client.from("sessions")
             .update(EndedUpdate(endedAt: endedAt)).eq("id", value: id.uuidString).execute()

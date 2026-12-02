@@ -75,12 +75,13 @@ final class RepositoryContainer {
             programs = InMemoryProgramRepository(store: mockStore)
             workouts = InMemoryWorkoutRepository(store: mockStore)
             exercises = InMemoryExerciseRepository(store: mockStore)
-            sessions = InMemorySessionRepository(store: mockStore)
+            let history = MockHistoryRepository(tagged: true, store: mockStore)
+            sessions = InMemorySessionRepository(store: mockStore, workoutHistory: history)
             schedule = InMemoryScheduleRepository(store: mockStore)
             stats = InMemoryStatsRepository(store: mockStore)
             prs = InMemoryPRRepository(store: mockStore)
             folders = InMemoryFolderRepository(store: mockStore)
-            machines = InMemoryMachineRepository(store: mockStore)
+            machines = MockMachineRepository()
             positions = InMemoryPositionRepository(store: mockStore)
             coverage = InMemoryCoverageRepository()
             user = InMemoryUserRepository()
@@ -90,7 +91,6 @@ final class RepositoryContainer {
             // `-uiTestOffline` makes every save throw a connectivity error so the
             // offline buffer + pending-sync path (BAK-32) is exercisable.
             let writer = MockSessionWriter()
-            let history = MockHistoryRepository(tagged: true)
             writer.workoutHistory = history
             mockWorkoutHistory = history
             writer.onSave = { session in

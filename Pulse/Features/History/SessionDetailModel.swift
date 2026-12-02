@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// Read-only Session Detail model. Loads one logged session and projects it into
+/// Session Detail model. Loads one logged session and projects it into
 /// a receipt: date eyebrow, name, program sub-line, volume + PR stat boxes, and a
 /// numbered per-exercise LOG (supersets combined, bodyweight → "BW", failure →
 /// "To failure · N"). Footer `duplicate()` / `repeatWorkout()` are hooks only —
@@ -41,6 +41,18 @@ final class SessionDetailModel {
     private(set) var phase: Phase = .loading
     private(set) var session: Detail?
 
+    private(set) var performedSets: [SessionSet] = []
+    private(set) var receiptExercises: [Exercise] = []
+    private struct ReceiptContext {
+        var session: WorkoutSession
+        let workout: Workout?
+        let activeProgram: Program?
+        let allSessions: [WorkoutSession]
+    }
+    private var receipt: ReceiptContext?
+    private var machinesByID: [UUID: Machine] = [:]
+    private let machineRepo: (any MachineRepository)?
+
     private let sessionID: WorkoutSession.ID
     private let sessionRepo: any SessionRepository
     private let workoutRepo: any WorkoutRepository
@@ -55,6 +67,7 @@ final class SessionDetailModel {
          workoutRepo: any WorkoutRepository,
          programRepo: any ProgramRepository,
          exerciseRepo: any ExerciseRepository,
+         machineRepo: (any MachineRepository)? = nil,
          calendar: Calendar = .current,
          onDuplicate: @escaping (WorkoutSession.ID) -> Void = { _ in },
          onRepeat: @escaping (WorkoutSession.ID) -> Void = { _ in }) {
@@ -63,6 +76,7 @@ final class SessionDetailModel {
         self.workoutRepo = workoutRepo
         self.programRepo = programRepo
         self.exerciseRepo = exerciseRepo
+        self.machineRepo = machineRepo
         self.calendar = calendar
         self.onDuplicate = onDuplicate
         self.onRepeat = onRepeat
@@ -102,15 +116,46 @@ final class SessionDetailModel {
             let (activeProgram, catalog, allSessions) =
                 try await (activeProgramFetch, namedFetch, allSessionsFetch)
 
-            self.session = Self.detail(from: session, workout: workout,
-                                       activeProgram: activeProgram, catalog: catalog,
-                                       allSessions: allSessions, calendar: calendar,
-                                       units: units)
-            phase = .loaded
+            receiptExercises = catalog
+            for id in Set(session.sets.filter { $0.machineID != nil }.map(\.exerciseID)) {
+                _ = try? await correctionMachines(id)
+            }
+            present(ReceiptContext(session: session, workout: workout, activeProgram: activeProgram,
+                                   allSessions: allSessions))
         } catch {
             session = nil
             phase = .error
         }
+    }
+
+    func correctionCatalog() async throws -> [Exercise] { try await exerciseRepo.fetchCatalog() }
+    func correctionMachines(_ id: UUID) async throws -> [Machine] {
+        let options = try await machineRepo?.machines(forExercise: id) ?? []
+        for machine in options { machinesByID[machine.id] = machine }
+        return options
+    }
+
+    func receiptMachineName(_ set: SessionSet) -> String? {
+        set.machineID.flatMap { machinesByID[$0]?.name }
+    }
+
+    func correctSet(_ set: SessionSet, exercise: Exercise? = nil) async throws {
+        guard performedSets.contains(where: { $0.id == set.id }) else { throw RepositoryError.notFound }
+        try await sessionRepo.correctSet(set, in: sessionID)
+        guard var latest = receipt, let index = latest.session.sets.firstIndex(where: { $0.id == set.id })
+        else { throw RepositoryError.notFound }
+        latest.session.sets[index] = latest.session.sets[index].applyingCorrection(set)
+        if let exercise, !receiptExercises.contains(where: { $0.id == exercise.id }) { receiptExercises.append(exercise) }
+        present(latest)
+    }
+
+    private func present(_ context: ReceiptContext) {
+        receipt = context
+        performedSets = context.session.sets.sorted { $0.order < $1.order }
+        session = Self.detail(from: context.session, workout: context.workout,
+                              activeProgram: context.activeProgram, catalog: receiptExercises,
+                              allSessions: context.allSessions, calendar: calendar, units: units)
+        phase = .loaded
     }
 
     func retry() async { await load() }

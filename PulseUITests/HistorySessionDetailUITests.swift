@@ -89,3 +89,19 @@ final class HistorySessionDetailUITests: XCTestCase {
         XCTAssertTrue(app.buttons["you.workoutHistory"].waitForExistence(timeout: 5))
     }
 }
+
+extension HistorySessionDetailUITests {
+    func testCompletedReceiptOffersEditablePerformedSets() {
+        let app = openHistory()
+        openFirstSession(app)
+        app.buttons["session.editSets"].tap()
+        let result = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'loggedSet.'")).firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 5))
+        result.tap()
+        XCTAssertTrue(app.textFields["correction.reps"].waitForExistence(timeout: 5))
+        app.buttons["correction.save"].tap()
+        XCTAssertTrue(app.buttons["loggedSets.done"].waitForExistence(timeout: 5))
+        app.buttons["loggedSets.done"].tap()
+        XCTAssertTrue(app.staticTexts["session.h1"].waitForExistence(timeout: 5))
+    }
+}

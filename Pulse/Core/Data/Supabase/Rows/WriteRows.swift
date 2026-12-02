@@ -136,6 +136,8 @@ struct SessionSetWriteRow: Encodable {
     let machineId: UUID?   // machine tag; nil → SQL NULL (migration 0023)
 
     let loadConvention: LoadConvention
+    let templateOrder: Int?
+    let partialReps: Int?
 
     init(set: SessionSet, sessionID: WorkoutSession.ID) {
         self.id = set.id
@@ -149,10 +151,12 @@ struct SessionSetWriteRow: Encodable {
         self.rir = set.rir
         self.machineId = set.machineID
         self.loadConvention = set.loadConvention ?? .total
+        templateOrder = set.templateOrder
+        partialReps = set.partialReps
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, sessionId, exerciseId, variationId, reps, weight, type, order, rir, machineId, loadConvention
+        case id, sessionId, exerciseId, variationId, reps, weight, type, order, rir, machineId, loadConvention, templateOrder, partialReps
     }
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
@@ -166,6 +170,8 @@ struct SessionSetWriteRow: Encodable {
         try c.encode(order, forKey: .order)
         try c.encode(rir, forKey: .rir)                   // null when nil
         try c.encode(loadConvention, forKey: .loadConvention)
+        try c.encode(templateOrder, forKey: .templateOrder)
+        try c.encode(partialReps, forKey: .partialReps)
         try c.encode(machineId, forKey: .machineId)       // null when nil
     }
 }

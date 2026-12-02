@@ -63,7 +63,9 @@ actor MockHistoryRepository: HistoryRepository {
     private let tagged: Bool
     private let minimumRows: Int
     private var groups: [Exercise.ID: [HistoricSetGroup]] = [:]
-    init(tagged: Bool = false, minimumRows: Int = 0) {
+    private let store: MockStore?
+    init(tagged: Bool = false, minimumRows: Int = 0, store: MockStore? = nil) {
+        self.store = store
         self.tagged = tagged
         self.minimumRows = minimumRows
     }
@@ -107,12 +109,19 @@ actor MockHistoryRepository: HistoryRepository {
         else { throw RepositoryError.notFound }
         history[g].sets[i].machineID = machineID
         groups[exerciseID] = history
+        if let store {
+            await MainActor.run {
+                guard let s = store.sessions.firstIndex(where: { $0.id == sessionID }),
+                      let index = store.sessions[s].sets.firstIndex(where: { $0.id == setID }) else { return }
+                store.sessions[s].sets[index].machineID = machineID
+            }
+        }
     }
 
     func record(_ session: WorkoutSession) async throws {
+        for exercise in Array(groups.keys) { groups[exercise]?.removeAll { $0.id == session.id } }
         for (exerciseID, sets) in Dictionary(grouping: session.sets, by: \.exerciseID) {
             var history = try await recentSetGroups(exerciseID: exerciseID)
-            history.removeAll { $0.id == session.id }
             history.insert(HistoricSetGroup(id: session.id, date: session.startedAt, sets: sets), at: 0)
             groups[exerciseID] = history
         }

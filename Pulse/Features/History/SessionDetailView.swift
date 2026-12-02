@@ -6,6 +6,9 @@ struct SessionDetailView: View {
     @Environment(\.weightUnit) private var weightUnit
     @State private var model: SessionDetailModel
 
+    @State private var editingSets = false
+    @State private var showSetOrder: Bool?
+
     init(model: SessionDetailModel) {
         _model = State(initialValue: model)
     }
@@ -19,6 +22,12 @@ struct SessionDetailView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(theme.bg.ignoresSafeArea())
         .navigationBarBackButtonHidden(true)
+        .sheet(isPresented: $editingSets) {
+            LoggedSetEditor(sets: { model.performedSets }, knownExercises: { model.receiptExercises },
+                            machineName: model.receiptMachineName, units: weightUnit,
+                            catalog: model.correctionCatalog, machines: model.correctionMachines,
+                            save: { set, exercise in try await model.correctSet(set, exercise: exercise) })
+        }
         .task {
             model.units = weightUnit   // weight/volume strings display-convert (BAK-239)
             await model.load()
@@ -69,12 +78,34 @@ struct SessionDetailView: View {
 
             statBoxes(session)
 
-            StatLabel("LOG")
+            HStack {
+                Menu {
+                    Button("Performed order") { showSetOrder = true }
+                    Button("Exercise summary") { showSetOrder = false }
+                } label: { Label("LOG", systemImage: "chevron.down").pulseStyle(.monoLabel) }
+                Spacer()
+                Button("View / correct sets") { editingSets = true }
+                    .pulseStyle(.captionEmphasis).accessibilityIdentifier("session.editSets")
+            }
 
             ScrollView {
                 VStack(alignment: .leading, spacing: theme.spacing[1]) {
-                    ForEach(Array(session.log.enumerated()), id: \.element.id) { index, row in
-                        LogRowView(index: index + 1, row: row)
+                    if showSetOrder ?? model.performedSets.contains(where: { $0.templateOrder != nil || $0.partialReps != nil }) {
+                        ForEach(Array(model.performedSets.enumerated()), id: \.element.id) { index, set in
+                            let row = SessionDetailModel.LogRow(
+                                id: set.id.uuidString,
+                                name: model.receiptExercises.first { $0.id == set.exerciseID }?.name ?? "Exercise",
+                                detail: set.performanceLabel(units: weightUnit,
+                                    exercise: model.receiptExercises.first { $0.id == set.exerciseID },
+                                    machineName: model.receiptMachineName(set)),
+                                volumeLabel: WeightFormat.volume(WorkoutAnalytics.setVolume(set), unit: weightUnit),
+                                hasPR: false)
+                            LogRowView(index: index + 1, row: row)
+                        }
+                    } else {
+                        ForEach(Array(session.log.enumerated()), id: \.element.id) { index, row in
+                            LogRowView(index: index + 1, row: row)
+                        }
                     }
                 }
             }

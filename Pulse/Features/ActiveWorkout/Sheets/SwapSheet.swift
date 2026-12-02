@@ -7,6 +7,7 @@ import SwiftUI
 /// seeded to the current/selected variation. "All" / search reach any exercise.
 struct SwapSheet: View {
     let model: ActiveWorkoutModel
+    var adding = false
     /// Attached at this view's body root, which is the top level of the sheet the
     /// flow presents — the only placement from which a sheet-on-a-sheet reliably
     /// presents (it silently fails from deeper in the content).
@@ -50,7 +51,7 @@ struct SwapSheet: View {
         // a misleading "Default".
         let currentVar = model.displayedVariationID(forExercise: exIdx) ?? current.defaultVariationID
         VStack(spacing: theme.spacing[1]) {
-            if model.positionRepository != nil {
+            if !adding, model.currentSlotIsPlanned, model.positionRepository != nil {
                 Picker("Swap applies to", selection: $makeUsual) {
                     Text("Today only").tag(false)
                     Text("Make this my usual").tag(true)
@@ -67,10 +68,10 @@ struct SwapSheet: View {
             loading: model.catalogLoading,
             errorText: model.catalogError,
             alreadyAdded: [],                       // current exercise is selectable (change its variation)
-            initialMuscles: [current.muscleGroup],
-            mode: .replace,
+            initialMuscles: adding ? [] : [current.muscleGroup],
+            mode: adding ? .add : .replace,
             preselectedVariations: (isMulti ? currentVar.map { [current.id: $0] } : nil) ?? [:],
-            preselect: isMulti ? current.id : nil,
+            preselect: !adding && isMulti ? current.id : nil,
             // Only offered when a writable repository was injected.
             onCreate: model.editorRepository == nil ? nil : { prefillName, prefillMuscle in
                 editorIntent = .create(
@@ -80,7 +81,13 @@ struct SwapSheet: View {
             onRetry: { Task { await model.loadCatalog() } },
             onCancel: { model.activeSheet = nil },
             onConfirm: { picked in
-                if let p = picked.first {
+                if adding {
+                    for pick in picked.reversed() {
+                        if let ex = model.catalog.flatMap(\.exercises).first(where: { $0.id == pick.id }) {
+                            model.addExercise(ex, variationID: pick.variationID)
+                        }
+                    }
+                } else if let p = picked.first {
                     if let selected = model.catalog.flatMap(\.exercises).first(where: { $0.id == p.id }) {
                         apply(selected, variation: p.variationID)
                     }
@@ -106,7 +113,11 @@ struct SwapSheet: View {
                     // closes this sheet (`activeSheet = nil`).
                     onSaved: { saved in
                         editorIntent = nil
-                        apply(saved, variation: saved.defaultVariationID)
+                        if adding {
+                            model.addExercise(saved, variationID: saved.defaultVariationID)
+                        } else {
+                            apply(saved, variation: saved.defaultVariationID)
+                        }
                     },
                     onArchived: { editorIntent = nil },
                     onCancel: { editorIntent = nil })
