@@ -95,11 +95,13 @@ struct SessionReadRow: Codable {
     let workoutName: String?  // name snapshot; NULL on pre-0015 rows
     let startedAt: Date
     let endedAt: Date?
+    var countsTowardRotation: Bool? = nil
     let sessionSets: [SessionSetReadRow]?   // embed: session_sets(*)
     func toModel() -> WorkoutSession {
         WorkoutSession(id: id, workoutID: workoutId, workoutName: workoutName,
                        startedAt: startedAt, endedAt: endedAt,
-                       sets: (sessionSets ?? []).map { $0.toModel() }.sorted { $0.order < $1.order })
+                       sets: (sessionSets ?? []).map { $0.toModel() }.sorted { $0.order < $1.order },
+                       countsTowardRotation: countsTowardRotation)
     }
 }
 

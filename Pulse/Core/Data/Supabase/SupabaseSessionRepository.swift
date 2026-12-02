@@ -48,10 +48,20 @@ struct SupabaseSessionRepository: SessionRepository {
     // MARK: Reads
 
     func fetchSessions(limit: Int?) async throws -> [WorkoutSession] {
-        let base = client.from("sessions")
-            .select("*,session_sets(*)").order("started_at", ascending: false)
-        let rows: [SessionReadRow] = try await (limit.map { base.limit($0) } ?? base).execute().value
-        return rows.map { $0.toModel() }
+        // The API caps a single response. A cycle and last-trained dates can
+        // depend on older sessions, even when several years of logs exist.
+        let pageSize = 250
+        var sessions: [WorkoutSession] = []
+        while limit.map({ sessions.count < $0 }) ?? true {
+            let count = min(pageSize, limit.map { $0 - sessions.count } ?? pageSize)
+            let rows: [SessionReadRow] = try await client.from("sessions")
+                .select("*,session_sets(*)")
+                .order("started_at", ascending: false).order("id", ascending: false)
+                .range(from: sessions.count, to: sessions.count + count - 1).execute().value
+            sessions.append(contentsOf: rows.map { $0.toModel() })
+            if rows.count < count { break }
+        }
+        return sessions
     }
 
     func fetchSession(id: WorkoutSession.ID) async throws -> WorkoutSession? {

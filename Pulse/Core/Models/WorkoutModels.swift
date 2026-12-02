@@ -187,4 +187,6 @@ struct WorkoutSession: Codable, Equatable, Identifiable {
     var startedAt: Date
     var endedAt: Date?
     var sets: [SessionSet]
+    /// Nil on historical logs. Shortened sessions count only by explicit choice.
+    var countsTowardRotation: Bool? = nil
 }
