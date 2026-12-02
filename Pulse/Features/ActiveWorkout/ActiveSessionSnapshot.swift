@@ -30,18 +30,34 @@ struct ActiveSessionSnapshot: Codable, Equatable {
     /// stored nil = the user explicitly chose "no machine".
     var machineSelections: [Int: Machine.ID?] = [:]
 
+    // Optional so pre-editing snapshots resume with their original template order.
+    var sessionID: UUID?
+    var stepOrder: [Int]?
+    var templateStepCount: Int?
+    var recordedMachineNames: [UUID: String]?
+    var recordedExercises: [UUID: Exercise]?
+    var correctedSetIDs: Set<UUID>?
+
     private enum CodingKeys: String, CodingKey {
         case version, workout, phase, stepIdx, doneSteps, swaps, loggedSets,
-             startedAt, restEndsAt, machineSelections
+             startedAt, restEndsAt, machineSelections, sessionID, stepOrder, templateStepCount, recordedMachineNames, recordedExercises, correctedSetIDs
     }
 
     init(workout: Workout, phase: ActiveWorkoutModel.Phase, stepIdx: Int,
          doneSteps: Set<Int>, swaps: [Int: ExerciseSelection],
          loggedSets: [Int: SessionSet], startedAt: Date, restEndsAt: Date?,
-         machineSelections: [Int: Machine.ID?] = [:]) {
+         machineSelections: [Int: Machine.ID?] = [:],
+         sessionID: UUID? = nil, stepOrder: [Int]? = nil, templateStepCount: Int? = nil,
+         recordedMachineNames: [UUID: String]? = nil, recordedExercises: [UUID: Exercise]? = nil, correctedSetIDs: Set<UUID>? = nil) {
         self.workout = workout; self.phase = phase; self.stepIdx = stepIdx
         self.doneSteps = doneSteps; self.swaps = swaps; self.loggedSets = loggedSets
         self.startedAt = startedAt; self.restEndsAt = restEndsAt
+        self.sessionID = sessionID
+        self.stepOrder = stepOrder
+        self.templateStepCount = templateStepCount
+        self.recordedMachineNames = recordedMachineNames
+        self.recordedExercises = recordedExercises
+        self.correctedSetIDs = correctedSetIDs
         self.machineSelections = machineSelections
     }
 
@@ -60,6 +76,12 @@ struct ActiveSessionSnapshot: Codable, Equatable {
         loggedSets = try c.decode([Int: SessionSet].self, forKey: .loggedSets)
         startedAt = try c.decode(Date.self, forKey: .startedAt)
         restEndsAt = try c.decodeIfPresent(Date.self, forKey: .restEndsAt)
+        sessionID = try c.decodeIfPresent(UUID.self, forKey: .sessionID)
+        stepOrder = try c.decodeIfPresent([Int].self, forKey: .stepOrder)
+        templateStepCount = try c.decodeIfPresent(Int.self, forKey: .templateStepCount)
+        recordedMachineNames = try c.decodeIfPresent([UUID: String].self, forKey: .recordedMachineNames)
+        recordedExercises = try c.decodeIfPresent([UUID: Exercise].self, forKey: .recordedExercises)
+        correctedSetIDs = try c.decodeIfPresent(Set<UUID>.self, forKey: .correctedSetIDs)
         machineSelections = try c.decodeIfPresent([Int: Machine.ID?].self,
                                                   forKey: .machineSelections) ?? [:]
     }

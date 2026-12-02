@@ -20,7 +20,7 @@ final class ActiveWorkoutModel {
     /// `String`-backed + `Codable` so the current phase can be snapshotted to
     /// disk and restored after a background termination (BAK-265).
     enum Phase: String, Codable { case pre, active, rest, summary }
-    enum ActiveSheet: Identifiable { case swap, history, jump, machine; var id: Self { self } }
+    enum ActiveSheet: Identifiable { case swap, history, jump, machine, add, editLog; var id: Self { self } }
 
     /// Persisting the finished session (BAK-31). The summary drives the Done
     /// button off this so a failed save is *visible* and *retryable* instead of
@@ -56,6 +56,14 @@ final class ActiveWorkoutModel {
     private(set) var doneSteps: Set<Int> = []
     private(set) var swaps: [Int: ExerciseSelection] = [:]
     private(set) var loggedSets: [Int: SessionSet] = [:]
+
+    private var sessionID = UUID()
+    private var stepOrder: [Int] = []
+    private var templateStepCount = 0
+    private var recordedMachineNames: [UUID: String] = [:]
+    private var recordedExercises: [UUID: Exercise] = [:]
+    private(set) var correctionRevision = 0
+    private var correctedSetIDs: Set<UUID> = []
 
     // machine tagging (BAK-311)
     /// Machines repository, when the host has one to give. nil (previews, most
@@ -165,8 +173,14 @@ final class ActiveWorkoutModel {
         // Guard once here so every caller is covered (BAK-220).
         let builtSteps = buildSteps(w)
         guard !w.exercises.isEmpty, !builtSteps.isEmpty else { return }
+        sessionID = UUID()
         workout = w
         steps = builtSteps
+        stepOrder = Array(steps.indices)
+        templateStepCount = steps.count
+        recordedMachineNames = [:]
+        recordedExercises = [:]
+        correctedSetIDs = []
         phase = .pre
         stepIdx = 0
         doneSteps = []
@@ -201,8 +215,18 @@ final class ActiveWorkoutModel {
         guard !snapshot.workout.exercises.isEmpty, !builtSteps.isEmpty else {
             store.clear(); return
         }
+        sessionID = snapshot.sessionID ?? UUID()
         workout = snapshot.workout
         steps = builtSteps
+        if let saved = snapshot.stepOrder, saved.count == steps.count, Set(saved) == Set(steps.indices) {
+            stepOrder = saved
+        } else {
+            stepOrder = Array(steps.indices)
+        }
+        templateStepCount = snapshot.templateStepCount ?? steps.count
+        recordedMachineNames = snapshot.recordedMachineNames ?? [:]
+        recordedExercises = snapshot.recordedExercises ?? [:]
+        correctedSetIDs = snapshot.correctedSetIDs ?? []
         phase = snapshot.phase
         stepIdx = min(max(snapshot.stepIdx, 0), builtSteps.count - 1)
         doneSteps = snapshot.doneSteps
@@ -228,7 +252,10 @@ final class ActiveWorkoutModel {
         ActiveSessionSnapshot(workout: workout, phase: phase, stepIdx: stepIdx,
                               doneSteps: doneSteps, swaps: swaps, loggedSets: loggedSets,
                               startedAt: startedAt, restEndsAt: restEndsAt,
-                              machineSelections: machineSelections)
+                              machineSelections: machineSelections, sessionID: sessionID, stepOrder: stepOrder,
+                              templateStepCount: templateStepCount, recordedMachineNames: recordedMachineNames,
+                              recordedExercises: recordedExercises,
+                              correctedSetIDs: correctedSetIDs)
     }
 
     /// Persist the running session after a state change. Guarded on `isActive` so
@@ -264,7 +291,7 @@ final class ActiveWorkoutModel {
     /// is never silently dropped (BAK-31). Called from the summary's Done button.
     func finishAndSave(now: Date = .now) async {
         let sets = loggedSets.values.sorted { $0.order < $1.order }
-        pendingSession = WorkoutSession(workoutID: workout.id, workoutName: workout.name,
+        pendingSession = WorkoutSession(id: sessionID, workoutID: workout.id, workoutName: workout.name,
                                         startedAt: startedAt, endedAt: now, sets: sets)
         await attemptSave()
     }
@@ -298,24 +325,29 @@ final class ActiveWorkoutModel {
 
     // MARK: - logging / transitions
 
-    func logSet(reps: Int, weight: Double, rir: Int? = nil, now: Date = .now) {
-        guard !steps.isEmpty else { return }
+    func logSet(reps: Int, weight: Double, rir: Int? = nil, partials: Int? = nil, now: Date = .now) {
+        guard !steps.isEmpty, phase == .active || phase == .pre, loggedSets[stepIdx] == nil else { return }
         let step = steps[stepIdx]
         let type = currentSet?.type ?? .working
         let exID = displayedExercise(forExercise: step.exIdx).id
         let varID = displayedVariationID(forExercise: step.exIdx)
-        loggedSets[stepIdx] = SessionSet(exerciseID: exID, variationID: varID, order: stepIdx,
+        recordedExercises[exID] = displayedExercise(forExercise: step.exIdx)
+        let performedOrder = (loggedSets.values.map(\.order).max() ?? -1) + 1
+        loggedSets[stepIdx] = SessionSet(exerciseID: exID, variationID: varID, order: performedOrder,
                                          reps: reps, weight: weight, type: type, rir: rir,
-                                         machineID: selectedMachineID(forExercise: step.exIdx))
+                                         machineID: selectedMachineID(forExercise: step.exIdx),
+                                         templateOrder: stepIdx < templateStepCount ? stepIdx : nil,
+                                         partialReps: partials.flatMap { $0 > 0 ? $0 : nil })
+        if let set = loggedSets[stepIdx], let id = set.machineID { recordedMachineNames[id] = receiptMachineName(set) }
         doneSteps.insert(stepIdx)
 
-        if stepIdx == steps.count - 1 {
+        if nextStepIndex == nil {
             phase = .summary
-        } else if step.rest {
+        } else if restsAfterCurrentSet {
             startRest(now: now)
             phase = .rest
-        } else {
-            stepIdx += 1
+        } else if let nextStepIndex {
+            stepIdx = nextStepIndex
             phase = .active
             reloadSuggestion()
         }
@@ -335,7 +367,8 @@ final class ActiveWorkoutModel {
         // made the cue moot) — so clear it (BAK-237). The scheduler's
         // `willPresent` suppression covers the fire-vs-cancel race at 0.
         restNotifier.schedule(restEndsAt: nil, now: now)
-        stepIdx = min(stepIdx + 1, steps.count - 1)
+        guard let nextStepIndex else { finishEarly(); return }
+        stepIdx = nextStepIndex
         restEndsAt = nil
         phase = .active
         reloadSuggestion()
@@ -349,12 +382,12 @@ final class ActiveWorkoutModel {
     /// button and the watch's `.skipSet` command alike.
     func skipSet() {
         guard !steps.isEmpty else { return }
-        if stepIdx == steps.count - 1 {
+        guard let nextStepIndex else {
             phase = .summary
             persist()
             return
         }
-        stepIdx += 1
+        stepIdx = nextStepIndex
         phase = .active
         reloadSuggestion()
         persist()
@@ -411,9 +444,96 @@ final class ActiveWorkoutModel {
 
     // MARK: - jump / swap
 
+    var performedSets: [SessionSet] { loggedSets.values.sorted { $0.order < $1.order } }
+    var outstandingStepCount: Int { stepOrder.filter { !doneSteps.contains($0) }.count }
+    var canDefer: Bool {
+        stepOrder.contains { !doneSteps.contains($0) && steps[$0].exIdx != currentStep.exIdx }
+    }
+
+    func deferCurrentExercise() {
+        guard phase == .active, canDefer else { return }
+        let slot = currentStep.exIdx
+        let deferred = stepOrder.filter { steps[$0].exIdx == slot && !doneSteps.contains($0) }
+        let moved = Set(deferred)
+        stepOrder = stepOrder.filter { !moved.contains($0) } + deferred
+        resumeOutstanding()
+    }
+
+    func resumeOutstanding() {
+        guard let idx = stepOrder.first(where: { !doneSteps.contains($0) }) else { return }
+        move(to: idx)
+    }
+
+    func finishEarly() {
+        guard isActive else { return }
+        cancelRest()
+        activeSheet = nil
+        phase = .summary
+        persist()
+    }
+
+    private func cancelRest() {
+        guard phase == .rest else { return }
+        restEndsAt = nil
+        restCue.teardown()
+        restNotifier.schedule(restEndsAt: nil, now: .now)
+    }
+
+    /// Append to the in-progress copy. Existing step indices stay stable, including
+    /// interleaved supersets. The saved template is never written.
+    func addExercise(_ exercise: Exercise, variationID: UUID?) {
+        let oldCount = steps.count
+        workout.exercises.append(WorkoutExercise(exercise: exercise, variationID: variationID,
+                                                 supersetGroup: nil,
+                                                 sets: [SetSpec(reps: 10, rir: 2, type: .working)]))
+        steps = buildSteps(workout)
+        let insertion = stepOrder.firstIndex(of: stepIdx) ?? stepOrder.endIndex
+        stepOrder.insert(oldCount, at: insertion)
+        move(to: oldCount)
+    }
+
+    func correctSet(_ corrected: SessionSet, exercise: Exercise) {
+        guard let logged = loggedSets.first(where: { $0.value.id == corrected.id }),
+              corrected.exerciseID == exercise.id else { return }
+        loggedSets[logged.key] = logged.value.applyingCorrection(corrected)
+        recordedExercises[exercise.id] = exercise
+        if let id = corrected.machineID { recordedMachineNames[id] = receiptMachineName(corrected) }
+        correctedSetIDs.insert(corrected.id)
+        correctionRevision += 1
+        reloadSuggestion()
+        persist()
+    }
+
+    var receiptExercises: [Exercise] {
+        var all = recordedExercises
+        for idx in workout.exercises.indices {
+            let planned = workout.exercises[idx].exercise
+            all[planned.id] = planned
+            let ex = displayedExercise(forExercise: idx)
+            all[ex.id] = ex
+        }
+        return Array(all.values)
+    }
+    func correctionCatalog() async throws -> [Exercise] { try await exerciseRepo.catalog() }
+    func correctionMachines(_ id: UUID) async throws -> [Machine] {
+        let options = try await machineRepo?.machines(forExercise: id) ?? []
+        machinesByExercise[id] = options
+        return options
+    }
+
+    func receiptMachineName(_ set: SessionSet) -> String? {
+        guard let id = set.machineID else { return nil }
+        return machinesByExercise[set.exerciseID]?.first { $0.id == id }?.name ?? recordedMachineNames[id]
+    }
+
     func jump(toExerciseIndex exIdx: Int) {
         let idxs = exerciseSteps(steps)[exIdx] ?? []
         let target = idxs.first { !doneSteps.contains($0) } ?? idxs.first ?? stepIdx
+        move(to: target)
+    }
+
+    private func move(to target: Int) {
+        cancelRest()
         stepIdx = target
         phase = .active
         activeSheet = nil
@@ -676,7 +796,7 @@ final class ActiveWorkoutModel {
     /// `history` must be a SINGLE prior session's sets (`lastSessionSets`) —
     /// `order` only sorts meaningfully within one session, and the top-set
     /// fallback on a multi-session slice would resurrect the historic max.
-    /// `logSet` stamps `order` with the *global* step index across the whole
+    /// `logSet` stamps `order` with the performed ordinal across the whole
     /// workout, so the stored value only means anything as a sort key — never
     /// compare it against a per-exercise index (BAK-207). Returns the chosen
     /// set in a single-element array shaped for `ProgressionInput`.
@@ -738,7 +858,20 @@ final class ActiveWorkoutModel {
         // machine-scoped when the slot is tagged (see `lastSessionSets`).
         let lastSession = lastSessionSets(groups, forSlot: step.exIdx)
         if let top = Self.topWorkingWeight(in: lastSession) { lastWorkingWeights[exID] = top }
-        currentSuggestion = suggestion(forStep: step, history: lastSession)
+        let currentExercise = workout.exercises[step.exIdx]
+        let latest = performedSets.last {
+            $0.exerciseID == exID && $0.variationID == displayedVariationID(forExercise: step.exIdx)
+                && $0.machineID == selectedMachineID(forExercise: step.exIdx) && $0.type == .working
+        }
+        if let latest, correctedSetIDs.contains(latest.id), currentExercise.sets[step.setIdx].type == .working {
+            let next = suggestion(forStep: step, history: [latest])
+            currentSuggestion = next.map {
+                ProgressionSuggestion(weight: $0.weight, reps: $0.reps,
+                                      rationale: "Based on your corrected set")
+            }
+        } else {
+            currentSuggestion = suggestion(forStep: step, history: lastSession)
+        }
     }
 
     /// The step (or its displayed exercise) changed: the old suggestion must
@@ -764,7 +897,27 @@ final class ActiveWorkoutModel {
     // MARK: - derived UI state
 
     var currentStep: WorkoutStep { steps[stepIdx] }
-    var nextStep: WorkoutStep? { stepIdx + 1 < steps.count ? steps[stepIdx + 1] : nil }
+    var nextStepIndex: Int? {
+        guard let position = stepOrder.firstIndex(of: stepIdx) else { return nil }
+        return stepOrder.dropFirst(position + 1).first { !doneSteps.contains($0) }
+    }
+    var restsAfterCurrentSet: Bool {
+        guard let next = nextStep else { return false }
+        let step = currentStep
+        guard !step.rest, let group = workout.exercises[step.exIdx].supersetGroup else { return true }
+        return step.setIdx != next.setIdx || group != workout.exercises[next.exIdx].supersetGroup
+    }
+
+    var nextStep: WorkoutStep? { nextStepIndex.map { steps[$0] } }
+    var currentCues: [String] {
+        let notes = displayedExercise(forExercise: currentStep.exIdx).notes ?? ""
+        return Array(notes.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.prefix(2))
+    }
+    var isStartingExercise: Bool {
+        let exerciseID = displayedExercise(forExercise: currentStep.exIdx).id
+        return !loggedSets.contains { steps[$0.key].exIdx == currentStep.exIdx && $0.value.exerciseID == exerciseID }
+    }
     private var currentExercise: WorkoutExercise { workout.exercises[currentStep.exIdx] }
     private var currentSet: SetSpec? {
         let ex = currentExercise
@@ -814,12 +967,9 @@ final class ActiveWorkoutModel {
     func setTypeLabel(_ type: SetType) -> String { SetTypeLabel.text(for: type) }
 
     var logButtonLabel: String {
-        if stepIdx == steps.count - 1 { return "Finish workout" }
-        let step = currentStep
-        if !step.rest, let partner = step.supersetPartnerExIdx {
-            let partnerStep = WorkoutStep(exIdx: partner, setIdx: step.setIdx,
-                                          rest: false, supersetPartnerExIdx: step.exIdx)
-            if let label = partnerStep.ssLabel(in: workout) { return "Log → \(label)" }
+        if nextStepIndex == nil { return "Finish workout" }
+        if !restsAfterCurrentSet, let label = nextStep?.ssLabel(in: workout) {
+            return "Log → \(label)"
         }
         return "Log set"
     }
@@ -871,13 +1021,7 @@ final class ActiveWorkoutModel {
         // matching Stats/History so totals agree app-wide.
         let volume = logged.reduce(0) { $0 + WorkoutAnalytics.setVolume($1) }
         let elapsed = Int(Date.now.timeIntervalSince(startedAt) / 60)
-        var byExercise: [Exercise.ID: [SessionSet]] = [:]
-        for (idx, set) in loggedSets {
-            // Group by the displayed (swapped-in) exercise so its sets match the
-            // baseline keyed the same way (BAK-81).
-            let exID = displayedExercise(forExercise: steps[idx].exIdx).id
-            byExercise[exID, default: []].append(set)
-        }
+        let byExercise = Dictionary(grouping: logged, by: \.exerciseID)
         let prs = byExercise.reduce(into: 0) { count, pair in
             // No baseline means no prior history for this exercise — a
             // first-time movement can't set a "record", so skip it rather than
@@ -895,38 +1039,28 @@ final class ActiveWorkoutModel {
                               prCount: prs)
     }
 
-    /// One LOG-row per exercise for the receipt.
+    /// One receipt row per performed set, including repeated visits to a movement.
     struct LogRow: Identifiable {
         let id: Int; let name: String; let summaryLine: String; let volume: Double; let isPR: Bool
     }
 
     var logRows: [LogRow] {
-        let stepMap = exerciseSteps(steps)
-        return workout.exercises.indices.compactMap { exIdx in
-            let stepIdxs = stepMap[exIdx] ?? []
-            let sets = stepIdxs.compactMap { loggedSets[$0] }
-            guard !sets.isEmpty else { return nil }
-            let vol = sets.reduce(0) { $0 + WorkoutAnalytics.setVolume($1) }
-            // BAK-30: failure/AMRAP sets still record the reps & weight you hit.
-            // Show "To failure" only when nothing was logged; otherwise surface
-            // the actual work (prefixed so the set type is still legible).
-            let line: String
-            let hasFailure = sets.contains { $0.type == .failure }
-            if hasFailure && !sets.contains(where: { $0.reps > 0 }) {
-                line = "To failure"
-            } else {
-                let reps = sets.map { String($0.reps) }.joined(separator: "·")
-                let topWeight = sets.map(\.weight).max() ?? 0
-                let weightPart = topWeight > 0 ? " @ \(WeightFormat.weight(topWeight, unit: units))" : ""
-                line = (hasFailure ? "To failure · " : "") + "\(reps)\(weightPart)"
-            }
-            // Same first-time rule as `summary.prCount` (BAK-234): no history
-            // baseline → never a PR badge.
-            let isPR = prBaseline[displayedExercise(forExercise: exIdx).id]
-                .map { (bestEpley(in: sets) ?? 0) > $0 } ?? false
-            return LogRow(id: exIdx, name: displayName(forExercise: exIdx),
-                          summaryLine: line, volume: vol, isPR: isPR)
+        var rows: [LogRow] = []
+        var usedIDs = Set<Int>()
+        let exercises = Dictionary(receiptExercises.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        for (slot, set) in loggedSets.sorted(by: { $0.value.order < $1.value.order }) {
+            let exerciseIndex = steps[slot].exIdx
+            let id = usedIDs.insert(exerciseIndex).inserted ? exerciseIndex : workout.exercises.count + slot
+            let exercise = exercises[set.exerciseID]
+            let performance = set.performanceLabel(units: units, exercise: exercise, machineName: receiptMachineName(set))
+            let line = set.type == .failure
+                ? (set.reps == 0 && set.partialReps == nil ? "To failure" : "To failure · " + performance)
+                : performance
+            let pr = prBaseline[set.exerciseID].map { (bestEpley(in: [set]) ?? 0) > $0 } ?? false
+            rows.append(LogRow(id: id, name: exercise?.name ?? "Exercise",
+                               summaryLine: line, volume: WorkoutAnalytics.setVolume(set), isPR: pr))
         }
+        return rows
     }
 
     #if DEBUG

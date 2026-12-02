@@ -20,6 +20,15 @@ struct InMemorySessionRepository: SessionRepository {
         // field) is preserved on read-back — a refactor must keep this verbatim.
         store.sessions[i].sets.append(set)
     }
+    func correctSet(_ set: SessionSet, in sessionID: WorkoutSession.ID) async throws {
+        try await store.gate()
+        guard let session = store.sessions.firstIndex(where: { $0.id == sessionID }),
+              let index = store.sessions[session].sets.firstIndex(where: { $0.id == set.id }) else {
+            throw RepositoryError.notFound
+        }
+        store.sessions[session].sets[index] = store.sessions[session].sets[index].applyingCorrection(set)
+    }
+
     func finishSession(id: WorkoutSession.ID, endedAt: Date) async throws -> WorkoutSession {
         try await store.gate()
         guard let i = store.sessions.firstIndex(where: { $0.id == id }) else {

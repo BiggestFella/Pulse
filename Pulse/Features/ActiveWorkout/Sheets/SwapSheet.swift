@@ -7,6 +7,7 @@ import SwiftUI
 /// seeded to the current/selected variation. "All" / search reach any exercise.
 struct SwapSheet: View {
     let model: ActiveWorkoutModel
+    var adding = false
     /// Attached at this view's body root, which is the top level of the sheet the
     /// flow presents — the only placement from which a sheet-on-a-sheet reliably
     /// presents (it silently fails from deeper in the content).
@@ -27,10 +28,10 @@ struct SwapSheet: View {
             loading: model.catalogLoading,
             errorText: model.catalogError,
             alreadyAdded: [],                       // current exercise is selectable (change its variation)
-            initialMuscles: [current.muscleGroup],
-            mode: .replace,
+            initialMuscles: adding ? [] : [current.muscleGroup],
+            mode: adding ? .add : .replace,
             preselectedVariations: (isMulti ? currentVar.map { [current.id: $0] } : nil) ?? [:],
-            preselect: isMulti ? current.id : nil,
+            preselect: !adding && isMulti ? current.id : nil,
             // Only offered when a writable repository was injected.
             onCreate: model.editorRepository == nil ? nil : { prefillName, prefillMuscle in
                 editorIntent = .create(
@@ -40,7 +41,13 @@ struct SwapSheet: View {
             onRetry: { Task { await model.loadCatalog() } },
             onCancel: { model.activeSheet = nil },
             onConfirm: { picked in
-                if let p = picked.first {
+                if adding {
+                    for pick in picked.reversed() {
+                        if let ex = model.catalog.flatMap(\.exercises).first(where: { $0.id == pick.id }) {
+                            model.addExercise(ex, variationID: pick.variationID)
+                        }
+                    }
+                } else if let p = picked.first {
                     model.swap(exerciseIndex: exIdx, toCatalogID: p.id, variationID: p.variationID)
                 }
             })
@@ -57,8 +64,11 @@ struct SwapSheet: View {
                     // closes this sheet (`activeSheet = nil`).
                     onSaved: { saved in
                         editorIntent = nil
-                        model.swap(exerciseIndex: exIdx, to: saved,
-                                   variationID: saved.defaultVariationID)
+                        if adding {
+                            model.addExercise(saved, variationID: saved.defaultVariationID)
+                        } else {
+                            model.swap(exerciseIndex: exIdx, to: saved, variationID: saved.defaultVariationID)
+                        }
                     },
                     onArchived: { editorIntent = nil },
                     onCancel: { editorIntent = nil })

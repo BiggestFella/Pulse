@@ -69,11 +69,13 @@ struct SessionSetReadRow: Codable {
     let order: Int
     let rir: Int?          // nullable; legacy rows (pre-0006) decode to nil
     let machineId: UUID?   // nullable; untagged/pre-0023 rows decode to nil
+    var templateOrder: Int? = nil
+    var partialReps: Int? = nil
     func toModel() -> SessionSet {
         SessionSet(id: id, exerciseID: exerciseId, variationID: variationId,
                    order: order, reps: reps, weight: weight,
                    type: SetType(rawValue: type) ?? .working, rir: rir,
-                   machineID: machineId)
+                   machineID: machineId, templateOrder: templateOrder, partialReps: partialReps)
     }
 }
 

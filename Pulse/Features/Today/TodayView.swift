@@ -31,7 +31,7 @@ struct TodayView: View {
                         sessionRepo: repos.sessions,
                         workoutRepo: repos.workouts,
                         programRepo: repos.programs,
-                        exerciseRepo: repos.exercises))
+                        exerciseRepo: repos.exercises, machineRepo: repos.machines))
                 }
         }
         .task { await model.load() }

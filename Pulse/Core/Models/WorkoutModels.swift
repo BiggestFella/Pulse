@@ -170,6 +170,24 @@ struct SessionSet: Codable, Equatable, Identifiable {
     /// tagged (legacy rows, watch-logged sets, exercises with no machines).
     /// Optional-typed so pre-0023 rows and old snapshots/buffers decode to nil.
     var machineID: Machine.ID? = nil
+    /// Position in the original prescription. Nil for unplanned work and legacy rows.
+    var templateOrder: Int? = nil
+    /// Additional lengthened partials explicitly confirmed by the lifter.
+    var partialReps: Int? = nil
+}
+
+extension SessionSet {
+    /// Preserve the performed identity, sequence, prescription and effort metadata.
+    func applyingCorrection(_ changes: SessionSet) -> SessionSet {
+        var result = self
+        result.exerciseID = changes.exerciseID
+        result.variationID = changes.variationID
+        result.machineID = changes.machineID
+        result.weight = changes.weight
+        result.reps = changes.reps
+        result.partialReps = changes.partialReps
+        return result
+    }
 }
 
 struct WorkoutSession: Codable, Equatable, Identifiable {

@@ -27,9 +27,9 @@ struct SummaryView: View {
                 .pulseStyle(.monoBody).foregroundStyle(theme.inkSoft)
             ScrollView {
                 VStack(spacing: 6) {
-                    ForEach(model.logRows) { row in
+                    ForEach(Array(model.logRows.enumerated()), id: \.element.id) { index, row in
                         HStack {
-                            Text("\(row.id + 1)").font(.caption.bold()).foregroundStyle(theme.ink)
+                            Text("\(index + 1)").font(.caption.bold()).foregroundStyle(theme.ink)
                                 .frame(width: 20, height: 20)
                                 .background(theme.surface2, in: Circle())
                             VStack(alignment: .leading) {
@@ -47,6 +47,12 @@ struct SummaryView: View {
                         .background(theme.surface, in: RoundedRectangle(cornerRadius: theme.radiusCard))
                     }
                 }
+            }
+
+            if model.outstandingStepCount > 0 && model.saveState == .idle {
+                Button("Resume outstanding work (\(model.outstandingStepCount) sets)") { model.resumeOutstanding() }
+                    .pulseStyle(.captionEmphasis)
+                    .accessibilityIdentifier("summary.resume")
             }
 
             // BAK-31: a failed save is visible and retryable — never silently dropped.
@@ -78,9 +84,9 @@ struct SummaryView: View {
             }
 
             HStack(spacing: 8) {
-                Button("Edit log") { }   // destination deferred per spec; inert v1
+                Button("Edit log") { model.activeSheet = .editLog }
                     .buttonStyle(PressableButtonStyle(variant: .secondary, size: .md))
-                    .disabled(model.saveState == .saving)
+                    .disabled(model.saveState != .idle || model.loggedSets.isEmpty)
                 Button(doneLabel) { Task { await save() } }
                     .buttonStyle(PressableButtonStyle(variant: .primary, size: .md))
                     .frame(maxWidth: .infinity)

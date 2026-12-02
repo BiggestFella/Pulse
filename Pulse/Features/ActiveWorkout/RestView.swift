@@ -58,6 +58,12 @@ struct RestView: View {
                 adjustChip("+30", 30)
             }
             if let next = model.nextStep { upNextCard(next) }
+            HStack {
+                Button("Correct logged set") { model.activeSheet = .editLog }
+                    .accessibilityIdentifier("rest.edit")
+                Spacer()
+                Button("Finish early") { model.finishEarly() }.accessibilityIdentifier("rest.finishEarly")
+            }.pulseStyle(.captionEmphasis)
             Button("Skip rest →") { model.afterRest() }
                 .buttonStyle(PressableButtonStyle(variant: .primary, size: .lg))
                 .frame(maxWidth: .infinity)
