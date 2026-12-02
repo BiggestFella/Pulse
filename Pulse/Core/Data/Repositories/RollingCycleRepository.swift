@@ -31,7 +31,7 @@ struct SupabaseRollingCycleRepository: RollingCycleRepository {
     }
 
     func save(_ cycle: RollingCycle?) async throws {
-        let id = try await client.auth.session.user.id
+        guard let id = client.auth.currentUser?.id else { throw RepositoryError.notFound }
         if let cycle {
             try await client.from("rolling_cycles").upsert(Row(userId: id, workoutIds: cycle.workoutIDs,
                 restWeekdays: cycle.restWeekdays.sorted(), startedAt: cycle.startedAt), onConflict: "user_id").execute()

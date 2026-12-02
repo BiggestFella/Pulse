@@ -272,21 +272,47 @@ final class CachedScheduleRepository: ScheduleRepository {
 /// Keep the user's schedule mode alongside cached calendar reads. In particular
 /// a saved weekday plan should remain readable when the connection drops.
 @MainActor
-struct CachedRollingCycleRepository: RollingCycleRepository {
-    let wrapping: any RollingCycleRepository
-    let cache: OfflineReadCache
-    let status: OfflineReadStatus
-    private let key = "rotation.configuration"
+final class CachedRollingCycleRepository: RollingCycleRepository {
+    private let wrapping: any RollingCycleRepository
+    private let cache: OfflineReadCache
+    private let status: OfflineReadStatus
+    private let account: () -> UUID?
+    private var revision = 0
+
+    init(wrapping: any RollingCycleRepository, cache: OfflineReadCache, status: OfflineReadStatus,
+         account: @escaping () -> UUID?) {
+        self.wrapping = wrapping
+        self.cache = cache
+        self.status = status
+        self.account = account
+    }
 
     func load() async throws -> RollingCycle? {
-        let result = try await serveRemoteFirst(key, cache: cache, status: status) {
-            CachedOptional(value: try await wrapping.load())
+        guard let user = account() else { throw RepositoryError.notFound }
+        let key = "rotation." + user.uuidString + ".configuration"
+        let requestRevision = revision
+        do {
+            let cycle = try await wrapping.load()
+            guard user == account() else { throw RepositoryError.notFound }
+            if requestRevision != revision, let latest = cache.load(CachedOptional<RollingCycle>.self, key: key) {
+                return latest.value
+            }
+            cache.save(CachedOptional(value: cycle), key: key)
+            status.servedFresh()
+            return cycle
+        } catch {
+            guard user == account(), SaveClassification.isOffline(error),
+                  let cached = cache.load(CachedOptional<RollingCycle>.self, key: key) else { throw error }
+            status.servedFromCache()
+            return cached.value
         }
-        return result.value
     }
 
     func save(_ cycle: RollingCycle?) async throws {
+        guard let user = account() else { throw RepositoryError.notFound }
         try await wrapping.save(cycle)
-        cache.save(CachedOptional(value: cycle), key: key)
+        guard user == account() else { throw RepositoryError.notFound }
+        revision += 1
+        cache.save(CachedOptional(value: cycle), key: "rotation." + user.uuidString + ".configuration")
     }
 }

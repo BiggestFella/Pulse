@@ -19,7 +19,7 @@ final class RollingCycleUITests: XCTestCase {
         enabled.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
         XCTAssertEqual(enabled.value as? String, "1")
         for workout in ["Upper A", "Lower"] {
-            app.descendants(matching: .any).matching(identifier: "cycle.add").firstMatch.tap()
+            app.buttons["cycle.add"].tap()
             app.buttons[workout].tap()
         }
         app.buttons["Save"].tap()
@@ -33,8 +33,7 @@ final class RollingCycleUITests: XCTestCase {
             XCTAssertTrue(app.buttons["choice.confirm"].waitForExistence(timeout: 5))
         }
         previewLower()
-        app.navigationBars.buttons.element(boundBy: 0).tap()
-        app.buttons["Close"].tap()
+        app.buttons["choice.closePreview"].tap()
         XCTAssertEqual(hero.label, "Upper A")
         app.buttons["today.hero.start"].tap()
         XCTAssertTrue(app.buttons["pre.begin"].waitForExistence(timeout: 5))

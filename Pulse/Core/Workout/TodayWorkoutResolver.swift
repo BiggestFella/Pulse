@@ -12,10 +12,11 @@ enum TodayWorkoutResolver {
         let entry = try await schedule.plan(for: day)
         let all = try await workouts.fetchWorkouts()
         let cycle = try await rollingCycles?.load()
-        let history = cycle == nil ? [] : try await sessions?.fetchSessions(limit: nil) ?? []
+        let synced = cycle == nil ? [] : try await sessions?.fetchSessions(limit: nil) ?? []
+        let history = WorkoutSession.mergingBuffered(bufferedSessions, into: synced)
         guard case let .workout(id)? = ScheduleResolver.plan(for: day, entry: entry,
                                                              workouts: all, calendar: calendar, cycle: cycle,
-                                                             sessions: history + bufferedSessions, today: date)
+                                                             sessions: history, today: date)
         else { return nil }
         return try await workouts.fetchWorkout(id: id)
     }

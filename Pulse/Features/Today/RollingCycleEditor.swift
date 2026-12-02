@@ -12,6 +12,7 @@ struct RollingCycleEditor: View {
     @State private var enabled: Bool
     @State private var ids: [UUID]
     @State private var rest: Set<Int>
+    @State private var choosingWorkout = false
     @State private var saving = false
     @State private var error: String?
 
@@ -43,13 +44,9 @@ struct RollingCycleEditor: View {
                                     .accessibilityLabel("Remove " + name(id))
                             }
                         }
-                        Menu("Add workout") {
-                            ForEach(model.availableWorkouts.filter { $0.exercises.contains { !$0.sets.isEmpty } }) { workout in
-                                Button(workout.name) { ids.append(workout.id) }
-                            }
-                        }
-                        .accessibilityIdentifier("cycle.add")
-                        .disabled(model.availableWorkouts.allSatisfy { $0.exercises.allSatisfy { $0.sets.isEmpty } })
+                        Button("Add workout") { choosingWorkout = true }
+                            .accessibilityIdentifier("cycle.add")
+                            .disabled(runnableWorkouts.isEmpty)
                     } header: { Text("Workout order") } footer: {
                         Text("Changing the order starts a new cycle with the first workout.")
                     }
@@ -67,6 +64,15 @@ struct RollingCycleEditor: View {
             }
             .tint(theme.accent)
             .navigationTitle("Workout cycle")
+            .navigationDestination(isPresented: $choosingWorkout) {
+                List(runnableWorkouts) { workout in
+                    Button(workout.name) {
+                        ids.append(workout.id)
+                        choosingWorkout = false
+                    }
+                }
+                .navigationTitle("Add workout")
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
@@ -76,6 +82,10 @@ struct RollingCycleEditor: View {
             }
             .disabled(saving)
         }
+    }
+
+    private var runnableWorkouts: [Workout] {
+        model.availableWorkouts.filter { $0.exercises.contains { !$0.sets.isEmpty } }
     }
 
     private func name(_ id: UUID) -> String { model.availableWorkouts.first { $0.id == id }?.name ?? "Workout" }
@@ -121,6 +131,11 @@ struct TodayChoiceSheet: View {
                         if let error { Text(error).pulseStyle(.sub) }
                     }
                     .navigationTitle(workout.name)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Close preview") { dismiss() }.accessibilityIdentifier("choice.closePreview")
+                        }
+                    }
                 }
             }
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }

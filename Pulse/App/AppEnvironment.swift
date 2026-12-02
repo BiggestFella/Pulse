@@ -150,7 +150,8 @@ final class RepositoryContainer {
             positions = SupabasePositionRepository(client: client, cache: cache)
             coverage = SupabaseCoverageRepository(client: client)
             rollingCycles = CachedRollingCycleRepository(wrapping: SupabaseRollingCycleRepository(client: client),
-                                                        cache: cache, status: readStatus)
+                                                        cache: cache, status: readStatus,
+                                                        account: { client.auth.currentUser?.id })
             programs = CachedProgramRepository(
                 wrapping: SupabaseProgramRepository(client: client),
                 cache: cache, status: readStatus)
