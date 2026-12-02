@@ -837,6 +837,33 @@ begin
   end if;
 end $$;
 
+-- A real curl swap, a personal target and an experimental response belong to A.
+insert into position_pairs (user_id, exercise_id, first_id, second_id) values
+  (auth.uid(), 'a2ed8c67-645e-5a50-a6fd-9017525ffdf5',
+   '5c41a9c9-aff0-56af-a6d5-5192a9814c4d', '67137172-4eb2-43c7-ad18-49443c292956');
+insert into muscle_coverage_preferences values (auth.uid(), '{"targets":{"Hamstrings":8}}');
+insert into muscle_coverage_responses values
+  ('aaaaaaaa-0000-0000-0000-0000000000f0', auth.uid(), now(), '{"decision":"dismissed"}');
+update sessions set ended_at = now(), workout_name = 'Lower A' where id = 'aaaaaaaa-0000-0000-0000-0000000000c0';
+insert into session_sets (session_id, exercise_id, variation_id, reps, weight, type, "order")
+values ('aaaaaaaa-0000-0000-0000-0000000000c0', 'a2ed8c67-645e-5a50-a6fd-9017525ffdf5',
+        '67137172-4eb2-43c7-ad18-49443c292956', 8, 30, 'working', 41);
+do $$ begin
+  if not exists (select 1 from last_position_performance('a2ed8c67-645e-5a50-a6fd-9017525ffdf5',
+      '5c41a9c9-aff0-56af-a6d5-5192a9814c4d', '67137172-4eb2-43c7-ad18-49443c292956')
+      where workout_name = 'Lower A' and variation_id = '67137172-4eb2-43c7-ad18-49443c292956') then
+    raise exception 'Missing performed lying curl';
+  end if;
+  perform set_config('request.jwt.claims','{"sub":"bbbbbbbb-0000-0000-0000-000000000001","role":"authenticated"}',true);
+  if exists (select 1 from position_pairs) or exists (select 1 from muscle_coverage_preferences)
+      or exists (select 1 from muscle_coverage_responses)
+      or exists (select 1 from last_position_performance('a2ed8c67-645e-5a50-a6fd-9017525ffdf5',
+      '5c41a9c9-aff0-56af-a6d5-5192a9814c4d', '67137172-4eb2-43c7-ad18-49443c292956')) then
+    raise exception 'Another account can read rotation or coverage data';
+  end if;
+  perform set_config('request.jwt.claims','{"sub":"aaaaaaaa-0000-0000-0000-000000000001","role":"authenticated"}',true);
+end $$;
+
 -- ── The cascade (last: it destroys fixtures) ─────────────────────────────────
 -- `variations.exercise_id` is ON DELETE CASCADE and the cascade runs as table
 -- owner, bypassing RLS. Deleting an exercise you own must therefore take your

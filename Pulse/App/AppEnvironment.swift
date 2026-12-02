@@ -21,6 +21,8 @@ final class RepositoryContainer {
     let folders: any FolderRepository
     let mockWorkoutHistory: MockHistoryRepository?
     let machines: any MachineRepository
+    let positions: any PositionRepository
+    let coverage: any CoverageRepository
     /// Apple Health seam: pulls in steps + bodyweight and exports finished workouts.
     /// Mock path uses the no-op (Health reads as unavailable) so `-uiMock`/preview
     /// runs are unchanged; the live path uses the real HealthKit-backed service.
@@ -79,6 +81,8 @@ final class RepositoryContainer {
             prs = InMemoryPRRepository(store: mockStore)
             folders = InMemoryFolderRepository(store: mockStore)
             machines = InMemoryMachineRepository(store: mockStore)
+            positions = InMemoryPositionRepository(store: mockStore)
+            coverage = InMemoryCoverageRepository()
             user = InMemoryUserRepository()
             settings = InMemorySettingsRepository()
             // `-uiTestSaveFail` makes the first save throw so the summary's
@@ -89,6 +93,10 @@ final class RepositoryContainer {
             let history = MockHistoryRepository(tagged: true)
             writer.workoutHistory = history
             mockWorkoutHistory = history
+            writer.onSave = { session in
+                mockStore.sessions.removeAll { $0.id == session.id }
+                mockStore.sessions.append(session)
+            }
             if CommandLine.arguments.contains("-uiTestSaveFail") {
                 writer.failOnce = NSError(domain: "Pulse.UITest", code: -1)
             }
@@ -119,6 +127,8 @@ final class RepositoryContainer {
             let cache = OfflineReadCache()
             let setupCache = WorkoutSetupCache(storage: cache, account: { client.auth.currentUser?.id })
             readCache = cache
+            positions = SupabasePositionRepository(client: client, cache: cache)
+            coverage = SupabaseCoverageRepository(client: client)
             programs = CachedProgramRepository(
                 wrapping: SupabaseProgramRepository(client: client),
                 cache: cache, status: readStatus)

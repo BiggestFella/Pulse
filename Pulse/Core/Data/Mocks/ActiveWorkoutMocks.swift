@@ -240,6 +240,7 @@ final class MockSessionWriter: SessionWriter {
         if let err = failAlways { throw err }
         if let err = failOnce { failOnce = nil; throw err }
         try await workoutHistory?.record(session)
+        saved.removeAll { $0.id == session.id }
         saved.append(session)
         onSave?(session)
     }

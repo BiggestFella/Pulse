@@ -192,6 +192,10 @@ struct SessionSet: Codable, Equatable, Identifiable {
     var loadConvention: LoadConvention? = nil
 }
 
+extension SessionSet {
+    var countsAsDirectWorkingSet: Bool { reps > 0 && (type == .working || type == .amrap || type == .failure) }
+}
+
 struct WorkoutSession: Codable, Equatable, Identifiable {
     var id = UUID()
     /// The workout template this session was logged against. Optional because

@@ -23,9 +23,15 @@ struct PreWorkoutView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: theme.spacing[1]) {
-                    ForEach(Array(model.workout.exercises.enumerated()), id: \.offset) { _, ex in
+                    ForEach(Array(model.workout.exercises.enumerated()), id: \.offset) { index, ex in
                         HStack {
-                            Text(ex.exercise.name).foregroundStyle(theme.ink)
+                            VStack(alignment: .leading, spacing: theme.spacing[1]) {
+                                Text(model.displayName(forExercise: index)).foregroundStyle(theme.ink)
+                                if let name = model.displayedVariationName(forExercise: index) {
+                                    Text(name).pulseStyle(.caption).foregroundStyle(theme.inkSoft)
+                                }
+                                WorkoutPositionGuidance(model: model, index: index)
+                            }
                             Spacer()
                             Text("\(ex.sets.count) sets")
                                 .pulseStyle(.monoBody)

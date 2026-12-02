@@ -32,6 +32,7 @@ struct ActiveSetView: View {
                 VStack(alignment: .leading, spacing: theme.spacing[2]) {
                     exerciseHeader
                     actionChips
+                    WorkoutPositionGuidance(model: model, index: exIdx)
                     if let s = model.currentSuggestion { suggestionPill(s) }
                     heroCard
                     steppers
