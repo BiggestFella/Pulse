@@ -138,7 +138,8 @@ final class RepositoryContainer {
             let cache = OfflineReadCache()
             readCache = cache
             rollingCycles = CachedRollingCycleRepository(wrapping: SupabaseRollingCycleRepository(client: client),
-                                                        cache: cache, status: readStatus)
+                                                        cache: cache, status: readStatus,
+                                                        account: { client.auth.currentUser?.id })
             programs = CachedProgramRepository(
                 wrapping: SupabaseProgramRepository(client: client),
                 cache: cache, status: readStatus)
