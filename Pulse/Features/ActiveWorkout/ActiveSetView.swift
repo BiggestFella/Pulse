@@ -317,7 +317,7 @@ struct ActiveSetView: View {
             Button(model.logButtonLabel) { model.logSet(reps: reps, weight: weight, rir: rir) }
                 .buttonStyle(PressableButtonStyle(variant: .primary, size: .md))
                 .frame(maxWidth: .infinity)
-                .disabled(entryRevision != model.targetRevision)
+                .disabled(entryRevision != model.targetRevision || (!model.targetLoaded && !editedWeight))
                 .accessibilityIdentifier("active.log")
         }
     }

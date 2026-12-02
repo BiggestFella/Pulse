@@ -91,6 +91,19 @@ final class MachineTaggingTests: XCTestCase {
         XCTAssertNotEqual(m.selectedMachineID(forExercise: 0), MockMachineRepository.machineAID)
     }
 
+    func testChangingOnlyTheVariationKeepsThePhysicalMachine() async {
+        let m = model()
+        await m.awaitSuggestion()
+        m.selectMachine(MockMachineRepository.machineBID, forExercise: 0)
+        var exercise = m.displayedExercise(forExercise: 0)
+        let narrow = Variation(name: "Narrow", equipment: nil)
+        exercise.variations.append(narrow)
+        m.swap(exerciseIndex: 0, to: exercise, variationID: narrow.id)
+        await m.awaitSuggestion()
+        XCTAssertEqual(m.selectedMachineID(forExercise: 0), MockMachineRepository.machineBID)
+        XCTAssertEqual(m.setup(for: 0).convention, .perHand)
+    }
+
     // Archiving the selected machine drops the slot to an explicit "no
     // machine" — never silently re-tagging with something else.
     func testArchivingSelectedMachineUntagsTheSlot() async {

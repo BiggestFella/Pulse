@@ -443,13 +443,12 @@ final class ActiveWorkoutModel {
     }
 
     func swap(exerciseIndex exIdx: Int, to alt: Exercise, variationID: Variation.ID? = nil) {
+        if displayedExercise(forExercise: exIdx).id != alt.id {
+            machineSelections.removeValue(forKey: exIdx)
+            conventionOverrides.removeValue(forKey: exIdx)
+        }
         swaps[exIdx] = ExerciseSelection(exercise: alt,
                                          variationID: variationID ?? alt.defaultVariationID)
-        // Machines belong to the displayed exercise: the old slot selection is
-        // meaningless for the swapped-in one. Drop it so the suggestion reload
-        // re-seeds the default from the new exercise's machines (BAK-311).
-        machineSelections.removeValue(forKey: exIdx)
-        conventionOverrides.removeValue(forKey: exIdx)
         activeSheet = nil
         reloadSuggestion()   // the displayed exercise (and its history) changed
         persist()
