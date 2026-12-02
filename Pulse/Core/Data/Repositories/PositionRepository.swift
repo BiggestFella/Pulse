@@ -1,6 +1,6 @@
 import Foundation
 
-struct PositionPair: Equatable {
+struct PositionPair: Codable, Equatable {
     var first: UUID
     var second: UUID
 
@@ -11,13 +11,39 @@ struct PositionPair: Equatable {
     }
 }
 
-struct PositionPerformance: Decodable, Equatable {
+struct PositionPerformance: Codable, Equatable {
     var variationId: UUID
     var trainedAt: Date
     var workoutName: String?
+    var sessionId: UUID
+    var setId: UUID
+    var setOrder: Int
+
+    /// Match the RPC ordering when timestamps collide or positions change mid-session.
+    static func precedes(_ lhs: Self, _ rhs: Self) -> Bool {
+        if lhs.trainedAt != rhs.trainedAt { return lhs.trainedAt > rhs.trainedAt }
+        if lhs.sessionId != rhs.sessionId { return lhs.sessionId.uuidString < rhs.sessionId.uuidString }
+        if lhs.setOrder != rhs.setOrder { return lhs.setOrder > rhs.setOrder }
+        return lhs.setId.uuidString < rhs.setId.uuidString
+    }
+
+    static func latest(in sessions: [WorkoutSession], exercise: UUID, pair: PositionPair,
+                       excluding setID: UUID? = nil) -> Self? {
+        var latest: Self?
+        for session in sessions where session.endedAt != nil {
+            for set in session.sets where set.exerciseID == exercise && set.countsAsDirectWorkingSet && set.id != setID {
+                guard let id = set.variationID, pair.other(than: id) != nil else { continue }
+                let candidate = Self(variationId: id, trainedAt: session.startedAt, workoutName: session.workoutName,
+                                     sessionId: session.id, setId: set.id, setOrder: set.order)
+                if latest.map({ precedes(candidate, $0) }) ?? true { latest = candidate }
+            }
+        }
+        return latest
+    }
 }
 
 protocol PositionRepository {
+    @MainActor var accountID: UUID? { get }
     func pair(for exercise: UUID) async throws -> PositionPair?
     func save(pair: PositionPair?, for exercise: UUID) async throws
     func lastPerformance(for exercise: UUID, pair: PositionPair) async throws -> PositionPerformance?
@@ -25,6 +51,10 @@ protocol PositionRepository {
 }
 
 
+
+extension PositionRepository {
+    @MainActor var accountID: UUID? { nil }
+}
 
 @MainActor
 final class InMemoryPositionRepository: PositionRepository {
@@ -45,16 +75,7 @@ final class InMemoryPositionRepository: PositionRepository {
 
     func lastPerformance(for exercise: UUID, pair: PositionPair) async throws -> PositionPerformance? {
         try await store.gate()
-        for session in store.sessions.sorted(by: { $0.startedAt > $1.startedAt }) where session.endedAt != nil {
-            let set = session.sets.filter {
-                $0.exerciseID == exercise && $0.countsAsDirectWorkingSet &&
-                    ($0.variationID == pair.first || $0.variationID == pair.second)
-            }.max(by: { $0.order < $1.order })
-            if let id = set?.variationID {
-                return PositionPerformance(variationId: id, trainedAt: session.startedAt, workoutName: session.workoutName)
-            }
-        }
-        return nil
+        return PositionPerformance.latest(in: store.sessions, exercise: exercise, pair: pair)
     }
 
     func makeUsual(_ selection: ExerciseSelection, slot: UUID, workout: UUID) async throws {

@@ -30,6 +30,12 @@ final class WorkoutSetupCache {
         }
     }
 
+    func storeConfirmed<T: Codable>(_ value: T, key: String, for user: UUID) throws {
+        guard account() == user else { throw RepositoryError.notFound }
+        revision += 1
+        storage.save(value, key: "setup.\(user.uuidString).\(key)")
+    }
+
     func updateMachine(_ machine: Machine, for user: UUID) {
         revision += 1
         let key = "setup.\(user.uuidString).machines.\(machine.exerciseID.uuidString)"

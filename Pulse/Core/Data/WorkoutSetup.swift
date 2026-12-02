@@ -17,9 +17,11 @@ struct WorkoutSetup: Equatable, Hashable {
     }
 
     func latest(in groups: [HistoricSetGroup]) -> HistoricSetGroup? {
-        for group in groups.sorted(by: { $0.date > $1.date }) {
+        for group in groups.sorted(by: {
+            $0.date == $1.date ? $0.id.uuidString > $1.id.uuidString : $0.date > $1.date
+        }) {
             let sets = group.sets.filter { matches($0) && $0.type == .working }
-                .sorted { $0.order < $1.order }
+                .sorted { $0.order == $1.order ? $0.id.uuidString < $1.id.uuidString : $0.order < $1.order }
             if !sets.isEmpty { return HistoricSetGroup(id: group.id, date: group.date, sets: sets) }
         }
         return nil

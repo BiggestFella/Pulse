@@ -80,9 +80,11 @@ struct CatalogSwapAlternatives: SwapCatalogProviding {
 struct SessionHistory: HistoryRepository {
     let sessions: any SessionRepository
     var sessionLimit: Int = 10
+    var pending: PendingWorkoutHistory? = nil
 
     func latestWorkingGroup(for setup: WorkoutSetup) async throws -> HistoricSetGroup? {
-        try await sessions.latestWorkingGroup(for: setup)
+        guard let pending else { return try await sessions.latestWorkingGroup(for: setup) }
+        return try await pending.latestWorkingGroup(for: setup) { try await sessions.latestWorkingGroup(for: setup) }
     }
 
     func tagUntaggedSet(_ setID: UUID, sessionID: UUID, exerciseID: UUID, machine: Machine) async throws {
@@ -94,7 +96,17 @@ struct SessionHistory: HistoryRepository {
     }
 
     func recentSetGroups(exerciseID: Exercise.ID, limit: Int) async throws -> [HistoricSetGroup] {
-        let recent = try await sessions.lastSessions(forExercise: exerciseID, limit: limit)
+        let recent: [WorkoutSession]
+        if let pending {
+            recent = try await pending.read(exercise: exerciseID, fetch: {
+                try await sessions.lastSessions(forExercise: exerciseID, limit: limit)
+            }) { remote, receipts in
+                let relevant = receipts.merged(with: remote ?? []).filter { $0.sets.contains { $0.exerciseID == exerciseID } }
+                return relevant.isEmpty && remote == nil ? nil : Array(relevant.prefix(limit))
+            } ?? []
+        } else {
+            recent = try await sessions.lastSessions(forExercise: exerciseID, limit: limit)
+        }
         return recent
             .sorted { $0.startedAt > $1.startedAt }   // newest session first
             .map { HistoricSetGroup(id: $0.id, date: $0.startedAt,

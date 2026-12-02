@@ -47,7 +47,7 @@ struct AppShell: View {
                 ? LongHistoryRepository()
                 : container.mockWorkoutHistory ?? MockHistoryRepository(tagged: true)
         } else {
-            history = SessionHistory(sessions: container.sessions)
+            history = SessionHistory(sessions: container.sessions, pending: container.pendingHistory)
         }
         // BAK-265: the live path persists the in-progress session to Application
         // Support so a background termination can be resumed. Gated out of the

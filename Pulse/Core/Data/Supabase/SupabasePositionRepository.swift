@@ -20,7 +20,7 @@ struct SupabasePositionRepository: PositionRepository {
     }
 
     func save(pair: PositionPair?, for exercise: UUID) async throws {
-        let userID = try await client.auth.session.user.id
+        guard let userID = client.auth.currentUser?.id else { throw RepositoryError.notFound }
         if let pair {
             try await client.from("position_pairs").upsert(PairRow(userId: userID, exerciseId: exercise,
                 firstId: pair.first, secondId: pair.second), onConflict: "user_id,exercise_id").execute()
@@ -38,12 +38,14 @@ struct SupabasePositionRepository: PositionRepository {
     }
 
     func makeUsual(_ selection: ExerciseSelection, slot: UUID, workout: UUID) async throws {
+        guard let owner = client.auth.currentUser?.id else { throw RepositoryError.notFound }
         let change: [String: AnyJSON] = [
             "workout": .string(workout.uuidString), "slot": .string(slot.uuidString),
             "exercise": .string(selection.exercise.id.uuidString),
             "variation": selection.variationID.map { .string($0.uuidString) } ?? .null
         ]
         try await client.rpc("set_usual_workout_position", params: change).execute()
+        guard client.auth.currentUser?.id == owner else { throw RepositoryError.notFound }
         cache.remove(prefix: "workouts.")
         cache.remove(prefix: "programs.")
     }

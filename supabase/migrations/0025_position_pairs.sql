@@ -20,10 +20,11 @@ grant select, insert, update, delete on public.position_pairs to authenticated;
 -- Filtering the pair before limiting keeps the answer correct even after many
 -- warmups, a third variation, or a correction on an older training day.
 create function public.last_position_performance(exercise uuid, first_position uuid, second_position uuid)
-returns table (variation_id uuid, trained_at timestamptz, workout_name text)
+returns table (variation_id uuid, trained_at timestamptz, workout_name text,
+               session_id uuid, set_id uuid, set_order integer)
 language sql stable security invoker set search_path = ''
 as $$
-    select ss.variation_id, s.started_at, s.workout_name
+    select ss.variation_id, s.started_at, s.workout_name, s.id, ss.id, ss."order"
     from public.session_sets ss join public.sessions s on s.id = ss.session_id
     where s.user_id = (select auth.uid()) and s.ended_at is not null
       and ss.exercise_id = exercise and ss.variation_id in (first_position, second_position)

@@ -22,6 +22,7 @@ final class RepositoryContainer {
     let mockWorkoutHistory: MockHistoryRepository?
     let machines: any MachineRepository
     let positions: any PositionRepository
+    let pendingHistory: PendingWorkoutHistory?
     let coverage: any CoverageRepository
     let rollingCycles: any RollingCycleRepository
     /// Apple Health seam: pulls in steps + bodyweight and exports finished workouts.
@@ -108,6 +109,7 @@ final class RepositoryContainer {
             prs = InMemoryPRRepository(store: mockStore)
             folders = InMemoryFolderRepository(store: mockStore)
             machines = MockMachineRepository()
+            pendingHistory = nil
             positions = InMemoryPositionRepository(store: mockStore)
             coverage = InMemoryCoverageRepository(preferences: coveragePreferences)
             user = InMemoryUserRepository()
@@ -168,7 +170,11 @@ final class RepositoryContainer {
             let cache = OfflineReadCache(account: { client.auth.currentUser?.id })
             let setupCache = WorkoutSetupCache(storage: cache, account: { client.auth.currentUser?.id })
             readCache = cache
-            positions = SupabasePositionRepository(client: client, cache: cache)
+            let sessionRepo = SupabaseSessionRepository(client: client, setupCache: setupCache)
+            let history = PendingWorkoutHistory(store: store, cache: setupCache, fetchSession: sessionRepo.fetchSession(id:))
+            pendingHistory = history
+            positions = BufferedPositionRepository(remote: SupabasePositionRepository(client: client, cache: cache),
+                                                  cache: setupCache, history: history)
             coverage = SupabaseCoverageRepository(client: client)
             rollingCycles = CachedRollingCycleRepository(wrapping: SupabaseRollingCycleRepository(client: client),
                                                         cache: cache, status: readStatus,
@@ -180,7 +186,7 @@ final class RepositoryContainer {
                 wrapping: SupabaseWorkoutRepository(client: client),
                 cache: cache, status: readStatus)
             exercises = SupabaseExerciseRepository(client: client)
-            sessions = SupabaseSessionRepository(client: client, setupCache: setupCache)
+            sessions = sessionRepo
             schedule = CachedScheduleRepository(
                 wrapping: SupabaseScheduleRepository(client: client),
                 cache: cache, status: readStatus)
