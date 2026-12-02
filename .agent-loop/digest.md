@@ -2,6 +2,12 @@
 
 Append-only log of merges and holds. Most recent first.
 
+## 2026-12-02 — GitHub-hosted iOS CI · BAK-351
+
+Pulse’s simulator checks now target GitHub’s standard macOS runner with Xcode 26.5. The database check runs on Ubuntu. Public device installs use Xcode on a paired Mac. A fresh reviewer and two independent reviewers passed the workflow after the registration helper was restricted to private repositories. [PR 88](https://github.com/ch-leon/Pulse/pull/88) · [Verification](runs/20261202-hosted-macos/verification.md) · [Hosted checks](https://github.com/ch-leon/Pulse/pull/88/checks)
+
+Revert the workflow change after merge with `git revert "$(gh pr view 88 --repo ch-leon/Pulse --json mergeCommit --jq .mergeCommit.oid)"`. Repository visibility is a separate GitHub setting.
+
 ## 2026-12-02 — Flexible workouts — BAK-345 through BAK-350
 
 [PR 87](https://github.com/ch-leon/Pulse/pull/87) delivers machine-specific logging, performed-position guidance, live editing, quick set entry, rolling schedules and an opt-in missed-day trial. Upper A remains first when planned. The change is high risk because it touches the session writer and Supabase. Three reviewers examined the integrated behavior and the fixes for account changes, offline replay, historical corrections and preview consent.

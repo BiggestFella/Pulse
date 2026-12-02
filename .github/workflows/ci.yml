@@ -4,13 +4,11 @@ on:
   push:
     branches: [main]
 
-# Least privilege (BAK-186): jobs here execute repo-controlled code on a
-# self-hosted Mac, so the workflow token must never be able to write.
+# Pull requests run with read-only repository access.
 permissions:
   contents: read
 
-# One run per ref: a superseded push cancels the stale run instead of queueing
-# on the single self-hosted Mac.
+# Keep the newest run for each pull request or branch.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -18,8 +16,7 @@ concurrency:
 jobs:
   migration-checks:
     # SQL/migration gate (BAK-226): prove every migration + seed applies from
-    # scratch and that RLS actually isolates users. Runs on a GitHub-hosted
-    # runner (Docker for the Supabase stack; never the self-hosted Mac).
+    # scratch and that RLS actually isolates users. This job needs Docker.
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -39,46 +36,28 @@ jobs:
         run: scripts/ci-rls-smoke.sh
 
   build-test:
-    # Self-hosted macOS runner (your Mac): bypasses GitHub-hosted macOS minutes and
-    # the account spending limit. Uses the Mac's already-selected Xcode, so the
-    # GitHub-image-specific setup-xcode action is intentionally dropped.
-    #
-    # Fork-PR gate (BAK-186): this repo is public and the job runs on a personal
-    # Mac, so it must never execute code from a fork. Only same-repo PR heads
-    # (and pushes to main, which have no fork head) reach the runner.
-    if: >-
-      github.event_name == 'push' ||
-      github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: [self-hosted, macOS]
+    runs-on: macos-26
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - name: Show toolchain
-        # On a self-hosted Mac we build with whatever Xcode `xcode-select` points
-        # at (you manage that on the runner), unlike GitHub-hosted images that
-        # ship many Xcodes for setup-xcode to choose from. Print it up front so a
-        # missing/incorrect Xcode is obvious in the log instead of a cryptic
-        # xcodebuild failure later.
         run: |
           xcode-select -p
           xcodebuild -version
       - name: Install XcodeGen
-        # Idempotent: self-hosted runners persist between jobs, so skip the slow,
-        # noisy brew call when xcodegen is already installed.
         run: which xcodegen >/dev/null 2>&1 || brew install xcodegen
       - name: Provision Secrets (gitignored; CI runs the mock data path)
-        # project.yml points Debug/Release config files at Secrets.xcconfig,
-        # which is gitignored. Tests use the in-memory mock (-uiMock), so the
-        # values are irrelevant — CI only needs the file to exist so xcodegen
-        # validation passes. Skip if a real file is already present.
-        run: '[ -f Secrets.xcconfig ] || cp Secrets.example.xcconfig Secrets.xcconfig'
+        run: cp Secrets.example.xcconfig Secrets.xcconfig
       - name: Generate project
         run: xcodegen generate
       - name: Select simulator
-        # Selection + pre-boot logic is shared with .agent-loop/checks.yml
-        # (BAK-227) so local checks and CI always test on the same device.
         id: sim
-        run: echo "id=$(scripts/select-simulator.sh)" >> "$GITHUB_OUTPUT"
+        run: |
+          runtime=$(xcrun --sdk iphonesimulator --show-sdk-version)
+          id=$(scripts/select-simulator.sh "$runtime")
+          echo "id=$id" >> "$GITHUB_OUTPUT"
       - name: Build for testing
         run: |
           xcodebuild -project Pulse.xcodeproj -scheme Pulse \

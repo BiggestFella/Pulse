@@ -1,6 +1,6 @@
 name: Deploy to Device
 
-# Manually-triggered: build the app on the self-hosted Mac runner and install it
+# In a private repository, build the app on the paired Mac and install it
 # onto Leon's iPhone with devicectl. The phone must be paired with the runner Mac
 # (USB or Wi-Fi) and reachable when this runs.
 #
@@ -19,9 +19,16 @@ on:
   pull_request:
     types: [labeled]
 
+permissions:
+  contents: read
+
 jobs:
   build-install:
-    if: github.event_name != 'pull_request' || github.event.label.name == 'deploy-device'
+    if: >-
+      github.event.repository.private == true &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.label.name == 'deploy-device' &&
+        github.event.pull_request.head.repo.full_name == github.repository))
     runs-on: [self-hosted, macOS]
     steps:
       - uses: actions/checkout@v4

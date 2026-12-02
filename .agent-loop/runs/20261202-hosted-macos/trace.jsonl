@@ -1,0 +1,5 @@
+{"action":"approval","scope":"Make ch-leon/Pulse public and move iOS CI to GitHub-hosted macOS."}
+{"action":"visibility","result":"PUBLIC; no registered self-hosted runners."}
+{"action":"verification","result":"XcodeGen, guard scripts, workflow comparison, simulator and registration fixtures passed."}
+{"action":"review","result":"Public registration finding fixed and re-reviewed. Two independent reviewers approved the workflow commit."}
+{"action":"hosted_ci","result":"GitHub assigned macos-26 to build-test.","url":"https://github.com/ch-leon/Pulse/pull/88/checks"}
