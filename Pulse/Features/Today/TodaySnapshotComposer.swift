@@ -30,8 +30,7 @@ struct TodaySnapshotComposer {
         // prior best — a true PR can pre-date the last 30 sessions — and the hero's
         // "day N" counter must not silently cap at a fetch limit.
         let synced = try await sessions.fetchSessions(limit: nil)
-        let syncedIDs = Set(synced.map(\.id))
-        let history = synced + bufferedSessions().filter { !syncedIDs.contains($0.id) }
+        let history = WorkoutSession.mergingBuffered(bufferedSessions(), into: synced)
         let cycle = try await rollingCycles?.load()
         let completed = history.filter { $0.endedAt != nil }
             .sorted { $0.startedAt > $1.startedAt }
