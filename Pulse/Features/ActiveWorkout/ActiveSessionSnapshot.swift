@@ -101,8 +101,50 @@ extension ActiveSessionSnapshot {
     /// row on its own cannot acknowledge a partially written set list. Corrections
     /// can legitimately change values, so reconcile by immutable result IDs.
     func wasAccepted(as session: WorkoutSession) -> Bool {
-        guard phase == .summary, session.id == sessionID, session.endedAt != nil else { return false }
+        guard phase == .summary, session.endedAt != nil else { return false }
         let expectedIDs = Set(finishingSession?.sets.map(\.id) ?? loggedSets.values.map(\.id))
+        if let sessionID {
+            guard session.id == sessionID else { return false }
+        } else if expectedIDs.isEmpty { return false }
         return expectedIDs.isSubset(of: Set(session.sets.map(\.id)))
+    }
+
+    var legacyReceiptAnchor: UUID? {
+        guard phase == .summary, sessionID == nil else { return nil }
+        return loggedSets.values.min { ($0.order, $0.id.uuidString) < ($1.order, $1.id.uuidString) }?.id
+    }
+
+    enum ReceiptRecovery: Equatable {
+        case accepted, resumable, awaitingVerification
+        case finishMissingSets(WorkoutSession)
+    }
+
+    @MainActor
+    func receiptRecovery(in repository: any SessionRepository, buffered: [WorkoutSession]) async -> ReceiptRecovery {
+        guard phase == .summary else { return .resumable }
+        if buffered.contains(where: wasAccepted(as:)) { return .accepted }
+        do {
+            let remote: WorkoutSession?
+            if let sessionID {
+                remote = try await repository.fetchSession(id: sessionID)
+            } else if let anchor = legacyReceiptAnchor {
+                remote = try await repository.fetchSession(containingSet: anchor)
+            } else { return .resumable }
+            guard let remote else { return .resumable }
+            if wasAccepted(as: remote) { return .accepted }
+            if sessionID == nil {
+                // The anchor already belongs to this parent. Retain its recorded end
+                // and rotation outcome when retrying the missing children.
+                guard remote.endedAt != nil else { return .awaitingVerification }
+                var completed = remote
+                completed.sets = loggedSets.values.sorted { $0.order < $1.order }
+                return .finishMissingSets(completed)
+            }
+            return .resumable
+        } catch {
+            // An unverified old receipt cannot safely be retried with a fresh parent UUID.
+            // Modern snapshots retain their original UUID and finalized payload.
+            return sessionID == nil && !loggedSets.isEmpty ? .awaitingVerification : .resumable
+        }
     }
 }

@@ -270,23 +270,38 @@ struct AppShell: View {
 
     /// Retry legacy ownership verification on foreground after an offline launch.
     private func recoverActiveSession() async {
+        await activeSessionStore.recoverHeldReceipts(expiresBefore: .now.addingTimeInterval(-Self.resumeMaxAge),
+            canRestore: { !(session.isActive && session.belongsToCurrentAccount) }) { held in
+            let local = container.pendingStore.all() + container.pendingStore.quarantined
+            return await held.receiptRecovery(in: container.sessions, buffered: local)
+        }
         guard !(session.isActive && session.belongsToCurrentAccount) else { return }
         await activeSessionStore.migrateLegacySnapshot()
         guard !(session.isActive && session.belongsToCurrentAccount) else { return }
         guard let saved = activeSessionStore.load() else { resumable = nil; return }
-        if saved.phase == .summary, let id = saved.sessionID {
+        if saved.phase == .summary {
             let local = container.pendingStore.all() + container.pendingStore.quarantined
-            let buffered = local.contains(where: saved.wasAccepted(as:))
-            var accepted = buffered
-            if !buffered, let remote = try? await container.sessions.fetchSession(id: id) {
-                accepted = saved.wasAccepted(as: remote)
-            }
+            let receipt = await saved.receiptRecovery(in: container.sessions, buffered: local)
             guard !(session.isActive && session.belongsToCurrentAccount), activeSessionStore.owns(saved),
                   activeSessionStore.load() == saved else { return }
-            if accepted {
+            switch receipt {
+            case .accepted:
                 activeSessionStore.clear()
                 resumable = nil
                 return
+            case .awaitingVerification:
+                resumable = nil
+                return
+            case .finishMissingSets(let receipt):
+                var locked = saved
+                locked.sessionID = receipt.id
+                locked.finishingSession = receipt
+                do {
+                    try activeSessionStore.saveFinishing(locked)
+                    resumable = locked
+                } catch { resumable = nil }
+                return
+            case .resumable: break
             }
         }
         if saved.finishingSession != nil || Date().timeIntervalSince(saved.startedAt) <= Self.resumeMaxAge {

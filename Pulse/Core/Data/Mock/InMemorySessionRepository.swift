@@ -48,6 +48,11 @@ struct InMemorySessionRepository: SessionRepository {
     func fetchSession(id: WorkoutSession.ID) async throws -> WorkoutSession? {
         try await store.gate(); return store.sessions.first { $0.id == id }
     }
+    func fetchSession(containingSet id: SessionSet.ID) async throws -> WorkoutSession? {
+        try await store.gate()
+        return store.sessions.first { $0.sets.contains { $0.id == id } }
+    }
+
     func lastSessions(forExercise: Exercise.ID, limit: Int) async throws -> [WorkoutSession] {
         try await store.gate()
         return store.sessions

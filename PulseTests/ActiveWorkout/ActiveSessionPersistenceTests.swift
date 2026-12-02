@@ -139,6 +139,78 @@ final class ActiveSessionPersistenceTests: XCTestCase {
         XCTAssertNil(store.load())
     }
 
+    func testLegacySummaryUsesImmutableSetIDsForLocalAndRemoteAcknowledgement() async throws {
+        var old = loggedSnapshot()
+        old.sessionID = nil
+        old.phase = .summary
+        let first = try XCTUnwrap(old.loggedSets.values.first)
+        var second = first
+        second.id = UUID()
+        second.order = first.order + 1
+        old.loggedSets[1] = second
+        let store = MockStore(seeded: false)
+        let repository = InMemorySessionRepository(store: store)
+        let receipt = WorkoutSession(workoutID: old.workout.id, startedAt: old.startedAt, endedAt: .now,
+                                     sets: [first, second])
+        var partial = receipt
+        partial.sets = [first]
+        store.sessions = [partial]
+        let incomplete = await old.receiptRecovery(in: repository, buffered: [partial])
+        XCTAssertEqual(incomplete, .finishMissingSets(receipt))
+        var corrected = receipt
+        corrected.sets[0].reps += 2
+        store.sessions = [corrected]
+        let found = await old.receiptRecovery(in: repository, buffered: [])
+        XCTAssertEqual(found, .accepted)
+        store.sessions = []
+        let local = await old.receiptRecovery(in: repository, buffered: [corrected])
+        XCTAssertEqual(local, .accepted)
+        store.forceError = true
+        let offline = await old.receiptRecovery(in: repository, buffered: [])
+        XCTAssertEqual(offline, .awaitingVerification)
+        let locallyVerified = await old.receiptRecovery(in: repository, buffered: [corrected])
+        XCTAssertEqual(locallyVerified, .accepted)
+        old.loggedSets = [:]
+        let opaque = await old.receiptRecovery(in: repository, buffered: [corrected])
+        XCTAssertEqual(opaque, .resumable)
+    }
+
+    func testStartingAnotherWorkoutPreservesUnverifiedLegacyReceiptAcrossRelaunch() async throws {
+        let dir = tempDir(), alice = UUID(), bob = UUID()
+        var signedIn: UUID? = alice
+        let store = FileActiveSessionStore(directory: dir, account: { signedIn })
+        var legacy = loggedSnapshot()
+        legacy.phase = .summary
+        legacy.sessionID = nil
+        legacy.ownerID = alice
+        store.save(legacy)
+        let fresh = model(store: store)
+        fresh.startWorkout(ActiveWorkoutSample.workout)
+        let current = try XCTUnwrap(store.load())
+        XCTAssertNotEqual(current.sessionID, legacy.sessionID)
+
+        let reloaded = FileActiveSessionStore(directory: dir, account: { signedIn })
+        var examined: [ActiveSessionSnapshot] = []
+        signedIn = bob
+        await reloaded.recoverHeldReceipts(expiresBefore: .distantPast, canRestore: { false }) { snapshot in
+            examined.append(snapshot); return .accepted
+        }
+        XCTAssertTrue(examined.isEmpty)
+        signedIn = alice
+        await reloaded.recoverHeldReceipts(expiresBefore: .distantPast, canRestore: { false }) { snapshot in
+            examined.append(snapshot); return .awaitingVerification
+        }
+        XCTAssertEqual(examined, [legacy])
+        await reloaded.recoverHeldReceipts(expiresBefore: .distantPast, canRestore: { false }) { snapshot in
+            examined.append(snapshot); return .accepted
+        }
+        XCTAssertEqual(examined, [legacy, legacy])
+        XCTAssertEqual(reloaded.load(), current)
+        await reloaded.recoverHeldReceipts(expiresBefore: .distantPast, canRestore: { false }) { _ in
+            XCTFail("Accepted receipt was retained"); return .accepted
+        }
+    }
+
     func testOfflineAcceptanceRemovesEditableSnapshot() async {
         let store = FileActiveSessionStore(directory: tempDir())
         let writer = MockSessionWriter()

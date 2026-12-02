@@ -146,6 +146,16 @@ struct SupabaseSessionRepository: SessionRepository {
         return rows.first?.toModel()
     }
 
+    func fetchSession(containingSet id: SessionSet.ID) async throws -> WorkoutSession? {
+        struct Parent: Decodable { let sessionId: UUID }
+        // A pre-UUID active snapshot still has the immutable result IDs. Resolve
+        // one PK under owner RLS, then hydrate only its single parent receipt.
+        let rows: [Parent] = try await client.from("session_sets").select("session_id")
+            .eq("id", value: id).limit(1).execute().value
+        guard let parent = rows.first else { return nil }
+        return try await fetchSession(id: parent.sessionId)
+    }
+
     private struct SessionIDRow: Decodable { let id: UUID }
 
     func lastSessions(forExercise: Exercise.ID, limit: Int) async throws -> [WorkoutSession] {
