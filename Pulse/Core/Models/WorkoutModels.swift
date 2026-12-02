@@ -147,6 +147,24 @@ struct Machine: Codable, Equatable, Identifiable {
     var exerciseID: Exercise.ID
     var name: String
     var archivedAt: Date? = nil
+    var notes = ""
+    /// Empty for freely loadable equipment. Stored canonically in kg.
+    var loadsKg: [Double] = []
+    var convention: LoadConvention = .total
+    /// Written only by an explicit preference change.
+    var preferredAt: Date?
+}
+
+enum LoadConvention: String, Codable, CaseIterable {
+    case total, perHand = "per_hand", perLeg = "per_leg"
+
+    var label: String {
+        switch self {
+        case .total: "Total load and reps"
+        case .perHand: "Load and reps per hand"
+        case .perLeg: "Load and reps per leg"
+        }
+    }
 }
 
 /// A logged set — actual performance against a Workout. `exerciseID` lets logged
@@ -170,6 +188,29 @@ struct SessionSet: Codable, Equatable, Identifiable {
     /// tagged (legacy rows, watch-logged sets, exercises with no machines).
     /// Optional-typed so pre-0023 rows and old snapshots/buffers decode to nil.
     var machineID: Machine.ID? = nil
+    /// Legacy sets used the total-load convention.
+    var loadConvention: LoadConvention? = nil
+    /// Position in the original prescription. Nil for unplanned work and legacy rows.
+    var templateOrder: Int? = nil
+    /// Additional lengthened partials explicitly confirmed by the lifter.
+    var partialReps: Int? = nil
+}
+
+extension SessionSet {
+    var countsAsDirectWorkingSet: Bool { reps > 0 && (type == .working || type == .amrap || type == .failure) }
+
+    /// Preserve the performed identity, sequence, prescription and effort metadata.
+    func applyingCorrection(_ changes: SessionSet) -> SessionSet {
+        var result = self
+        result.exerciseID = changes.exerciseID
+        result.variationID = changes.variationID
+        result.machineID = changes.machineID
+        result.loadConvention = changes.loadConvention ?? result.loadConvention
+        result.weight = changes.weight
+        result.reps = changes.reps
+        result.partialReps = changes.partialReps
+        return result
+    }
 }
 
 struct WorkoutSession: Codable, Equatable, Identifiable {
@@ -187,4 +228,6 @@ struct WorkoutSession: Codable, Equatable, Identifiable {
     var startedAt: Date
     var endedAt: Date?
     var sets: [SessionSet]
+    /// Nil on historical logs. Shortened sessions count only by explicit choice.
+    var countsTowardRotation: Bool? = nil
 }

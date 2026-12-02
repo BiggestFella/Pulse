@@ -69,11 +69,14 @@ struct SessionSetReadRow: Codable {
     let order: Int
     let rir: Int?          // nullable; legacy rows (pre-0006) decode to nil
     let machineId: UUID?   // nullable; untagged/pre-0023 rows decode to nil
+    let loadConvention: LoadConvention?
+    var templateOrder: Int? = nil
+    var partialReps: Int? = nil
     func toModel() -> SessionSet {
         SessionSet(id: id, exerciseID: exerciseId, variationID: variationId,
                    order: order, reps: reps, weight: weight,
                    type: SetType(rawValue: type) ?? .working, rir: rir,
-                   machineID: machineId)
+                   machineID: machineId, loadConvention: loadConvention, templateOrder: templateOrder, partialReps: partialReps)
     }
 }
 
@@ -84,8 +87,14 @@ struct MachineRow: Codable {
     let exerciseId: UUID
     let name: String
     let archivedAt: Date?
+    let notes: String?
+    let loadsKg: [Double]?
+    let convention: LoadConvention?
+    let preferredAt: Date?
     func toModel() -> Machine {
-        Machine(id: id, exerciseID: exerciseId, name: name, archivedAt: archivedAt)
+        Machine(id: id, exerciseID: exerciseId, name: name, archivedAt: archivedAt,
+                notes: notes ?? "", loadsKg: loadsKg ?? [], convention: convention ?? .total,
+                preferredAt: preferredAt)
     }
 }
 
@@ -95,11 +104,13 @@ struct SessionReadRow: Codable {
     let workoutName: String?  // name snapshot; NULL on pre-0015 rows
     let startedAt: Date
     let endedAt: Date?
+    var countsTowardRotation: Bool? = nil
     let sessionSets: [SessionSetReadRow]?   // embed: session_sets(*)
     func toModel() -> WorkoutSession {
         WorkoutSession(id: id, workoutID: workoutId, workoutName: workoutName,
                        startedAt: startedAt, endedAt: endedAt,
-                       sets: (sessionSets ?? []).map { $0.toModel() }.sorted { $0.order < $1.order })
+                       sets: (sessionSets ?? []).map { $0.toModel() }.sorted { $0.order < $1.order },
+                       countsTowardRotation: countsTowardRotation)
     }
 }
 

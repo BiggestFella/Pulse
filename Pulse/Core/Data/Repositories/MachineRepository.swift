@@ -11,5 +11,6 @@ protocol MachineRepository {
     func machines(forExercise exerciseID: Exercise.ID) async throws -> [Machine]
     /// Insert or update (rename). Returns the persisted machine.
     func saveMachine(_ machine: Machine) async throws -> Machine
+    func prefer(_ id: Machine.ID, for exerciseID: Exercise.ID) async throws
     func archiveMachine(id: Machine.ID) async throws
 }

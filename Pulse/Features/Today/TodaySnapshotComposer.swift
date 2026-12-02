@@ -17,6 +17,8 @@ struct TodaySnapshotComposer {
     /// land on the same `startOfDay` keys the repositories key their data by
     /// (avoids day-boundary drift between independent calendar copies).
     var calendar: Calendar = SampleData.calendar
+    var rollingCycles: (any RollingCycleRepository)?
+    var bufferedSessions: () -> [WorkoutSession] = { [] }
 
     func compose(now: Date, units: Units = .kg) async throws -> TodaySnapshot {
         let profile = try await user.currentProfile()
@@ -27,20 +29,29 @@ struct TodaySnapshotComposer {
         // Full history (limit: nil): the Yesterday recap's PR count needs every
         // prior best — a true PR can pre-date the last 30 sessions — and the hero's
         // "day N" counter must not silently cap at a fetch limit.
-        let history = try await sessions.fetchSessions(limit: nil)
+        let synced = try await sessions.fetchSessions(limit: nil)
+        let history = WorkoutSession.mergingBuffered(bufferedSessions(), into: synced)
+        let cycle = try await rollingCycles?.load()
         let completed = history.filter { $0.endedAt != nil }
             .sorted { $0.startedAt > $1.startedAt }
 
-        let allWorkouts = (try? await workouts.fetchWorkouts()) ?? []
+        // If a cycle is active, its queue depends on the full list. A failed read
+        // must not be mistaken for all the selected workouts having been deleted.
+        let allWorkouts: [Workout]
+        if cycle != nil { allWorkouts = try await workouts.fetchWorkouts() }
+        else { allWorkouts = (try? await workouts.fetchWorkouts()) ?? [] }
         let workoutName = Dictionary(allWorkouts.map { ($0.id, $0.name) },
                                      uniquingKeysWith: { first, _ in first })
 
-        let card = try await composeCard(now: now, profile: profile,
+        let entry = try await schedule.plan(for: calendar.startOfDay(for: now))
+        let plan = ScheduleResolver.plan(for: now, entry: entry, workouts: allWorkouts,
+                                         calendar: calendar, cycle: cycle, sessions: history, today: now)
+        let card = try await composeCard(plan: plan, profile: profile,
                                          completedCount: completed.count,
                                          allWorkouts: allWorkouts)
         let week = try await composeWeek(now: now, workoutName: workoutName,
                                          sessions: history,
-                                         allWorkouts: allWorkouts)
+                                         allWorkouts: allWorkouts, cycle: cycle)
         let yesterday = composeRecap(completed.first, all: history,
                                      workoutName: workoutName, units: units)
 
@@ -50,22 +61,32 @@ struct TodaySnapshotComposer {
             streak: streak,
             today: card,
             week: week,
-            yesterday: yesterday)
+            yesterday: yesterday, availableWorkouts: allWorkouts, cycle: cycle,
+            planExplanation: explanation(for: plan, entry: entry, cycle: cycle,
+                                         workouts: allWorkouts, history: history, now: now),
+            doneToday: { if case .done? = plan { return true }; return false }())
     }
 
     // MARK: - Hero card
 
-    private func composeCard(now: Date, profile: UserProfile,
+    private func explanation(for plan: DayPlan?, entry: DayPlan?, cycle: RollingCycle?,
+                             workouts: [Workout], history: [WorkoutSession], now: Date) -> String? {
+        guard let cycle else { return nil }
+        let nextID = cycle.next(workouts: workouts, sessions: history, through: now)
+        let nextName = workouts.first { $0.id == nextID }?.name
+        switch (entry, plan) {
+        case (_, .done?): return nextName.map { $0 + " is next in your cycle." }
+        case (.some, _): return "Your dated plan takes priority today."
+        case (nil, .workout?): return "Next in your rolling cycle. Missed days keep this workout in place."
+        case (nil, .rest?): return nextName.map { "Preferred rest day. " + $0 + " is next in your cycle." }
+        case (nil, nil): return "Select an available workout in your cycle settings."
+        }
+    }
+
+    private func composeCard(plan: DayPlan?, profile: UserProfile,
                              completedCount: Int,
                              allWorkouts: [Workout]) async throws -> TodayWorkoutCard? {
-        let today = calendar.startOfDay(for: now)
-        let entry = try await schedule.plan(for: today)
-        // Resolve via ScheduleResolver so recurring weekdays surface the correct
-        // workout even when no explicit plan_entry exists for today.
-        guard case let .workout(id)? = ScheduleResolver.plan(for: today, entry: entry,
-                                                             workouts: allWorkouts,
-                                                             calendar: calendar)
-        else { return nil }
+        guard case let .workout(id)? = plan else { return nil }
         // Prefer the already-loaded list; fall back to a single fetch (rare: a workout
         // was created after fetchWorkouts ran in compose).
         let workout: Workout
@@ -94,7 +115,7 @@ struct TodaySnapshotComposer {
 
     private func composeWeek(now: Date, workoutName: [UUID: String],
                              sessions: [WorkoutSession],
-                             allWorkouts: [Workout]) async throws -> [WeekDayCell] {
+                             allWorkouts: [Workout], cycle: RollingCycle?) async throws -> [WeekDayCell] {
         let today = calendar.startOfDay(for: now)
         let weekday = calendar.component(.weekday, from: today)   // 1=Sun…7=Sat
         let offsetFromMonday = (weekday + 5) % 7                  // Mon→0 … Sun→6
@@ -112,7 +133,8 @@ struct TodaySnapshotComposer {
             // even when no explicit plan_entry exists in the schedule store.
             switch ScheduleResolver.plan(for: day,
                                          entry: try await schedule.plan(for: day),
-                                         workouts: allWorkouts, calendar: calendar) {
+                                         workouts: allWorkouts, calendar: calendar,
+                                         cycle: cycle, sessions: sessions, today: now) {
             case .done(let sessionID)?:
                 state = .done
                 label = sessionByID[sessionID]
@@ -120,9 +142,12 @@ struct TodaySnapshotComposer {
             case .workout(let id)?:
                 state = calendar.isDate(day, inSameDayAs: today) ? .today : .plan
                 label = workoutName[id] ?? "Workout"
-            case .rest?, nil:
+            case .rest?:
                 state = .rest
                 label = "Rest"
+            case nil:
+                state = .rest
+                label = cycle == nil ? "Rest" : "Open"
             }
             cells.append(WeekDayCell(index: i, dayLetter: letters[i],
                                      label: label, state: state))

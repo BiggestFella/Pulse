@@ -16,7 +16,7 @@ enum WorkoutLiveActivityContent {
         let spec = ex.sets[step.setIdx]
         let cur = target(model, stepIndex: model.stepIdx)
         let next = model.nextStep
-        let nextTarget = target(model, stepIndex: model.stepIdx + 1)
+        let nextTarget = target(model, stepIndex: model.nextStepIndex ?? -1)
         let isRest = model.phase == .rest
 
         return WorkoutActivityAttributes.ContentState(
@@ -29,7 +29,7 @@ enum WorkoutLiveActivityContent {
             targetReps: cur.reps,
             targetWeight: cur.weight,
             ssLabel: step.ssLabel(in: model.workout),
-            isMidPair: !step.rest && step.supersetPartnerExIdx != nil,
+            isMidPair: !model.restsAfterCurrentSet && next != nil && step.supersetPartnerExIdx != nil,
             restEndsAt: isRest ? model.restEndsAt : nil,
             totalRest: model.restTotal,
             nextExerciseName: next.map { model.displayName(forExercise: $0.exIdx) },

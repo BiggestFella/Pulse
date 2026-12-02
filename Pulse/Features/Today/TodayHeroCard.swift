@@ -5,6 +5,7 @@ import SwiftUI
 struct TodayHeroCard: View {
     @Environment(Theme.self) private var theme
     let card: TodayWorkoutCard?
+    var doneToday = false
     let onStart: () -> Void
 
     var body: some View {
@@ -15,12 +16,12 @@ struct TodayHeroCard: View {
                 lockup(card)
                 footer(card)
             } else {
-                Eyebrow("TODAY · REST DAY", emphasis: 0.85)
+                Eyebrow(doneToday ? "TODAY · LOGGED" : "TODAY · REST DAY", emphasis: 0.85)
                     .foregroundStyle(theme.onAccent.opacity(0.85))
-                Text("Rest day.")
+                Text(doneToday ? "Workout logged." : "Rest day.")
                     .pulseStyle(.h2)
                     .foregroundStyle(theme.onAccent)
-                Text("No workout scheduled — recover and come back tomorrow.")
+                Text(doneToday ? "Your completed session is in History." : "No workout scheduled — recover and come back tomorrow.")
                     .pulseStyle(.sub)
                     .foregroundStyle(theme.onAccent.opacity(0.85))
             }

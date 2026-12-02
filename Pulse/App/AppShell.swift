@@ -45,17 +45,15 @@ struct AppShell: View {
         if useMock {
             history = CommandLine.arguments.contains("-uiTestLongHistory")
                 ? LongHistoryRepository()
-                : MockHistoryRepository()
+                : container.mockWorkoutHistory ?? MockHistoryRepository(tagged: true)
         } else {
-            history = SessionHistory(sessions: container.sessions)
+            history = SessionHistory(sessions: container.sessions, pending: container.pendingHistory)
         }
         // BAK-265: the live path persists the in-progress session to Application
         // Support so a background termination can be resumed. Gated out of the
         // `-uiMock` UI-test path (like the Live Activity / rest cues) so the suite
         // never resumes a session left behind by a previous run.
-        let sessionStore: ActiveSessionPersisting = useMock
-            ? NoopActiveSessionStore()
-            : FileActiveSessionStore()
+        let sessionStore = container.activeSessionStore
         self.activeSessionStore = sessionStore
         let session = ActiveWorkoutModel(
             exerciseRepo: swaps,
@@ -82,7 +80,8 @@ struct AppShell: View {
             // MockMachineRepository (exercise-id-agnostic, stable ids) rather
             // than the container's InMemory one: the mock swap catalog mints
             // fresh exercise ids per launch, so per-id seeding can't reach it.
-            machineRepo: useMock ? MockMachineRepository() : container.machines)
+            machineRepo: container.machines)
+        session.positionRepository = container.positions
         _session = State(initialValue: session)
 
         let writer = WidgetSnapshotWriter()
@@ -96,13 +95,13 @@ struct AppShell: View {
         // `-uiTestError` variant is expressed through the container's forced-error
         // mock store (see `RepositoryContainer`).
         let args = ProcessInfo.processInfo.arguments
-        let todayNow: Date
-        if RepositoryContainer.useMock() {
+        let todayNow: Date?
+        if useMock && !args.contains("-uiTestRollingCycle") {
             todayNow = args.contains("-uiTestRestDay")
                 ? Self.nearestRestWeekday(from: Date())
                 : Self.nearestTrainingWeekday(from: Date())
         } else {
-            todayNow = Date()
+            todayNow = nil
         }
         // Today resolves "today" in the device's timezone on the live path; the
         // mock/UI-test path keeps SampleData's UTC calendar so the pinned `now`
@@ -121,6 +120,9 @@ struct AppShell: View {
             user: container.user,
             now: todayNow,
             calendar: todayCalendar,
+            rollingCycles: container.rollingCycles,
+            bufferedSessions: { container.pendingStore.all() },
+            onStartVariant: { session.startWorkout($0) },
             // Start → fetches the scheduled workout by id and launches the active flow.
             onStartWorkout: { id in Task { @MainActor in
                 if let w = try? await container.workouts.fetchWorkout(id: id) {
@@ -165,18 +167,11 @@ struct AppShell: View {
                         : FileMachinePhotoStore())
         .task {
             await container.bootstrap()
-            await container.flushPending()   // BAK-32: drain any buffered session at launch
-            // BAK-265: recover a session left behind by a background termination
-            // and offer it as a resume prompt (not an auto-takeover). A session
-            // that's gone stale — started longer ago than we'd sensibly resume —
-            // is dropped rather than surfaced.
-            if !session.isActive, let saved = activeSessionStore.load() {
-                if Date().timeIntervalSince(saved.startedAt) <= Self.resumeMaxAge {
-                    resumable = saved
-                } else {
-                    activeSessionStore.clear()
-                }
+            if let cycle = try? await container.rollingCycles.load() {
+                session.rotationWorkoutIDs = Set(cycle.workoutIDs)
             }
+            await container.flushPending()   // BAK-32: drain any buffered session at launch
+            await recoverActiveSession()
             // BAK-63/BAK-44: apply the user's persisted preferences here on appear —
             // settings load async but the session is built synchronously (per-workout
             // rest overrides still come from the workout itself).
@@ -191,16 +186,22 @@ struct AppShell: View {
                 todayModel.units = settings.units
             }
         }
-        // The You tab (or the load above) changed the preference: keep the
-        // string-baking models in step so the active flow / Today recap don't
-        // lag behind the rest of the app (BAK-239).
+        .onChange(of: todayModel.cycle) { _, cycle in
+            session.rotationWorkoutIDs = Set(cycle?.workoutIDs ?? [])
+        }
+        // Keep the active flow and Today recap in sync with the You-tab unit preference.
         .onChange(of: unitsStore.unit) { _, unit in
             session.units = unit
             todayModel.units = unit
         }
         .onChange(of: scenePhase) { _, phase in
             // Returning to the foreground is a good moment to retry a pending sync.
-            if phase == .active { Task { await container.flushPending() } }
+            if phase == .active {
+                Task {
+                    await container.flushPending()
+                    await recoverActiveSession()
+                }
+            }
         }
         // Starting (or resuming) any workout supersedes the recovered session, so
         // drop the resume prompt once a session is running — otherwise finishing
@@ -224,7 +225,8 @@ struct AppShell: View {
                         on: Date(),
                         schedule: container.schedule,
                         workouts: container.workouts,
-                        calendar: .current) {
+                        calendar: .current, rollingCycles: container.rollingCycles,
+                        sessions: container.sessions, bufferedSessions: container.pendingStore.all()) {
                         session.startWorkout(w)
                     }
                 }
@@ -238,7 +240,7 @@ struct AppShell: View {
 
     /// Session takeover replaces the whole shell (no tab bar) while active.
     @ViewBuilder private var shell: some View {
-        if session.isActive {
+        if session.isActive && session.belongsToCurrentAccount {
             ActiveWorkoutFlowView(model: session)
                 .accessibilityIdentifier("activeFlow.root")
         } else {
@@ -246,7 +248,7 @@ struct AppShell: View {
             // prompt; resuming flips `session.isActive` and takes over full-screen.
             tabs
                 .safeAreaInset(edge: .top) {
-                    if let saved = resumable {
+                    if let saved = resumable, activeSessionStore.owns(saved) {
                         ResumeWorkoutBanner(
                             workoutName: saved.workout.name,
                             startedAt: saved.startedAt,
@@ -256,13 +258,57 @@ struct AppShell: View {
                                 resumable = nil
                             },
                             onDiscard: {
-                                activeSessionStore.clear()
+                                if activeSessionStore.owns(saved) { activeSessionStore.clear() }
                                 resumable = nil
                             })
                         .transition(.move(edge: .top).combined(with: .opacity))
                     }
                 }
                 .animation(.easeOut(duration: 0.28), value: resumable)
+        }
+    }
+
+    /// Retry legacy ownership verification on foreground after an offline launch.
+    private func recoverActiveSession() async {
+        await activeSessionStore.recoverHeldReceipts(expiresBefore: .now.addingTimeInterval(-Self.resumeMaxAge),
+            canRestore: { !(session.isActive && session.belongsToCurrentAccount) }) { held in
+            let local = container.pendingStore.all() + container.pendingStore.quarantined
+            return await held.receiptRecovery(in: container.sessions, buffered: local)
+        }
+        guard !(session.isActive && session.belongsToCurrentAccount) else { return }
+        await activeSessionStore.migrateLegacySnapshot()
+        guard !(session.isActive && session.belongsToCurrentAccount) else { return }
+        guard let saved = activeSessionStore.load() else { resumable = nil; return }
+        if saved.phase == .summary {
+            let local = container.pendingStore.all() + container.pendingStore.quarantined
+            let receipt = await saved.receiptRecovery(in: container.sessions, buffered: local)
+            guard !(session.isActive && session.belongsToCurrentAccount), activeSessionStore.owns(saved),
+                  activeSessionStore.load() == saved else { return }
+            switch receipt {
+            case .accepted:
+                activeSessionStore.clear()
+                resumable = nil
+                return
+            case .awaitingVerification:
+                resumable = nil
+                return
+            case .finishMissingSets(let receipt):
+                var locked = saved
+                locked.sessionID = receipt.id
+                locked.finishingSession = receipt
+                do {
+                    try activeSessionStore.saveFinishing(locked)
+                    resumable = locked
+                } catch { resumable = nil }
+                return
+            case .resumable: break
+            }
+        }
+        if saved.finishingSession != nil || Date().timeIntervalSince(saved.startedAt) <= Self.resumeMaxAge {
+            resumable = saved
+        } else {
+            activeSessionStore.clear()
+            resumable = nil
         }
     }
 
@@ -288,7 +334,8 @@ struct AppShell: View {
                     on: Date(),
                     schedule: container.schedule,
                     workouts: container.workouts,
-                    calendar: .current) {
+                    calendar: .current, rollingCycles: container.rollingCycles,
+                    sessions: container.sessions, bufferedSessions: container.pendingStore.all()) {
                     session.startWorkout(w)
                 }
             } })

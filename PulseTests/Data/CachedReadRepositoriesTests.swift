@@ -21,6 +21,24 @@ final class CachedReadRepositoriesTests: XCTestCase {
 
     // MARK: - Workouts: core semantics
 
+    func testPrivateWorkoutSnapshotsFollowTheSignedInAccount() async throws {
+        let directory = tempDir()
+        let owner = UUID()
+        var current: UUID? = owner
+        let cache = OfflineReadCache(directory: directory, account: { current })
+        let inner = StubWorkoutRepo(workouts: [workout("Personal workout")])
+        let repo = CachedWorkoutRepository(wrapping: inner, cache: cache, status: OfflineReadStatus())
+        let original = try await repo.fetchWorkouts()
+        inner.failAlways = offline
+        current = UUID()
+        do { _ = try await repo.fetchWorkouts(); XCTFail("Read a different account’s workout") } catch {}
+        current = nil
+        XCTAssertNil(cache.load([Workout].self, key: "workouts.list"))
+        current = owner
+        let restored = try await repo.fetchWorkouts()
+        XCTAssertEqual(restored, original)
+    }
+
     func testServesCachedWorkoutsWhenOffline() async throws {
         let inner = StubWorkoutRepo(workouts: [workout()])
         let status = OfflineReadStatus()
@@ -219,6 +237,22 @@ final class CachedReadRepositoriesTests: XCTestCase {
         return Calendar.current.date(byAdding: DateComponents(day: offset, hour: hour), to: base)!
     }
 
+    func testChangingAccountsDuringScheduleReadDoesNotReturnOrCacheAnotherPersonsPlan() async throws {
+        let date = day(0)
+        let a = UUID(), b = UUID()
+        var user = a
+        let inner = StubScheduleRepo(entries: [date: .workout(UUID())])
+        let repo = CachedScheduleRepository(wrapping: inner,
+            cache: OfflineReadCache(directory: tempDir(), account: { user }), status: OfflineReadStatus())
+        inner.beforePlans = { user = b }
+        do { _ = try await repo.plans(on: [date]); XCTFail("Returned a former account’s plan") }
+        catch { XCTAssertEqual(error as? RepositoryError, .notFound) }
+        inner.beforePlans = nil
+        inner.failAlways = offline
+        do { _ = try await repo.plans(on: [date]); XCTFail("Stored a former account’s plan") }
+        catch { XCTAssertTrue(SaveClassification.isOffline(error)) }
+    }
+
     func testPlansOnServedOfflineForTheExactRequestedDays() async throws {
         let d1 = day(0), d2 = day(2)
         let inner = StubScheduleRepo(entries: [d1: .rest, d2: .workout(UUID())])
@@ -336,6 +370,7 @@ final class CachedReadRepositoriesTests: XCTestCase {
     private final class StubScheduleRepo: ScheduleRepository {
         /// Keyed by local start-of-day so any instant within a day matches.
         private var entriesByDay: [Date: DayPlan]
+        var beforePlans: (() -> Void)?
         var failAlways: Error?
         init(entries: [Date: DayPlan]) {
             entriesByDay = Dictionary(uniqueKeysWithValues: entries.map {
@@ -347,6 +382,7 @@ final class CachedReadRepositoriesTests: XCTestCase {
             try gate(); return entriesByDay[Calendar.current.startOfDay(for: date)]
         }
         func plans(on dates: [Date]) async throws -> [Date: DayPlan] {
+            beforePlans?()
             try gate()
             var result: [Date: DayPlan] = [:]
             for d in dates {

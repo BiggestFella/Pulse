@@ -9,6 +9,11 @@ struct JumpSheet: View {
             Text("JUMP TO EXERCISE")
                 .pulseStyle(.monoBody)
                 .foregroundStyle(theme.inkSoft)
+            Button("Move this exercise to the end") { model.deferCurrentExercise() }
+                .disabled(!model.canDefer)
+                .accessibilityIdentifier("jump.defer")
+            Button("Add exercise") { model.activeSheet = .add }
+                .accessibilityIdentifier("jump.add")
             ScrollView {
                 VStack(spacing: theme.spacing[1]) {
                     ForEach(model.workout.exercises.indices, id: \.self) { exIdx in
@@ -28,6 +33,7 @@ struct JumpSheet: View {
                             .frame(maxWidth: .infinity)
                             .background(theme.surface, in: RoundedRectangle(cornerRadius: theme.radiusCard))
                         }
+                        .disabled(done == steps.count)
                         .accessibilityIdentifier("jump.exercise.\(exIdx)")
                     }
                 }

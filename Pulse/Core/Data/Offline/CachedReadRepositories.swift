@@ -30,13 +30,15 @@ private func serveRemoteFirst<T: Codable>(
     status: OfflineReadStatus,
     fetch: () async throws -> T
 ) async throws -> T {
+    guard let scope = cache.scope else { throw RepositoryError.notFound }
     do {
         let fresh = try await fetch()
+        guard cache.scope == scope else { throw RepositoryError.notFound }
         cache.save(fresh, key: key)
         status.servedFresh()
         return fresh
     } catch {
-        guard SaveClassification.isOffline(error),
+        guard cache.scope == scope, SaveClassification.isOffline(error),
               let cached = cache.load(T.self, key: key) else { throw error }
         status.servedFromCache()
         return cached
@@ -231,26 +233,18 @@ final class CachedScheduleRepository: ScheduleRepository {
         // request was answered before, so a day absent from the snapshot is
         // genuinely unplanned — never a fabricated empty for unfetched days.
         let key = "schedule.plans.\(stableKeyHash(strings.sorted().joined(separator: "|")))"
-        do {
+        let byDay = try await serveRemoteFirst(key, cache: cache, status: status) {
             let fresh = try await inner.plans(on: dates)
-            // Snapshot by day string, then rebuild against the CALLER's dates on
-            // a hit — the protocol promises `result[d]` for the exact instants
-            // passed in, and a later same-days request may carry different times.
-            var byDay: [String: DayPlan] = [:]
-            for (date, plan) in fresh { byDay[Self.dayFmt.string(from: date)] = plan }
-            cache.save(byDay, key: key)
-            status.servedFresh()
-            return fresh
-        } catch {
-            guard SaveClassification.isOffline(error),
-                  let byDay = cache.load([String: DayPlan].self, key: key) else { throw error }
-            status.servedFromCache()
-            var result: [Date: DayPlan] = [:]
-            for (date, string) in zip(dates, strings) {
-                if let plan = byDay[string] { result[date] = plan }
-            }
-            return result
+            var grouped: [String: DayPlan] = [:]
+            for (date, plan) in fresh { grouped[Self.dayFmt.string(from: date)] = plan }
+            return grouped
         }
+        // The caller can request a different instant on a previously cached day.
+        var result: [Date: DayPlan] = [:]
+        for (date, string) in zip(dates, strings) {
+            if let plan = byDay[string] { result[date] = plan }
+        }
+        return result
     }
 
     func upcoming(from date: Date, days: Int) async throws -> [(date: Date, plan: DayPlan)] {
@@ -266,5 +260,53 @@ final class CachedScheduleRepository: ScheduleRepository {
         try await inner.setPlan(plan, on: date)
         cache.remove(prefix: "schedule.")
         status.servedFresh()
+    }
+}
+
+/// Keep the user's schedule mode alongside cached calendar reads. In particular
+/// a saved weekday plan should remain readable when the connection drops.
+@MainActor
+final class CachedRollingCycleRepository: RollingCycleRepository {
+    private let wrapping: any RollingCycleRepository
+    private let cache: OfflineReadCache
+    private let status: OfflineReadStatus
+    private let account: () -> UUID?
+    private var revision = 0
+
+    init(wrapping: any RollingCycleRepository, cache: OfflineReadCache, status: OfflineReadStatus,
+         account: @escaping () -> UUID?) {
+        self.wrapping = wrapping
+        self.cache = cache
+        self.status = status
+        self.account = account
+    }
+
+    func load() async throws -> RollingCycle? {
+        guard let user = account() else { throw RepositoryError.notFound }
+        let key = "rotation." + user.uuidString + ".configuration"
+        let requestRevision = revision
+        do {
+            let cycle = try await wrapping.load()
+            guard user == account() else { throw RepositoryError.notFound }
+            if requestRevision != revision, let latest = cache.load(CachedOptional<RollingCycle>.self, key: key) {
+                return latest.value
+            }
+            cache.save(CachedOptional(value: cycle), key: key)
+            status.servedFresh()
+            return cycle
+        } catch {
+            guard user == account(), SaveClassification.isOffline(error),
+                  let cached = cache.load(CachedOptional<RollingCycle>.self, key: key) else { throw error }
+            status.servedFromCache()
+            return cached.value
+        }
+    }
+
+    func save(_ cycle: RollingCycle?) async throws {
+        guard let user = account() else { throw RepositoryError.notFound }
+        try await wrapping.save(cycle)
+        guard user == account() else { throw RepositoryError.notFound }
+        revision += 1
+        cache.save(CachedOptional(value: cycle), key: "rotation." + user.uuidString + ".configuration")
     }
 }

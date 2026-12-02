@@ -1,7 +1,7 @@
 import XCTest
 @testable import Pulse
 
-// BAK-311 — machine tagging in the active-workout engine: last-used default
+// BAK-311 — machine tagging in the active-workout engine: preferred default
 // seeding, explicit "no machine", per-slot stamping on logged sets, swap
 // resets, archive fallout, machine-scoped suggestion history, and snapshot
 // persistence (including a pre-BAK-311 snapshot decoding cleanly).
@@ -13,7 +13,7 @@ final class MachineTaggingTests: XCTestCase {
     // value is evaluated in a nonisolated context, so it can't be constructed
     // there — only here, inside this @MainActor method. No test needs a truly
     // nil machineRepo (supportsMachines == false).
-    private func model(history: HistoryRepository = MockHistoryRepository(),
+    private func model(history: HistoryRepository = MockHistoryRepository(tagged: true),
                        machines: (any MachineRepository)? = nil)
     -> ActiveWorkoutModel {
         let m = ActiveWorkoutModel(exerciseRepo: MockSwapAlternativesRepository(),
@@ -25,9 +25,9 @@ final class MachineTaggingTests: XCTestCase {
         return m
     }
 
-    // The newest mock session's sets are tagged with Machine A, so the slot
+    // The mock marks Machine A as preferred, so the slot
     // seeds to it — the "usual machine, zero taps" case.
-    func testDefaultsToLastUsedMachineFromHistory() async {
+    func testDefaultsToPreferredMachine() async {
         let m = model()
         await m.loadSuggestion(forStepIndex: 0)
         XCTAssertEqual(m.selectedMachineID(forExercise: 0), MockMachineRepository.machineAID)
@@ -42,7 +42,7 @@ final class MachineTaggingTests: XCTestCase {
     }
 
     // An explicit "No machine" must survive later suggestion loads (the
-    // default seeding must not resurrect the last-used machine) and stamp nil.
+    // default seeding must not resurrect the preferred machine) and stamp nil.
     func testExplicitNoMachineIsNotReseeded() async {
         let m = model()
         await m.loadSuggestion(forStepIndex: 0)
@@ -61,6 +61,7 @@ final class MachineTaggingTests: XCTestCase {
                 [Machine(id: id, exerciseID: exerciseID, name: "Only one")]
             }
             func saveMachine(_ machine: Machine) async throws -> Machine { machine }
+            func prefer(_ id: Machine.ID, for exerciseID: Exercise.ID) async throws {}
             func archiveMachine(id: Machine.ID) async throws {}
         }
         let only = UUID()
@@ -69,11 +70,11 @@ final class MachineTaggingTests: XCTestCase {
         XCTAssertEqual(m.selectedMachineID(forExercise: 0), only)
     }
 
-    // Two machines and no tagged history: no safe default — stay untagged.
-    func testNoDefaultWhenSeveralMachinesAndNoTaggedHistory() async {
+    // An explicit preference works even before the first working set.
+    func testExplicitPreferenceWinsEvenWithoutTaggedHistory() async {
         let m = model(history: EmptyHistoryRepository())
         await m.loadSuggestion(forStepIndex: 0)
-        XCTAssertNil(m.selectedMachineID(forExercise: 0))
+        XCTAssertEqual(m.selectedMachineID(forExercise: 0), MockMachineRepository.machineAID)
     }
 
     func testSwapClearsTheSlotSelectionAndReseeds() async {
@@ -84,9 +85,23 @@ final class MachineTaggingTests: XCTestCase {
         m.swap(exerciseIndex: 0,
                to: Exercise(name: "Barbell Bench", muscleGroup: "Chest", variations: []))
         // The swap dropped the manual pick; the reload re-seeds from the
-        // swapped-in exercise's history (same mock: last-used = Machine A).
+        // swapped-in exercise's own preference.
         await m.awaitSuggestion()
-        XCTAssertEqual(m.selectedMachineID(forExercise: 0), MockMachineRepository.machineAID)
+        XCTAssertEqual(m.selectedMachineName(forExercise: 0), "Machine A")
+        XCTAssertNotEqual(m.selectedMachineID(forExercise: 0), MockMachineRepository.machineAID)
+    }
+
+    func testChangingOnlyTheVariationKeepsThePhysicalMachine() async {
+        let m = model()
+        await m.awaitSuggestion()
+        m.selectMachine(MockMachineRepository.machineBID, forExercise: 0)
+        var exercise = m.displayedExercise(forExercise: 0)
+        let narrow = Variation(name: "Narrow", equipment: nil)
+        exercise.variations.append(narrow)
+        m.swap(exerciseIndex: 0, to: exercise, variationID: narrow.id)
+        await m.awaitSuggestion()
+        XCTAssertEqual(m.selectedMachineID(forExercise: 0), MockMachineRepository.machineBID)
+        XCTAssertEqual(m.setup(for: 0).convention, .perHand)
     }
 
     // Archiving the selected machine drops the slot to an explicit "no
@@ -103,12 +118,12 @@ final class MachineTaggingTests: XCTestCase {
         XCTAssertEqual(m.machineName(MockMachineRepository.machineAID, forExercise: 0), "Machine A")
     }
 
-    func testLastSessionSetsScopesToSelectedMachineAndFallsBack() async {
+    func testLastSessionSetsNeverBorrowsAnotherSetup() async {
         let m = model()
         await m.loadSuggestion(forStepIndex: 0)   // seeds Machine A
         let exID = ActiveWorkoutSample.bench.id
         func set(order: Int, weight: Double, machine: Machine.ID? = nil) -> SessionSet {
-            SessionSet(exerciseID: exID, order: order, reps: 10, weight: weight,
+            SessionSet(exerciseID: exID, variationID: ActiveWorkoutSample.bench.variations.first?.id, order: order, reps: 10, weight: weight,
                        type: .working, machineID: machine)
         }
         // Newest session on Machine B, older session on Machine A: a slot
@@ -125,14 +140,13 @@ final class MachineTaggingTests: XCTestCase {
                                         machine: MockMachineRepository.machineBID)]),
         ]
         XCTAssertEqual(m.lastSessionSets(groups, forSlot: 0).map(\.weight), [50])
-        // No prior sets on the selected machine anywhere → the newest session
-        // unfiltered (first session on this machine).
+        // A new machine starts with a fresh baseline.
         let untagged = [HistoricSetGroup(id: UUID(), date: .now,
                                          sets: [set(order: 0, weight: 50)])]
-        XCTAssertEqual(m.lastSessionSets(untagged, forSlot: 0).map(\.weight), [50])
-        // Untagged slot → the newest session, unfiltered but still one session.
+        XCTAssertTrue(m.lastSessionSets(untagged, forSlot: 0).isEmpty)
+        // An untagged slot reads only other untagged sets.
         m.selectMachine(nil, forExercise: 0)
-        XCTAssertEqual(m.lastSessionSets(groups, forSlot: 0).map(\.weight), [80])
+        XCTAssertTrue(m.lastSessionSets(groups, forSlot: 0).isEmpty)
     }
 
     func testRenameMachineTrimsAndUpdatesTheCache() async {

@@ -51,7 +51,7 @@ final class WorkoutLiveActivityController: SkipRestTarget {
     /// `.active`, updates it on every push, and ends it when the session ends
     /// (`endWorkout` → not active) or finishes (`.summary`).
     func sync() {
-        guard model.isActive else {
+        guard model.isActive, model.belongsToCurrentAccount else {
             if handle.isRunning { handle.end() }
             return
         }
@@ -69,12 +69,14 @@ final class WorkoutLiveActivityController: SkipRestTarget {
     /// Rest adjust delegates to the engine (which clamps remaining ≥ 0, no upper
     /// clamp) then re-pushes the new end timestamp.
     func adjustRest(by delta: TimeInterval, now: Date = .now) {
+        guard model.belongsToCurrentAccount else { sync(); return }
         model.adjustRest(delta, now: now)
         sync()
     }
 
     /// SkipRestTarget — the Live Activity "Skip rest" button routes here.
     func afterRest() {
+        guard model.belongsToCurrentAccount else { sync(); return }
         model.afterRest()
         sync()
     }

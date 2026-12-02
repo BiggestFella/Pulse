@@ -32,6 +32,11 @@ struct ActiveWorkoutFlowView: View {
             Group {
                 switch sheet {
                 case .swap:    SwapSheet(model: model)
+                case .add:     SwapSheet(model: model, adding: true)
+                case .editLog:
+                    LoggedSetEditor(sets: { model.performedSets }, knownExercises: { model.receiptExercises },
+                                    machineName: model.receiptMachineName, units: model.units, catalog: model.correctionCatalog,
+                                    machines: model.correctionMachines, save: model.correctSet)
                 case .history: HistorySheet(model: model)
                 case .jump:    JumpSheet(model: model)
                 case .machine: MachinePickerSheet(model: model)
@@ -41,7 +46,7 @@ struct ActiveWorkoutFlowView: View {
             // rounded shell), so it takes the large detent with no system
             // indicator and a corner radius matching the picker's clipped shell;
             // History / Jump keep the lighter medium-or-large treatment.
-            .presentationDetents(sheet == .swap ? [.large] : [.medium, .large])
+            .presentationDetents(sheet == .swap || sheet == .add || sheet == .editLog ? [.large] : [.medium, .large])
             .presentationDragIndicator(sheet == .swap ? .hidden : .automatic)
             .presentationCornerRadius(sheet == .swap ? theme.radiusSheet : 26)
         }
@@ -82,6 +87,8 @@ struct ActiveWorkoutFlowView: View {
         // so the watch/Live Activity targets upgrade from the last-weight
         // fallback to the suggested load (BAK-229).
         .onChange(of: model.currentSuggestion) { liveActivity?.sync(); watchBridge?.sync() }
+        .onChange(of: model.targetLoaded) { watchBridge?.sync() }
+        .onChange(of: model.watchTargetID) { watchBridge?.sync() }
         .onChange(of: theme.palette) { liveActivity?.sync() }
         // Session ended/abandoned: AppShell removes this takeover view while the
         // controller is still alive; isActive is false by now, so it ends the

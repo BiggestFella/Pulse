@@ -24,6 +24,7 @@ both, plus the extra blockers noted below. See `AGENTS.md` for the working proce
 | BAK-17 | History + session detail | 7, 6 | [spec](specs/2026-05-31-history-session-detail-spec.md) | [plan](plans/2026-05-31-history-session-detail-plan.md) |
 | BAK-18 | Builders (workout/routine/folder) | 7, 6, 10 | [spec](specs/2026-05-31-builders-spec.md) | [plan](plans/2026-05-31-builders-plan.md) |
 | BAK-20 | Live Activity (lock screen / Dynamic Island) | 7, 6, 14 | [spec](specs/2026-05-31-live-activity-spec.md) | [plan](plans/2026-05-31-live-activity-plan.md) |
+| BAK-345 through BAK-350 | Workout machines, performed variations, session editing, quick logging, rolling schedules and set-coverage trial | All six can begin on current main | [spec](specs/2026-12-02-flexible-workouts-spec.md) | [plan](plans/2026-12-02-flexible-workouts-plan.md) |
 | BAK-8 | Auth & onboarding | — | [spec](specs/2026-05-31-auth-onboarding-spec.md) | **PARKED — needs brainstorm** |
 | BAK-19 | Widgets (WidgetKit) | 7, 6 | [spec](specs/2026-05-31-widgets-spec.md) | **PARKED — needs brainstorm** |
 

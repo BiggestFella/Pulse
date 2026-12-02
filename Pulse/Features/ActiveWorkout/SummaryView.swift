@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SummaryView: View {
     let model: ActiveWorkoutModel
+    @State private var countShortenedSession = false
     @Environment(Theme.self) private var theme
 
     var body: some View {
@@ -23,14 +24,25 @@ struct SummaryView: View {
                 statBox("PR", value: "+\(s.prCount)", sub: "this session", accent: true)
             }
 
+            if model.rotationWorkoutIDs.contains(model.workout.id),
+               !model.loggedSets.isEmpty, model.loggedSets.count < model.steps.count {
+                Toggle("Count shortened workout in rotation", isOn: Binding(
+                    get: { model.finalizedRotationChoice ?? countShortenedSession },
+                    set: { countShortenedSession = $0 }))
+                    .pulseStyle(.rowName)
+                    .foregroundStyle(theme.ink)
+                    .disabled(model.saveState != .idle)
+                    .accessibilityIdentifier("summary.countRotation")
+            }
+
             Text("LOG")
                 .pulseStyle(.monoBody).foregroundStyle(theme.inkSoft)
             ScrollView {
                 VStack(spacing: 6) {
-                    ForEach(model.logRows) { row in
+                    ForEach(Array(model.logRows.enumerated()), id: \.element.id) { index, row in
                         HStack {
-                            Text("\(row.id + 1)").font(.caption.bold()).foregroundStyle(theme.ink)
-                                .frame(width: 20, height: 20)
+                            Text("\(index + 1)").pulseStyle(.captionEmphasis).foregroundStyle(theme.ink)
+                                .frame(width: theme.spacing[6], height: theme.spacing[6])
                                 .background(theme.surface2, in: Circle())
                             VStack(alignment: .leading) {
                                 Text(row.name).font(.subheadline).foregroundStyle(theme.ink)
@@ -47,6 +59,12 @@ struct SummaryView: View {
                         .background(theme.surface, in: RoundedRectangle(cornerRadius: theme.radiusCard))
                     }
                 }
+            }
+
+            if model.outstandingStepCount > 0 && model.saveState == .idle {
+                Button("Resume outstanding work (\(model.outstandingStepCount) sets)") { model.resumeOutstanding() }
+                    .pulseStyle(.captionEmphasis)
+                    .accessibilityIdentifier("summary.resume")
             }
 
             // BAK-31: a failed save is visible and retryable — never silently dropped.
@@ -78,9 +96,9 @@ struct SummaryView: View {
             }
 
             HStack(spacing: 8) {
-                Button("Edit log") { }   // destination deferred per spec; inert v1
+                Button("Edit log") { model.activeSheet = .editLog }
                     .buttonStyle(PressableButtonStyle(variant: .secondary, size: .md))
-                    .disabled(model.saveState == .saving)
+                    .disabled(model.saveState != .idle || model.loggedSets.isEmpty)
                 Button(doneLabel) { Task { await save() } }
                     .buttonStyle(PressableButtonStyle(variant: .primary, size: .md))
                     .frame(maxWidth: .infinity)
@@ -108,7 +126,7 @@ struct SummaryView: View {
         switch model.saveState {
         case .failed:      await model.retrySave()
         case .pendingSync: model.endWorkout()
-        default:           await model.finishAndSave()
+        default:           await model.finishAndSave(countShortenedSession: countShortenedSession)
         }
     }
 

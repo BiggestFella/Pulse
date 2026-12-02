@@ -545,13 +545,13 @@ final class ActiveWorkoutModelTests: XCTestCase {
         func recentSetGroups(exerciseID: Exercise.ID) async throws -> [HistoricSetGroup] {
             [HistoricSetGroup(
                 id: UUID(), date: Date.now.addingTimeInterval(-2 * 86_400),
-                sets: [SessionSet(exerciseID: exerciseID, order: 5, reps: 12, weight: 60,
+                sets: [SessionSet(exerciseID: exerciseID, variationID: ActiveWorkoutSample.bench.variations.first?.id, order: 5, reps: 12, weight: 60,
                                   type: .working)]),
              HistoricSetGroup(
                 id: UUID(), date: Date.now.addingTimeInterval(-16 * 86_400),
-                sets: [SessionSet(exerciseID: exerciseID, order: 2, reps: 12, weight: 100,
+                sets: [SessionSet(exerciseID: exerciseID, variationID: ActiveWorkoutSample.bench.variations.first?.id, order: 2, reps: 12, weight: 100,
                                   type: .working),
-                       SessionSet(exerciseID: exerciseID, order: 3, reps: 10, weight: 90,
+                       SessionSet(exerciseID: exerciseID, variationID: ActiveWorkoutSample.bench.variations.first?.id, order: 3, reps: 10, weight: 90,
                                   type: .working)])]
         }
     }
@@ -581,10 +581,10 @@ final class ActiveWorkoutModelTests: XCTestCase {
         let m = started()
         let lastSession = m.lastSessionSets(
             [HistoricSetGroup(id: UUID(), date: .now.addingTimeInterval(-86_400),
-                              sets: [SessionSet(exerciseID: ActiveWorkoutSample.bench.id,
+                              sets: [SessionSet(exerciseID: ActiveWorkoutSample.bench.id, variationID: ActiveWorkoutSample.bench.variations.first?.id,
                                                 order: 5, reps: 12, weight: 60, type: .working)]),
              HistoricSetGroup(id: UUID(), date: .now.addingTimeInterval(-8 * 86_400),
-                              sets: [SessionSet(exerciseID: ActiveWorkoutSample.bench.id,
+                              sets: [SessionSet(exerciseID: ActiveWorkoutSample.bench.id, variationID: ActiveWorkoutSample.bench.variations.first?.id,
                                                 order: 2, reps: 8, weight: 100, type: .working)])],
             forSlot: 0)
         XCTAssertEqual(lastSession.map(\.weight), [60])
@@ -674,7 +674,7 @@ final class ActiveWorkoutModelTests: XCTestCase {
     func testSuggestionBeatsPlannedTarget() async throws {
         let m = ActiveWorkoutModel(
             exerciseRepo: MockSwapAlternativesRepository(),
-            historyRepo: MetTargetHistoryRepository(),
+            historyRepo: MetTargetHistoryRepository(variationID: nil),
             sessionWriter: MockSessionWriter(),
             autoProgress: true)
         m.startWorkout(plannedWorkout([SetSpec(reps: 15, rir: 3, type: .warmup),

@@ -712,6 +712,8 @@ declare
   curated_ex uuid;
   b_ex uuid := current_setting('smoke.b_exercise')::uuid;   -- B's private custom exercise
   a_machine uuid;
+  corrected_set uuid := gen_random_uuid();
+  missing_set uuid := gen_random_uuid();
 begin
   -- Deterministic pick (ORDER BY, not a bare LIMIT) so the fixture is stable.
   select id into curated_ex from exercises where user_id is null order by id limit 1;
@@ -725,6 +727,12 @@ begin
     returning id into a_machine;
   perform set_config('smoke.a_machine', a_machine::text, true);
   perform set_config('smoke.machines_curated_ex', curated_ex::text, true);
+
+  -- BAK-345: preference changes leave the usage history untouched.
+  perform public.prefer_machine(a_machine, curated_ex);
+  if not exists (select 1 from machines where id = a_machine and preferred_at is not null) then
+    raise exception 'A could not choose their own preferred machine';
+  end if;
 
   -- A must not mint a machine owned by B.
   begin
@@ -756,8 +764,20 @@ begin
 
   -- Happy path for the 0023 session_sets clause: tagging your own set with
   -- your own machine works.
-  insert into session_sets (session_id, exercise_id, machine_id, reps, weight, type, "order")
-    values ('aaaaaaaa-0000-0000-0000-0000000000c0', curated_ex, a_machine, 10, 50, 'working', 0);
+  insert into session_sets (id, session_id, exercise_id, machine_id, reps, weight, type, "order")
+    values (corrected_set, 'aaaaaaaa-0000-0000-0000-0000000000c0', curated_ex, a_machine, 10, 50, 'working', 0);
+
+  -- Replay the original buffered finish after a successful correction and a
+  -- lost acknowledgement. The missing child arrives and the correction wins.
+  update session_sets set reps = 7, weight = 45 where id = corrected_set;
+  insert into session_sets (id, session_id, exercise_id, machine_id, reps, weight, type, "order")
+    values (corrected_set, 'aaaaaaaa-0000-0000-0000-0000000000c0', curated_ex, a_machine, 10, 50, 'working', 0),
+           (missing_set, 'aaaaaaaa-0000-0000-0000-0000000000c0', curated_ex, a_machine, 8, 40, 'working', 1)
+    on conflict (id) do nothing;
+  if not exists (select 1 from session_sets where id = corrected_set and reps = 7 and weight = 45)
+     or not exists (select 1 from session_sets where id = missing_set and reps = 8 and weight = 40) then
+    raise exception 'Buffered finish lost a correction or a missing set';
+  end if;
 
   -- A must not tag a set logged for a DIFFERENT exercise with this machine —
   -- the composite (machine_id, exercise_id) FK (0023). RLS passes (A owns the
@@ -800,6 +820,13 @@ begin
   exception when insufficient_privilege then null; -- expected
   end;
 
+  begin
+    perform public.prefer_machine(a_machine, curated_ex);
+    raise exception 'RLS hole: B preferred another user''s machine';
+  exception when raise_exception then
+    if sqlerrm <> 'Machine unavailable' then raise; end if;
+  end;
+
   -- B defacing A's machine matches zero visible rows. Wrapped like every other
   -- mutation assertion in this file: a policy variant that *rejects* rather than
   -- silently no-ops must still fail with a named assertion, not a raw 42501.
@@ -824,6 +851,68 @@ begin
   end if;
 end $$;
 
+-- A lasting change preserves the slot and its reps and clears incompatible loads.
+do $$
+declare
+  workout uuid := 'aaaaaaaa-0000-0000-0000-0000000000b0';
+  curl uuid := 'a2ed8c67-645e-5a50-a6fd-9017525ffdf5';
+  seated uuid := '5c41a9c9-aff0-56af-a6d5-5192a9814c4d';
+  lying uuid := '67137172-4eb2-43c7-ad18-49443c292956';
+  slot_id uuid := gen_random_uuid();
+  spec_id uuid := gen_random_uuid();
+begin
+  insert into workout_exercises(id, workout_id, exercise_id, variation_id, "order")
+    values (slot_id, workout, curl, seated, 32);
+  insert into set_specs(id, workout_exercise_id, reps, rir, type, "order", weight)
+    values (spec_id, slot_id, 12, 2, 'working', 0, 62);
+  perform public.set_usual_workout_position(workout, slot_id, curl, lying);
+  if not exists (select 1 from set_specs where id = spec_id and reps = 12 and weight is null)
+      or not exists (select 1 from workout_exercises where id = slot_id and variation_id = lying) then
+    raise exception 'The changed position inherited an incompatible load or lost the prescription';
+  end if;
+  update set_specs set weight = 31 where id = spec_id;
+  perform public.set_usual_workout_position(workout, slot_id, curl, lying);
+  if not exists (select 1 from set_specs where id = spec_id and weight = 31) then
+    raise exception 'The same position lost its prescribed load';
+  end if;
+  perform set_config('request.jwt.claims','{"sub":"bbbbbbbb-0000-0000-0000-000000000001","role":"authenticated"}',true);
+  begin
+    perform public.set_usual_workout_position(workout, slot_id, curl, seated);
+    raise exception 'Another account changed a workout position';
+  exception when no_data_found then null;
+  end;
+  perform set_config('request.jwt.claims','{"sub":"aaaaaaaa-0000-0000-0000-000000000001","role":"authenticated"}',true);
+end $$;
+
+-- A real curl swap, a personal target and an experimental response belong to A.
+insert into position_pairs (user_id, exercise_id, first_id, second_id) values
+  (auth.uid(), 'a2ed8c67-645e-5a50-a6fd-9017525ffdf5',
+   '5c41a9c9-aff0-56af-a6d5-5192a9814c4d', '67137172-4eb2-43c7-ad18-49443c292956');
+insert into muscle_coverage_preferences values (auth.uid(), '{"targets":{"Hamstrings":8}}');
+insert into muscle_coverage_responses values
+  ('aaaaaaaa-0000-0000-0000-0000000000f0', auth.uid(), now(), '{"decision":"dismissed"}');
+update sessions set ended_at = now(), workout_name = 'Lower A' where id = 'aaaaaaaa-0000-0000-0000-0000000000c0';
+insert into session_sets (id, session_id, exercise_id, variation_id, reps, weight, type, "order")
+values ('aaaaaaaa-0000-0000-0000-000000000041', 'aaaaaaaa-0000-0000-0000-0000000000c0',
+        'a2ed8c67-645e-5a50-a6fd-9017525ffdf5', '67137172-4eb2-43c7-ad18-49443c292956', 8, 30, 'working', 41);
+do $$ begin
+  if not exists (select 1 from last_position_performance('a2ed8c67-645e-5a50-a6fd-9017525ffdf5',
+      '5c41a9c9-aff0-56af-a6d5-5192a9814c4d', '67137172-4eb2-43c7-ad18-49443c292956')
+      where workout_name = 'Lower A' and variation_id = '67137172-4eb2-43c7-ad18-49443c292956'
+        and session_id = 'aaaaaaaa-0000-0000-0000-0000000000c0'
+        and set_id = 'aaaaaaaa-0000-0000-0000-000000000041' and set_order = 41) then
+    raise exception 'Missing performed lying curl';
+  end if;
+  perform set_config('request.jwt.claims','{"sub":"bbbbbbbb-0000-0000-0000-000000000001","role":"authenticated"}',true);
+  if exists (select 1 from position_pairs) or exists (select 1 from muscle_coverage_preferences)
+      or exists (select 1 from muscle_coverage_responses)
+      or exists (select 1 from last_position_performance('a2ed8c67-645e-5a50-a6fd-9017525ffdf5',
+      '5c41a9c9-aff0-56af-a6d5-5192a9814c4d', '67137172-4eb2-43c7-ad18-49443c292956')) then
+    raise exception 'Another account can read rotation or coverage data';
+  end if;
+  perform set_config('request.jwt.claims','{"sub":"aaaaaaaa-0000-0000-0000-000000000001","role":"authenticated"}',true);
+end $$;
+
 -- ── The cascade (last: it destroys fixtures) ─────────────────────────────────
 -- `variations.exercise_id` is ON DELETE CASCADE and the cascade runs as table
 -- owner, bypassing RLS. Deleting an exercise you own must therefore take your
@@ -846,6 +935,26 @@ begin
   end if;
   if (select count(*) from variations where user_id is null) <> curated_before then
     raise exception 'cascade leak: deleting an owned exercise destroyed curated variations';
+  end if;
+end $$;
+
+-- A can round-trip ordered slots (including repeats), B sees only B's configuration.
+set local role authenticated;
+do $$ begin
+  perform set_config('request.jwt.claims',
+    '{"sub":"aaaaaaaa-0000-0000-0000-000000000001","role":"authenticated"}', true);
+end $$;
+insert into rolling_cycles(user_id, workout_ids, rest_weekdays, started_at)
+values (auth.uid(), array['aaaaaaaa-0000-0000-0000-0000000000b0'::uuid,
+                          'aaaaaaaa-0000-0000-0000-0000000000b0'::uuid], array[7], now());
+do $$ begin
+  if (select cardinality(workout_ids) from rolling_cycles where user_id = auth.uid()) is distinct from 2 then
+    raise exception 'Rolling cycle did not preserve repeated slots';
+  end if;
+  perform set_config('request.jwt.claims',
+    '{"sub":"bbbbbbbb-0000-0000-0000-000000000001","role":"authenticated"}', true);
+  if exists(select 1 from rolling_cycles) then
+    raise exception 'A rolling cycle was visible outside its owner account';
   end if;
 end $$;
 

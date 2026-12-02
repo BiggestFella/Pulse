@@ -8,10 +8,14 @@ protocol SessionRepository {
     /// when known.
     func startSession(workoutID: Workout.ID, workoutName: String?, at: Date) async throws -> WorkoutSession
     func appendSet(_ set: SessionSet, to sessionID: WorkoutSession.ID) async throws
+    func correctSet(_ set: SessionSet, in sessionID: WorkoutSession.ID) async throws
     func finishSession(id: WorkoutSession.ID, endedAt: Date) async throws -> WorkoutSession
     func fetchSessions(limit: Int?) async throws -> [WorkoutSession]
     func fetchSession(id: WorkoutSession.ID) async throws -> WorkoutSession?
+    func fetchSession(containingSet id: SessionSet.ID) async throws -> WorkoutSession?
     func lastSessions(forExercise: Exercise.ID, limit: Int) async throws -> [WorkoutSession]
+    func latestWorkingGroup(for setup: WorkoutSetup) async throws -> HistoricSetGroup?
+    func tagUntaggedSet(_ setID: UUID, sessionID: UUID, exerciseID: UUID, machine: Machine) async throws
     func deleteSession(id: WorkoutSession.ID) async throws
 }
 

@@ -219,6 +219,9 @@ final class ActiveWorkoutFlowTests: XCTestCase {
         XCTAssertTrue(header.waitForExistence(timeout: 5))
         XCTAssertTrue(historyRow(app, "history.set.0").waitForExistence(timeout: 5),
                       "the sheet should show history rows, not the empty state")
+        let earlier = app.buttons["Show earlier sessions"]
+        XCTAssertTrue(earlier.waitForExistence(timeout: 5))
+        earlier.tap()
         // The bug itself: 30 rows used to push the header out of the sheet.
         XCTAssertTrue(header.isHittable, "the header should stay on screen under a long history")
         XCTAssertTrue(historyRow(app, "history.set.0").isHittable,
@@ -297,6 +300,30 @@ final class ActiveWorkoutFlowTests: XCTestCase {
                       "history row should carry its machine tag, got: \(firstRow.label)")
     }
 
+    func testSwitchToBackupThenAddAFirstSetBaseline() {
+        let app = launch()
+        startAndBegin(app)
+        let machine = app.buttons["active.machineChip"]
+        machine.tap()
+        app.buttons["machine.row.Machine B"].tap()
+        XCTAssertTrue(app.staticTexts["active.loadConvention"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["active.loadConvention"].label.contains("per hand"))
+        XCTAssertTrue(app.staticTexts["active.targetHistory"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["active.targetHistory"].label.contains("19 kg"))
+        machine.tap()
+        app.buttons["machine.add"].tap()
+        let name = app.textFields["machine.addField"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.tap()
+        name.typeText("Upstairs press")
+        app.buttons["machine.addButton"].tap()
+        XCTAssertTrue(app.staticTexts["active.firstBaseline"].waitForExistence(timeout: 5))
+        XCTAssertTrue(machine.label.contains("Upstairs press"))
+        XCTAssertEqual(app.staticTexts["active.stepper.weight.value"].label, "0 kg")
+        app.buttons["active.log"].tap()
+        XCTAssertTrue(app.buttons["rest.skip"].waitForExistence(timeout: 5))
+    }
+
     // AC7 / AC8 — logging a non-superset set shows rest; chips adjust; skip → active.
     func testRestAppearsAndChipsAdjust() {
         let app = launch()
@@ -359,5 +386,42 @@ final class ActiveWorkoutFlowTests: XCTestCase {
         app.buttons["picker-row-Back Squat"].tap()         // 0 variations → confirms immediately
         XCTAssertTrue(app.staticTexts["active.exerciseName"].waitForExistence(timeout: 3))
         XCTAssertEqual(app.staticTexts["active.exerciseName"].label, "Back Squat.")
+    }
+}
+
+extension ActiveWorkoutFlowTests {
+    func testQuickLogCorrectionAndEarlyFinish() {
+        let app = launch()
+        startAndBegin(app)
+        app.buttons["active.quick.1"].tap()
+        XCTAssertTrue(app.buttons["rest.edit"].waitForExistence(timeout: 5))
+        app.buttons["rest.edit"].tap()
+        app.buttons["loggedSet.0"].tap()
+        let field = app.textFields["correction.reps"]
+        field.tap(withNumberOfTaps: 3, numberOfTouches: 1)
+        field.typeText("9")
+        XCTAssertEqual(field.value as? String, "9")
+        app.buttons["correction.save"].tap()
+        let corrected = expectation(for: NSPredicate(format: "label CONTAINS '9 reps'"),
+                                    evaluatedWith: app.buttons["loggedSet.0"])
+        wait(for: [corrected], timeout: 5)
+        app.buttons["loggedSets.done"].tap()
+        app.buttons["rest.finishEarly"].tap()
+        XCTAssertTrue(app.buttons["summary.resume"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["summary.done"].exists)
+        app.buttons["summary.resume"].tap()
+        XCTAssertTrue(app.buttons["active.log"].waitForExistence(timeout: 5))
+        let original = app.staticTexts["active.exerciseName"].label
+        app.buttons["active.chip.jump"].tap()
+        app.buttons["jump.defer"].tap()
+        XCTAssertNotEqual(app.staticTexts["active.exerciseName"].label, original)
+        app.buttons["active.chip.jump"].tap()
+        app.buttons["jump.add"].tap()
+        let movement = app.buttons["picker-row-Back Squat"]
+        XCTAssertTrue(movement.waitForExistence(timeout: 5))
+        movement.tap()
+        app.buttons["picker-confirm"].tap()
+        XCTAssertTrue(app.staticTexts["active.exerciseName"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["active.exerciseName"].label.contains("Back Squat"))
     }
 }

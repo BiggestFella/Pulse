@@ -153,6 +153,167 @@ final class BufferedSessionWriterTests: XCTestCase {
         XCTAssertNil(w.lastFlushError)            // cleared once the quarantine drains
     }
 
+    func testAccountChangesHideQueuesAndStopAnInFlightReplay() async throws {
+        let alice = UUID(), bob = UUID()
+        var signedIn: UUID? = alice
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store = PendingSessionStore(directory: dir, account: { signedIn })
+        let first = session(), second = session(), quarantined = session()
+        store.enqueue(first)
+        store.enqueue(second)
+        store.enqueue(quarantined)
+        store.quarantine(id: quarantined.id)
+        let remote = MockSessionWriter()
+        remote.onSave = { _ in signedIn = bob }
+        let writer = BufferedSessionWriter(wrapping: remote, store: store,
+                                           monitor: MockConnectivityMonitor(isOnline: true))
+        await writer.flushPending()
+        XCTAssertEqual(remote.saved.map(\.id), [first.id])
+        XCTAssertEqual(store.pendingCount, 0)
+        XCTAssertEqual(store.quarantinedCount, 0)
+        await writer.retryQuarantined()
+        XCTAssertEqual(remote.saved.count, 1)
+        signedIn = nil
+        do { try await writer.save(session()); XCTFail("Signed-out save must require sign-in") }
+        catch { }
+        XCTAssertTrue(store.all().isEmpty)
+        signedIn = alice
+        XCTAssertTrue(store.all().contains { $0.id == second.id })
+        XCTAssertEqual(store.quarantined.map(\.id), [quarantined.id])
+        XCTAssertEqual(PendingSessionStore(directory: dir, account: { alice }).all(), store.all())
+    }
+
+    func testReplayRefusesAChangedServerPrincipal() async {
+        let alice = UUID(), bob = UUID()
+        let store = PendingSessionStore(directory: FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString), account: { alice })
+        let writer = BufferedSessionWriter(wrapping: PrincipalCheckingWriter(authenticatedID: bob),
+            store: store, monitor: MockConnectivityMonitor(isOnline: true))
+        let saved = session()
+        store.enqueue(saved)
+        await writer.flushPending()
+        XCTAssertEqual(store.all().map(\.id), [saved.id])
+        XCTAssertTrue(store.quarantined.isEmpty)
+    }
+
+    private struct PrincipalCheckingWriter: SessionWriter {
+        let authenticatedID: UUID
+        func save(_ session: WorkoutSession) async throws {
+            try BufferedSessionAccount.validate(authenticatedID)
+        }
+    }
+
+    func testLegacyOwnershipProofIsDiscardedOnSignOut() async {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let legacy = PendingSessionStore(directory: dir)
+        let saved = session()
+        legacy.enqueue(saved)
+        let alice = UUID()
+        var signedIn: UUID? = alice
+        let scoped = PendingSessionStore(directory: dir, account: { signedIn }, ownsLegacySession: { _, _ in
+            signedIn = nil
+            return true
+        })
+        await scoped.migrateLegacySessions()
+        signedIn = alice
+        XCTAssertTrue(scoped.isEmpty)
+        XCTAssertEqual(PendingSessionStore(directory: dir).all().map(\.id), [saved.id])
+    }
+
+    func testLegacySessionsMigrateOnlyWithProofAndRetainQuarantine() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let legacy = PendingSessionStore(directory: dir)
+        let owned = session(), unknown = session(), bad = session()
+        legacy.enqueue(owned)
+        legacy.enqueue(unknown)
+        legacy.enqueue(bad)
+        legacy.quarantine(id: bad.id)
+        let alice = UUID(), bob = UUID()
+        var signedIn: UUID? = alice
+        let scoped = PendingSessionStore(directory: dir, account: { signedIn },
+            ownsLegacySession: { candidate, owner in
+                owner == alice && [owned.id, bad.id].contains(candidate.id)
+            })
+        XCTAssertTrue(scoped.isEmpty)
+        await scoped.migrateLegacySessions()
+        XCTAssertEqual(scoped.all().map(\.id), [owned.id])
+        XCTAssertEqual(scoped.quarantined.map(\.id), [bad.id])
+        scoped.remove(id: owned.id)
+        await scoped.migrateLegacySessions()
+        XCTAssertTrue(scoped.isEmpty)
+        signedIn = bob
+        await scoped.migrateLegacySessions()
+        XCTAssertTrue(scoped.isEmpty)
+        XCTAssertTrue(scoped.quarantined.isEmpty)
+        XCTAssertEqual(PendingSessionStore(directory: dir).all().map(\.id), [unknown.id])
+    }
+
+    func testOfflineSaveCannotAcknowledgeAnUnwritableQueue() async throws {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data().write(to: path)
+        let remote = MockSessionWriter()
+        remote.failAlways = URLError(.notConnectedToInternet)
+        let writer = BufferedSessionWriter(wrapping: remote, store: PendingSessionStore(directory: path),
+                                           monitor: MockConnectivityMonitor(isOnline: false))
+        do { try await writer.save(session()); XCTFail("No durable queue was available") }
+        catch { XCTAssertFalse(SaveClassification.isOffline(error)) }
+        XCTAssertEqual(remote.attempts, 0)
+    }
+
+    func testFinishAndSimultaneousFlushSendTheSessionOnce() async throws {
+        let remote = PausedWriter()
+        let store = makeStore()
+        let writer = BufferedSessionWriter(wrapping: remote, store: store,
+                                           monitor: MockConnectivityMonitor(isOnline: true))
+        let saved = session()
+        let first = Task { try await writer.save(saved) }
+        while remote.waiters.isEmpty { await Task.yield() }
+        let flush = Task { await writer.flushPending() }
+        try await Task.sleep(nanoseconds: 50_000_000)
+        let waiters = remote.waiters
+        for waiter in waiters { waiter.resume() }
+        try await first.value
+        await flush.value
+        XCTAssertEqual(remote.waiters.count, 1)
+        XCTAssertTrue(store.isEmpty)
+        XCTAssertEqual(store.quarantinedCount, 0)
+    }
+
+    func testFlushSkipsLaterRecordAlreadySavedWhileFirstWasSuspended() async throws {
+        let a = session(), b = session()
+        let remote = DelayOneWriter(delayed: a.id)
+        let store = makeStore()
+        store.enqueue(a)
+        store.enqueue(b)
+        let writer = BufferedSessionWriter(wrapping: remote, store: store,
+                                           monitor: MockConnectivityMonitor(isOnline: true))
+        let flush = Task { await writer.flushPending() }
+        while remote.firstWaiter == nil { await Task.yield() }
+        try await writer.save(b)
+        remote.firstWaiter?.resume()
+        await flush.value
+        XCTAssertEqual(remote.attempted, [a.id, b.id])
+        XCTAssertTrue(store.isEmpty)
+    }
+
+    private final class DelayOneWriter: SessionWriter {
+        let delayed: UUID
+        var firstWaiter: CheckedContinuation<Void, Never>?
+        var attempted: [UUID] = []
+        init(delayed: UUID) { self.delayed = delayed }
+        func save(_ session: WorkoutSession) async throws {
+            attempted.append(session.id)
+            if session.id == delayed { await withCheckedContinuation { firstWaiter = $0 } }
+        }
+    }
+
+    private final class PausedWriter: SessionWriter {
+        var waiters: [CheckedContinuation<Void, Never>] = []
+        func save(_ session: WorkoutSession) async throws {
+            await withCheckedContinuation { waiters.append($0) }
+        }
+    }
+
     private struct HardError: Error {}
 
     /// Fails permanently for a chosen set of session ids — the "poisoned entry"

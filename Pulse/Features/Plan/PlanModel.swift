@@ -41,6 +41,11 @@ final class PlanModel {
     /// Wired by the app shell to launch the active workout flow (BAK-14).
     var onStartWorkout: () -> Void = {}
 
+    private let rollingCycles: (any RollingCycleRepository)?
+    private let sessions: (any SessionRepository)?
+    private let bufferedSessions: () -> [WorkoutSession]
+    private var cycle: RollingCycle?
+    private var history: [WorkoutSession] = []
     private let scheduleRepo: any ScheduleRepository
     private let workoutRepo: any WorkoutRepository
     private let calendar: Calendar
@@ -49,8 +54,14 @@ final class PlanModel {
 
     init(schedule: any ScheduleRepository,
          workouts: any WorkoutRepository,
+         rollingCycles: (any RollingCycleRepository)? = nil,
+         sessions: (any SessionRepository)? = nil,
+         bufferedSessions: @escaping () -> [WorkoutSession] = { [] },
          calendar: Calendar = .current,
          now: Date = Date()) {
+        self.rollingCycles = rollingCycles
+        self.sessions = sessions
+        self.bufferedSessions = bufferedSessions
         self.scheduleRepo = schedule
         self.workoutRepo = workouts
         var cal = calendar
@@ -64,6 +75,9 @@ final class PlanModel {
         loadState = .loading
         do {
             let workouts = try await workoutRepo.fetchWorkouts()
+            cycle = try await rollingCycles?.load()
+            let synced = cycle == nil ? [] : try await sessions?.fetchSessions(limit: nil) ?? []
+            history = WorkoutSession.mergingBuffered(bufferedSessions(), into: synced)
             workoutNames = Dictionary(workouts.map { ($0.id, $0.name) },
                                       uniquingKeysWith: { lhs, _ in lhs })
             savedWorkouts = workouts.map {
@@ -91,7 +105,8 @@ final class PlanModel {
         var map: [Date: ScheduledDay] = [:]
         for date in dates {
             let plan = ScheduleResolver.plan(for: date, entry: entries[date],
-                                             workouts: workouts, calendar: calendar)
+                                             workouts: workouts, calendar: calendar, cycle: cycle,
+                                             sessions: history, today: now)
             map[date] = mapDay(date: date, plan: plan)
         }
         scheduleByDate = map
@@ -123,7 +138,8 @@ final class PlanModel {
             let day = calendar.component(.day, from: date)
             let isToday = offset == 0
             let plan = ScheduleResolver.plan(for: date, entry: entries[date],
-                                             workouts: workouts, calendar: calendar)
+                                             workouts: workouts, calendar: calendar, cycle: cycle,
+                                             sessions: history, today: now)
             // Keep the canonical schedule covering the agenda window too, so
             // sheet lookups on next-month days resolve correctly (BAK-210).
             scheduleByDate[date] = mapDay(date: date, plan: plan)
@@ -235,7 +251,8 @@ final class PlanModel {
             let entry = try await scheduleRepo.plan(for: key)
             let workouts = try await workoutRepo.fetchWorkouts()
             let resolved = ScheduleResolver.plan(for: key, entry: entry,
-                                                 workouts: workouts, calendar: calendar)
+                                                 workouts: workouts, calendar: calendar, cycle: cycle,
+                                                 sessions: history, today: now)
             scheduleByDate[key] = mapDay(date: key, plan: resolved)
             recomputeSummary()
             try await buildAgenda()

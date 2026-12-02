@@ -57,6 +57,10 @@ struct TodaySnapshot: Equatable {
     let today: TodayWorkoutCard?   // nil on a rest / no-workout day
     let week: [WeekDayCell]        // always exactly 7
     let yesterday: SessionRecap?   // nil when there is no prior session
+    var availableWorkouts: [Workout] = []
+    var cycle: RollingCycle? = nil
+    var planExplanation: String? = nil
+    var doneToday = false
 }
 
 /// Deterministic fixtures for SwiftUI previews. Production composes the real

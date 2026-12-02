@@ -59,30 +59,83 @@ struct MockSwapAlternativesRepository: SwapCatalogProviding {
     }
 }
 
-struct MockHistoryRepository: HistoryRepository {
+actor MockHistoryRepository: HistoryRepository {
+    private let tagged: Bool
+    private let minimumRows: Int
+    private var groups: [Exercise.ID: [HistoricSetGroup]] = [:]
+    private let store: MockStore?
+    init(tagged: Bool = false, minimumRows: Int = 0, store: MockStore? = nil) {
+        self.store = store
+        self.tagged = tagged
+        self.minimumRows = minimumRows
+    }
+
     func recentSetGroups(exerciseID: Exercise.ID) async throws -> [HistoricSetGroup] {
-        // `order` values are realistic *global* step indices (production `logSet`
-        // stamps the workout-wide step index, not a per-exercise 0-based one), as
-        // if this exercise came mid-workout — nothing may compare them against a
-        // per-exercise set index (BAK-207). Two sessions so the History sheet's
-        // per-session date + tint grouping is exercisable under `-uiMock`
-        // (BAK-310); the flattened `recentSets` view reads exactly as before.
-        // EVERY set is tagged with MockMachineRepository's first machine so the
-        // last-used default and history tags are exercisable (BAK-311) while
-        // machine-scoped filtering stays a no-op under `-uiMock` — a partial
-        // tagging dropped the untagged 62.5 top set from the scoped slice and
-        // shifted seed weights every pre-existing UI test relies on (deep
-        // review, B1).
-        [HistoricSetGroup(
-            id: UUID(), date: Date.now.addingTimeInterval(-2 * 86_400),
-            sets: [SessionSet(exerciseID: exerciseID, order: 4, reps: 10, weight: 55, type: .working,
-                              machineID: MockMachineRepository.machineAID),
-                   SessionSet(exerciseID: exerciseID, order: 5, reps: 8,  weight: 60, type: .working,
-                              machineID: MockMachineRepository.machineAID)]),
-         HistoricSetGroup(
-            id: UUID(), date: Date.now.addingTimeInterval(-4 * 86_400),
-            sets: [SessionSet(exerciseID: exerciseID, order: 6, reps: 6,  weight: 62.5, type: .working,
-                              machineID: MockMachineRepository.machineAID)])]
+        if let cached = groups[exerciseID] { return cached }
+        let variation = ActiveWorkoutSample.workout.exercises.first { $0.exercise.id == exerciseID }?.variationID
+            ?? SampleData.exercises.first { $0.id == exerciseID }?.defaultVariationID
+        let a = tagged ? MockMachineRepository.fixtureID(for: exerciseID, backup: false) : nil
+        func set(_ order: Int, _ reps: Int, _ kg: Double, _ machine: UUID?) -> SessionSet {
+            SessionSet(exerciseID: exerciseID, variationID: variation, order: order,
+                       reps: reps, weight: kg, type: .working, machineID: machine)
+        }
+        var sample = [HistoricSetGroup(id: UUID(), date: .now.addingTimeInterval(-2 * 86_400),
+                                       sets: [set(4, 10, 55, a), set(5, 8, 60, a)]),
+                      HistoricSetGroup(id: UUID(), date: .now.addingTimeInterval(-4 * 86_400),
+                                       sets: [set(6, 6, 62.5, a)])]
+        if tagged {
+            var backup = set(4, 12, 19, MockMachineRepository.fixtureID(for: exerciseID, backup: true))
+            backup.loadConvention = .perHand
+            sample.append(HistoricSetGroup(id: UUID(), date: .now.addingTimeInterval(-8 * 86_400),
+                                           sets: [backup, set(5, 10, 28, nil)]))
+        }
+        let count = sample.reduce(0) { $0 + $1.sets.count }
+        var date = sample.last?.date ?? .now
+        for start in stride(from: count, to: minimumRows, by: 3) {
+            let sets = (start..<min(start + 3, minimumRows)).map { index in
+                set(index + 4, 12 - index % 6, 60 - Double(index % 5) * 2.5, nil)
+            }
+            date = date.addingTimeInterval(-2 * 86_400)
+            sample.append(HistoricSetGroup(id: UUID(), date: date, sets: sets))
+        }
+        groups[exerciseID] = sample
+        return sample
+    }
+
+    func tagUntaggedSet(_ setID: UUID, sessionID: UUID, exerciseID: UUID, machine: Machine) async throws {
+        let history = try await recentSetGroups(exerciseID: exerciseID)
+        guard machine.exerciseID == exerciseID, machine.archivedAt == nil,
+              history.first(where: { $0.id == sessionID })?.sets.contains(where: {
+                  $0.id == setID && $0.machineID == nil
+              }) == true else { throw RepositoryError.notFound }
+        if let store {
+            try await MainActor.run {
+                // Generated history fixtures have no backing session. Real mock
+                // sessions share the same guard as the database update.
+                guard let s = store.sessions.firstIndex(where: { $0.id == sessionID }) else { return }
+                guard let index = store.sessions[s].sets.firstIndex(where: {
+                    $0.id == setID && $0.exerciseID == exerciseID && $0.machineID == nil
+                }) else { throw RepositoryError.notFound }
+                store.sessions[s].sets[index].machineID = machine.id
+                store.sessions[s].sets[index].loadConvention = machine.convention
+            }
+        }
+        // Re-read after crossing actors; another tag may already have won.
+        guard var current = groups[exerciseID], let group = current.firstIndex(where: { $0.id == sessionID }),
+              let index = current[group].sets.firstIndex(where: { $0.id == setID && $0.machineID == nil })
+        else { throw RepositoryError.notFound }
+        current[group].sets[index].machineID = machine.id
+        current[group].sets[index].loadConvention = machine.convention
+        groups[exerciseID] = current
+    }
+
+    func record(_ session: WorkoutSession) async throws {
+        for exercise in Array(groups.keys) { groups[exercise]?.removeAll { $0.id == session.id } }
+        for (exerciseID, sets) in Dictionary(grouping: session.sets, by: \.exerciseID) {
+            var history = try await recentSetGroups(exerciseID: exerciseID)
+            history.insert(HistoricSetGroup(id: session.id, date: session.startedAt, sets: sets), at: 0)
+            groups[exerciseID] = history
+        }
     }
 }
 
@@ -95,15 +148,22 @@ struct MockHistoryRepository: HistoryRepository {
 /// picker sheet persist for the session.
 @MainActor
 final class MockMachineRepository: MachineRepository {
-    static let machineAID = UUID(uuidString: "AAAAAAAA-0000-0000-0000-000000000001")!
-    static let machineBID = UUID(uuidString: "AAAAAAAA-0000-0000-0000-000000000002")!
+    nonisolated static func fixtureID(for exerciseID: UUID, backup: Bool) -> UUID {
+        var bytes = exerciseID.uuid
+        bytes.15 ^= backup ? 2 : 1
+        return UUID(uuid: bytes)
+    }
+
+    nonisolated static var machineAID: UUID { fixtureID(for: ActiveWorkoutSample.bench.id, backup: false) }
+    nonisolated static var machineBID: UUID { fixtureID(for: ActiveWorkoutSample.bench.id, backup: true) }
 
     private var added: [Exercise.ID: [Machine]] = [:]
     private var archived: Set<Machine.ID> = []
 
     func machines(forExercise exerciseID: Exercise.ID) async throws -> [Machine] {
-        let standard = [Machine(id: Self.machineAID, exerciseID: exerciseID, name: "Machine A"),
-                        Machine(id: Self.machineBID, exerciseID: exerciseID, name: "Machine B")]
+        let standard = [Machine(id: Self.fixtureID(for: exerciseID, backup: false), exerciseID: exerciseID, name: "Machine A", preferredAt: .distantPast),
+                        Machine(id: Self.fixtureID(for: exerciseID, backup: true), exerciseID: exerciseID, name: "Machine B", notes: "Cable stack",
+                                loadsKg: [11, 19, 31], convention: .perHand)]
         let extras = added[exerciseID] ?? []
         // A save whose id matches a standard machine is an override (rename),
         // not an extra row — ids must stay unique per exercise.
@@ -127,6 +187,14 @@ final class MockMachineRepository: MachineRepository {
         return machine
     }
 
+    func prefer(_ id: Machine.ID, for exerciseID: Exercise.ID) async throws {
+        let options = try await machines(forExercise: exerciseID)
+        guard var machine = options.first(where: { $0.id == id && $0.archivedAt == nil })
+        else { throw RepositoryError.notFound }
+        machine.preferredAt = .now
+        _ = try await saveMachine(machine)
+    }
+
     func archiveMachine(id: Machine.ID) async throws {
         archived.insert(id)
     }
@@ -143,41 +211,31 @@ struct LongHistoryRepository: HistoryRepository {
     /// the contract with `ActiveWorkoutFlowTests`.
     static let setCount = 30
 
+    private let backing = MockHistoryRepository(tagged: true, minimumRows: setCount)
+
     func recentSetGroups(exerciseID: Exercise.ID) async throws -> [HistoricSetGroup] {
-        // The leading sessions match MockHistoryRepository so progression
-        // suggestions and warmup seeding behave identically under either mock
-        // (positional slot matching only reads the first sets, BAK-207); the rest
-        // are older three-set sessions, descending in weight and receding two
-        // days per session, so the sheet's per-session dates/tints stay visible
-        // all the way down the scroll (BAK-310).
-        var groups = try await MockHistoryRepository().recentSetGroups(exerciseID: exerciseID)
-        let recentCount = groups.reduce(0) { $0 + $1.sets.count }
-        var date = groups.last?.date ?? .now
-        for start in stride(from: recentCount, to: Self.setCount, by: 3) {
-            let sets = (start..<min(start + 3, Self.setCount)).map { i in
-                SessionSet(exerciseID: exerciseID, order: 4 + i,
-                           reps: 12 - (i % 6), weight: 60 - Double(i % 5) * 2.5, type: .working)
-            }
-            date = date.addingTimeInterval(-2 * 86_400)
-            groups.append(HistoricSetGroup(id: UUID(), date: date, sets: sets))
-        }
-        return groups
+        try await backing.recentSetGroups(exerciseID: exerciseID)
+    }
+
+    func tagUntaggedSet(_ setID: UUID, sessionID: UUID, exerciseID: UUID, machine: Machine) async throws {
+        try await backing.tagUntaggedSet(setID, sessionID: sessionID, exerciseID: exerciseID, machine: machine)
     }
 }
 
 /// History where the most-recent session hit the working target at a known
 /// weight — used to assert `progressionSuggestion` bumps by the increment.
 struct MetTargetHistoryRepository: HistoryRepository {
+    var variationID: UUID? = ActiveWorkoutSample.bench.variations.first?.id
     func recentSetGroups(exerciseID: Exercise.ID) async throws -> [HistoricSetGroup] {
         // The first working slot is planned at 12 reps; "met" → 12 @ 60. `order`
         // carries realistic global step indices (see MockHistoryRepository) so
         // slot matching can only work positionally (BAK-207).
         [HistoricSetGroup(
             id: UUID(), date: Date.now.addingTimeInterval(-2 * 86_400),
-            sets: [SessionSet(exerciseID: exerciseID, order: 4, reps: 15, weight: 40, type: .warmup),
-                   SessionSet(exerciseID: exerciseID, order: 5, reps: 12, weight: 60, type: .working),
-                   SessionSet(exerciseID: exerciseID, order: 6, reps: 10, weight: 60, type: .working),
-                   SessionSet(exerciseID: exerciseID, order: 7, reps: 8,  weight: 60, type: .working)])]
+            sets: [SessionSet(exerciseID: exerciseID, variationID: variationID, order: 4, reps: 15, weight: 40, type: .warmup),
+                   SessionSet(exerciseID: exerciseID, variationID: variationID, order: 5, reps: 12, weight: 60, type: .working),
+                   SessionSet(exerciseID: exerciseID, variationID: variationID, order: 6, reps: 10, weight: 60, type: .working),
+                   SessionSet(exerciseID: exerciseID, variationID: variationID, order: 7, reps: 8,  weight: 60, type: .working)])]
     }
 }
 
@@ -187,6 +245,8 @@ struct EmptyHistoryRepository: HistoryRepository {
 }
 
 final class MockSessionWriter: SessionWriter {
+    var workoutHistory: MockHistoryRepository?
+    var onSave: ((WorkoutSession) -> Void)?
     private(set) var saved: [WorkoutSession] = []
     private(set) var attempts: Int = 0
     /// When set, the next `save` throws this instead of recording, then clears
@@ -199,6 +259,9 @@ final class MockSessionWriter: SessionWriter {
         attempts += 1
         if let err = failAlways { throw err }
         if let err = failOnce { failOnce = nil; throw err }
+        try await workoutHistory?.record(session)
+        saved.removeAll { $0.id == session.id }
         saved.append(session)
+        onSave?(session)
     }
 }

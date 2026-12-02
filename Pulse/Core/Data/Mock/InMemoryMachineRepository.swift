@@ -19,12 +19,21 @@ struct InMemoryMachineRepository: MachineRepository {
             // save (rename) must not resurrect an archived row (the live
             // repository's write row omits archived_at entirely).
             var updated = machine
+            updated.preferredAt = store.machines[i].preferredAt
             updated.archivedAt = store.machines[i].archivedAt
             store.machines[i] = updated
             return updated
         }
         store.machines.append(machine)
         return machine
+    }
+
+    func prefer(_ id: Machine.ID, for exerciseID: Exercise.ID) async throws {
+        try await store.gate()
+        guard let i = store.machines.firstIndex(where: {
+            $0.id == id && $0.exerciseID == exerciseID && $0.archivedAt == nil
+        }) else { throw RepositoryError.notFound }
+        store.machines[i].preferredAt = .now
     }
 
     func archiveMachine(id: Machine.ID) async throws {
