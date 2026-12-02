@@ -20,6 +20,8 @@ final class RepositoryContainer {
     let settings: any SettingsRepository
     let folders: any FolderRepository
     let machines: any MachineRepository
+    let positions: any PositionRepository
+    let coverage: any CoverageRepository
     /// Apple Health seam: pulls in steps + bodyweight and exports finished workouts.
     /// Mock path uses the no-op (Health reads as unavailable) so `-uiMock`/preview
     /// runs are unchanged; the live path uses the real HealthKit-backed service.
@@ -78,13 +80,15 @@ final class RepositoryContainer {
             prs = InMemoryPRRepository(store: mockStore)
             folders = InMemoryFolderRepository(store: mockStore)
             machines = InMemoryMachineRepository(store: mockStore)
+            positions = InMemoryPositionRepository(store: mockStore)
+            coverage = InMemoryCoverageRepository()
             user = InMemoryUserRepository()
             settings = InMemorySettingsRepository()
             // `-uiTestSaveFail` makes the first save throw so the summary's
             // save-failure + retry path (BAK-31) is exercisable from a UI test.
             // `-uiTestOffline` makes every save throw a connectivity error so the
             // offline buffer + pending-sync path (BAK-32) is exercisable.
-            let writer = MockSessionWriter()
+            let writer = MockSessionWriter(store: mockStore)
             if CommandLine.arguments.contains("-uiTestSaveFail") {
                 writer.failOnce = NSError(domain: "Pulse.UITest", code: -1)
             }
@@ -113,6 +117,8 @@ final class RepositoryContainer {
             // the snapshots they made stale.
             let cache = OfflineReadCache()
             readCache = cache
+            positions = SupabasePositionRepository(client: client, cache: cache)
+            coverage = SupabaseCoverageRepository(client: client)
             programs = CachedProgramRepository(
                 wrapping: SupabaseProgramRepository(client: client),
                 cache: cache, status: readStatus)

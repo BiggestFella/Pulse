@@ -156,6 +156,9 @@ final class ActiveWorkoutModel {
         self.machineRepo = machineRepo
     }
 
+    var positionRepository: (any PositionRepository)?
+    var positionRevision = 0
+
     // MARK: - lifecycle
 
     func startWorkout(_ w: Workout) {

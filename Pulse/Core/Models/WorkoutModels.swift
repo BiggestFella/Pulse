@@ -172,6 +172,10 @@ struct SessionSet: Codable, Equatable, Identifiable {
     var machineID: Machine.ID? = nil
 }
 
+extension SessionSet {
+    var countsAsDirectWorkingSet: Bool { reps > 0 && (type == .working || type == .amrap || type == .failure) }
+}
+
 struct WorkoutSession: Codable, Equatable, Identifiable {
     var id = UUID()
     /// The workout template this session was logged against. Optional because

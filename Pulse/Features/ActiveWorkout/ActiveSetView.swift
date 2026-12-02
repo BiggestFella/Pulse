@@ -27,6 +27,7 @@ struct ActiveSetView: View {
             progressSegments
             exerciseHeader
             actionChips
+            WorkoutPositionGuidance(model: model, index: exIdx)
             if let s = model.currentSuggestion { suggestionPill(s) }
             heroCard
             // BAK-30: failure/AMRAP sets also show the entry controls so you can

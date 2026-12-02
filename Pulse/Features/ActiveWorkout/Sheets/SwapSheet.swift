@@ -11,9 +11,36 @@ struct SwapSheet: View {
     /// flow presents — the only placement from which a sheet-on-a-sheet reliably
     /// presents (it silently fails from deeper in the content).
     @State private var editorIntent: ExerciseEditorIntent?
+    @State private var makeUsual = false
+    @State private var editingPair = false
+    @State private var saving = false
+    @State private var saveError: String?
     @Environment(Theme.self) private var theme
 
     private var exIdx: Int { model.currentStep.exIdx }
+
+    private func apply(_ exercise: Exercise, variation: UUID?) {
+        let index = exIdx
+        let selection = ExerciseSelection(exercise: exercise, variationID: variation ?? exercise.defaultVariationID)
+        guard makeUsual, let repository = model.positionRepository else {
+            model.swap(exerciseIndex: index, to: exercise, variationID: selection.variationID)
+            return
+        }
+        let workout = model.workout.id
+        let slot = model.workout.exercises[index].id
+        let started = model.startedAt
+        saving = true
+        saveError = nil
+        Task {
+            defer { saving = false }
+            do {
+                try await repository.makeUsual(selection, slot: slot, workout: workout)
+                guard model.isActive, model.startedAt == started,
+                      let currentIndex = model.workout.exercises.firstIndex(where: { $0.id == slot }) else { return }
+                model.swap(exerciseIndex: currentIndex, to: exercise, variationID: selection.variationID)
+            } catch { saveError = "Couldn’t change the saved workout. Retry or choose Today only." }
+        }
+    }
 
     var body: some View {
         let current = model.displayedExercise(forExercise: exIdx)
@@ -22,7 +49,20 @@ struct SwapSheet: View {
         // the exercise's default — so a preselected multi-variation row never shows
         // a misleading "Default".
         let currentVar = model.displayedVariationID(forExercise: exIdx) ?? current.defaultVariationID
-        ExercisePickerSheet(
+        VStack(spacing: theme.spacing[1]) {
+            if model.positionRepository != nil {
+                Picker("Swap applies to", selection: $makeUsual) {
+                    Text("Today only").tag(false)
+                    Text("Make this my usual").tag(true)
+                }
+                .pickerStyle(.segmented).padding(.horizontal, theme.spacing[3])
+                if isMulti {
+                    Button("Alternate positions for " + current.name) { editingPair = true }
+                        .pulseStyle(.captionEmphasis).accessibilityIdentifier("swap.positions")
+                }
+                if let saveError { Text(saveError).pulseStyle(.caption).foregroundStyle(theme.ink) }
+            }
+            ExercisePickerSheet(
             catalog: model.catalog,
             loading: model.catalogLoading,
             errorText: model.catalogError,
@@ -41,9 +81,18 @@ struct SwapSheet: View {
             onCancel: { model.activeSheet = nil },
             onConfirm: { picked in
                 if let p = picked.first {
-                    model.swap(exerciseIndex: exIdx, toCatalogID: p.id, variationID: p.variationID)
+                    if let selected = model.catalog.flatMap(\.exercises).first(where: { $0.id == p.id }) {
+                        apply(selected, variation: p.variationID)
+                    }
                 }
             })
+        }
+        .disabled(saving)
+        .sheet(isPresented: $editingPair) {
+            if let repo = model.positionRepository {
+                PositionPairEditor(exercise: current, repository: repo) { model.positionRevision += 1 }
+            }
+        }
         .task { if model.catalog.isEmpty { await model.loadCatalog() } }
         .sheet(item: $editorIntent) { intent in
             if let repo = model.editorRepository {
@@ -57,8 +106,7 @@ struct SwapSheet: View {
                     // closes this sheet (`activeSheet = nil`).
                     onSaved: { saved in
                         editorIntent = nil
-                        model.swap(exerciseIndex: exIdx, to: saved,
-                                   variationID: saved.defaultVariationID)
+                        apply(saved, variation: saved.defaultVariationID)
                     },
                     onArchived: { editorIntent = nil },
                     onCancel: { editorIntent = nil })

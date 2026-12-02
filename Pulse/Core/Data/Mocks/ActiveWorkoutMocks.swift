@@ -187,6 +187,8 @@ struct EmptyHistoryRepository: HistoryRepository {
 }
 
 final class MockSessionWriter: SessionWriter {
+    private let store: MockStore?
+    init(store: MockStore? = nil) { self.store = store }
     private(set) var saved: [WorkoutSession] = []
     private(set) var attempts: Int = 0
     /// When set, the next `save` throws this instead of recording, then clears
@@ -199,6 +201,13 @@ final class MockSessionWriter: SessionWriter {
         attempts += 1
         if let err = failAlways { throw err }
         if let err = failOnce { failOnce = nil; throw err }
+        saved.removeAll { $0.id == session.id }
         saved.append(session)
+        if let store {
+            await MainActor.run {
+                store.sessions.removeAll { $0.id == session.id }
+                store.sessions.append(session)
+            }
+        }
     }
 }

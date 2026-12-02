@@ -1,0 +1,3 @@
+{"phase":"scope","tickets":["BAK-345","BAK-346","BAK-347","BAK-348","BAK-349","BAK-350"],"base":"e2fc13fa3157acafbb8a04967d64dbeb30861271","openBlockers":0}
+{"phase":"implementation","priority":"BAK-345","areas":["machine and setup targets","session editing and quick logging","rolling schedules","performed positions and set-coverage trial"]}
+{"phase":"database","checks":["position-pair history round trip","per-user position and coverage isolation"],"environment":"disposable PostgreSQL 17"}
