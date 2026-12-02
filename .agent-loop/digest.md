@@ -2,6 +2,12 @@
 
 Append-only log of merges and holds. Most recent first.
 
+## 2026-12-02 — Flexible workouts — BAK-345 through BAK-350
+
+[PR 87](https://github.com/ch-leon/Pulse/pull/87) delivers machine-specific logging, performed-position guidance, live editing, quick set entry, rolling schedules and an opt-in missed-day trial. Upper A remains first when planned. The change is high risk because it touches the session writer and Supabase. Three reviewers examined the integrated behavior and the fixes for account changes, offline replay, historical corrections and preview consent.
+
+[Verification](runs/20261202-flexible-workouts/verification.md) records the 910-test strict simulator result and fresh local database replay. [PR checks](https://github.com/ch-leon/Pulse/pull/87/checks) record the full UI and hosted database results for the published revision. The lifter’s field trial remains open in [BAK-350](https://linear.app/bakinglions/issue/BAK-350).
+
 ---
 
 ## 2026-06-30 — MERGED — BAK-81 progression suggestion & PR baseline follow a swapped exercise (PR #74)
