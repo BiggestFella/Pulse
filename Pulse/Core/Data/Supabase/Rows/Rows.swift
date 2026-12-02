@@ -69,11 +69,12 @@ struct SessionSetReadRow: Codable {
     let order: Int
     let rir: Int?          // nullable; legacy rows (pre-0006) decode to nil
     let machineId: UUID?   // nullable; untagged/pre-0023 rows decode to nil
+    let loadConvention: LoadConvention?
     func toModel() -> SessionSet {
         SessionSet(id: id, exerciseID: exerciseId, variationID: variationId,
                    order: order, reps: reps, weight: weight,
                    type: SetType(rawValue: type) ?? .working, rir: rir,
-                   machineID: machineId)
+                   machineID: machineId, loadConvention: loadConvention)
     }
 }
 
@@ -84,8 +85,14 @@ struct MachineRow: Codable {
     let exerciseId: UUID
     let name: String
     let archivedAt: Date?
+    let notes: String?
+    let loadsKg: [Double]?
+    let convention: LoadConvention?
+    let preferredAt: Date?
     func toModel() -> Machine {
-        Machine(id: id, exerciseID: exerciseId, name: name, archivedAt: archivedAt)
+        Machine(id: id, exerciseID: exerciseId, name: name, archivedAt: archivedAt,
+                notes: notes ?? "", loadsKg: loadsKg ?? [], convention: convention ?? .total,
+                preferredAt: preferredAt)
     }
 }
 

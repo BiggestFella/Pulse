@@ -7,6 +7,7 @@ import Supabase
 /// inserts stamp `user_id` from the signed-in session.
 struct SupabaseSessionRepository: SessionRepository {
     let client: SupabaseClient
+    var setupCache: WorkoutSetupCache?
 
     private struct SessionInsertRow: Encodable {
         let id: UUID
@@ -30,8 +31,10 @@ struct SupabaseSessionRepository: SessionRepository {
     }
 
     func appendSet(_ set: SessionSet, to sessionID: WorkoutSession.ID) async throws {
+        let user = client.auth.currentUser?.id
         try await client.from("session_sets")
             .insert(SessionSetWriteRow(set: set, sessionID: sessionID)).execute()
+        await setupCache?.invalidate("target.\(set.exerciseID.uuidString).", for: user)
     }
 
     func finishSession(id: WorkoutSession.ID, endedAt: Date) async throws -> WorkoutSession {
@@ -41,8 +44,50 @@ struct SupabaseSessionRepository: SessionRepository {
         return session
     }
 
+    func tagUntaggedSet(_ setID: UUID, sessionID: UUID, exerciseID: UUID, machineID: UUID) async throws {
+        let user = client.auth.currentUser?.id
+        let result = try await client.from("session_sets")
+            .update(["machine_id": machineID.uuidString], returning: .minimal, count: .exact)
+            .eq("id", value: setID.uuidString).eq("session_id", value: sessionID.uuidString)
+            .eq("exercise_id", value: exerciseID.uuidString).is("machine_id", value: nil)
+            .execute()
+        guard result.count == 1 else { throw RepositoryError.notFound }
+        await setupCache?.invalidate("target.\(exerciseID.uuidString).", for: user)
+    }
+
+    /// Filter the embedded sets before limiting sessions. A rarely used backup
+    /// can have a valid baseline older than the exercise history sheet's window.
+    func latestWorkingGroup(for setup: WorkoutSetup) async throws -> HistoricSetGroup? {
+        if let setupCache {
+            // Cache the dated evidence; an empty array is a verified first use.
+            let groups: [HistoricSetGroup] = try await setupCache.read(setup.cacheKey) {
+                try await fetchLatestWorkingGroup(for: setup).map { [$0] } ?? []
+            }
+            return groups.first
+        }
+        return try await fetchLatestWorkingGroup(for: setup)
+    }
+
+    private func fetchLatestWorkingGroup(for setup: WorkoutSetup) async throws -> HistoricSetGroup? {
+        var query = client.from("sessions").select("*,session_sets!inner(*)")
+            .eq("session_sets.exercise_id", value: setup.exerciseID.uuidString)
+            .eq("session_sets.type", value: SetType.working.rawValue)
+            .eq("session_sets.load_convention", value: setup.convention.rawValue)
+        if let id = setup.variationID { query = query.eq("session_sets.variation_id", value: id.uuidString) }
+        else { query = query.is("session_sets.variation_id", value: nil) }
+        if let id = setup.machineID { query = query.eq("session_sets.machine_id", value: id.uuidString) }
+        else { query = query.is("session_sets.machine_id", value: nil) }
+        let rows: [SessionReadRow] = try await query.order("started_at", ascending: false)
+            .order("id", ascending: false).limit(1).execute().value
+        return rows.first.map {
+            HistoricSetGroup(id: $0.id, date: $0.startedAt, sets: $0.toModel().sets)
+        }
+    }
+
     func deleteSession(id: WorkoutSession.ID) async throws {
+        let user = client.auth.currentUser?.id
         try await client.from("sessions").delete().eq("id", value: id.uuidString).execute()
+        await setupCache?.invalidate("target.", for: user)
     }
 
     // MARK: Reads

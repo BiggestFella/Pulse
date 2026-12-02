@@ -109,7 +109,15 @@ final class ActiveWorkoutModel {
     /// fetches that drive the PR baselines and step suggestions. The weight seeds
     /// fall back to this — never to the `ActiveWorkoutSample` table, whose
     /// fictitious weights leaked into real history via the watch log path (BAK-185).
-    private var lastWorkingWeights: [Exercise.ID: Double] = [:]
+    private var lastWorkingWeights: [WorkoutSetup: Double] = [:]
+    private(set) var targetHistory: HistoricSetGroup?
+    private(set) var historyUnavailable = false
+    private(set) var targetLoaded = false
+    private var historyRevision = 0
+    private(set) var targetRevision = 0
+    private var sessionGeneration = UUID()
+    private(set) var conventionOverrides: [Int: LoadConvention] = [:]
+    var machineError: String?
 
     // progression
     /// Mirrors `UserSettings.autoProgressWeight`. Default true so existing call
@@ -165,6 +173,13 @@ final class ActiveWorkoutModel {
         // Guard once here so every caller is covered (BAK-220).
         let builtSteps = buildSteps(w)
         guard !w.exercises.isEmpty, !builtSteps.isEmpty else { return }
+        sessionGeneration = UUID()
+        machinesByExercise = [:]
+        conventionOverrides = [:]
+        machineError = nil
+        targetHistory = nil
+        targetLoaded = false
+        historyUnavailable = false
         workout = w
         steps = builtSteps
         phase = .pre
@@ -201,6 +216,10 @@ final class ActiveWorkoutModel {
         guard !snapshot.workout.exercises.isEmpty, !builtSteps.isEmpty else {
             store.clear(); return
         }
+        sessionGeneration = UUID()
+        machinesByExercise = [:]
+        machineError = nil
+        conventionOverrides = snapshot.conventionOverrides ?? [:]
         workout = snapshot.workout
         steps = builtSteps
         phase = snapshot.phase
@@ -228,7 +247,7 @@ final class ActiveWorkoutModel {
         ActiveSessionSnapshot(workout: workout, phase: phase, stepIdx: stepIdx,
                               doneSteps: doneSteps, swaps: swaps, loggedSets: loggedSets,
                               startedAt: startedAt, restEndsAt: restEndsAt,
-                              machineSelections: machineSelections)
+                              machineSelections: machineSelections, conventionOverrides: conventionOverrides)
     }
 
     /// Persist the running session after a state change. Guarded on `isActive` so
@@ -240,6 +259,7 @@ final class ActiveWorkoutModel {
     }
 
     func endWorkout() {
+        sessionGeneration = UUID()
         isActive = false
         phase = .pre
         activeSheet = nil
@@ -306,7 +326,8 @@ final class ActiveWorkoutModel {
         let varID = displayedVariationID(forExercise: step.exIdx)
         loggedSets[stepIdx] = SessionSet(exerciseID: exID, variationID: varID, order: stepIdx,
                                          reps: reps, weight: weight, type: type, rir: rir,
-                                         machineID: selectedMachineID(forExercise: step.exIdx))
+                                         machineID: selectedMachineID(forExercise: step.exIdx),
+                                         loadConvention: setup(for: step.exIdx).convention)
         doneSteps.insert(stepIdx)
 
         if stepIdx == steps.count - 1 {
@@ -428,6 +449,7 @@ final class ActiveWorkoutModel {
         // meaningless for the swapped-in one. Drop it so the suggestion reload
         // re-seeds the default from the new exercise's machines (BAK-311).
         machineSelections.removeValue(forKey: exIdx)
+        conventionOverrides.removeValue(forKey: exIdx)
         activeSheet = nil
         reloadSuggestion()   // the displayed exercise (and its history) changed
         persist()
@@ -478,11 +500,11 @@ final class ActiveWorkoutModel {
     /// Recent history for a slot's displayed exercise, one group per prior
     /// session — the History sheet dates each row and tints rows per session
     /// from these bounds (BAK-310).
-    func historyGroups(for exIdx: Int) async -> [HistoricSetGroup] {
+    func historyGroups(for exIdx: Int, limit: Int = 10) async -> [HistoricSetGroup] {
         let exerciseID = displayedExercise(forExercise: exIdx).id
         // The sheet's rows resolve machine tags to names (BAK-311).
         await ensureMachines(forExercise: exerciseID)
-        return (try? await historyRepo.recentSetGroups(exerciseID: exerciseID)) ?? []
+        return (try? await historyRepo.recentSetGroups(exerciseID: exerciseID, limit: limit)) ?? []
     }
 
     // MARK: - machines (BAK-311)
@@ -492,53 +514,66 @@ final class ActiveWorkoutModel {
     /// step through their own paths.
     private func ensureMachines(forExercise exerciseID: Exercise.ID) async {
         guard let machineRepo, machinesByExercise[exerciseID] == nil else { return }
-        machinesByExercise[exerciseID] =
-            (try? await machineRepo.machines(forExercise: exerciseID)) ?? []
-    }
-
-    /// Seed a slot's machine tag when the user hasn't chosen yet: the machine
-    /// used most recently for this exercise (the "usual" one), else the only
-    /// active machine, else stay unseeded. Never overwrites a stored choice —
-    /// including an explicit "no machine".
-    private func seedDefaultMachine(forSlot exIdx: Int, exerciseID: Exercise.ID,
-                                    history: [SessionSet]) {
-        guard machineSelections[exIdx] == nil else { return }
-        let active = machineOptions(forExercise: exIdx)
-        guard !active.isEmpty else { return }
-        let activeIDs = Set(active.map(\.id))
-        // `history` is newest-first, so the first tagged set is the last-used
-        // machine; an archived machine no longer wins the default.
-        if let lastUsed = history.compactMap(\.machineID).first(where: { activeIDs.contains($0) }) {
-            machineSelections[exIdx] = .some(lastUsed)
-        } else if active.count == 1 {
-            machineSelections[exIdx] = .some(active[0].id)
+        let generation = sessionGeneration
+        do {
+            let machines = try await machineRepo.machines(forExercise: exerciseID)
+            guard generation == sessionGeneration, machinesByExercise[exerciseID] == nil else { return }
+            machinesByExercise[exerciseID] = machines
+        } catch {
+            guard generation == sessionGeneration, !Task.isCancelled else { return }
+            machineError = "Couldn’t load machines. You can keep logging or retry in the picker."
         }
     }
 
-    /// The single-session "last time" slice the progression engine expects:
-    /// the most recent prior session's sets, narrowed to the slot's machine
-    /// tag when one is selected ("last time" then means the newest session
-    /// *on that machine* — weights only compare within one machine, BAK-311),
-    /// falling back to the newest session unfiltered when the machine has no
-    /// prior sets anywhere (first session on it). Pure given the fetched
-    /// groups.
-    ///
-    /// One session, never a flattened slice: `matchingLastSets` sorts by
-    /// `order`, which is only meaningful within a single session, so a
-    /// multi-session slice interleaves weeks-old sets into the positional
-    /// match and lets its top-set fallback (and the seed-weight cache) climb
-    /// to the heaviest set of the whole slice — after a lighter session the
-    /// app then recommended the historic max + increment instead of
-    /// progressing from what the user actually lifted last time.
+    func refreshMachines(forExercise exIdx: Int) async {
+        let id = displayedExercise(forExercise: exIdx).id
+        let generation = sessionGeneration
+        let missing = machinesByExercise[id] == nil
+        await ensureMachines(forExercise: id)
+        guard generation == sessionGeneration, displayedExercise(forExercise: exIdx).id == id,
+              machinesByExercise[id] != nil else { return }
+        machineError = nil
+        if missing {
+            seedDefaultMachine(forSlot: exIdx)
+            reloadSuggestion()
+        }
+    }
+
+    func preferredMachine(forExercise exIdx: Int) -> Machine? {
+        let options = machineOptions(forExercise: exIdx)
+        return options.filter { $0.preferredAt != nil }.max {
+            ($0.preferredAt!, $0.id.uuidString) < ($1.preferredAt!, $1.id.uuidString)
+        } ?? options.first
+    }
+
+    private func seedDefaultMachine(forSlot exIdx: Int) {
+        guard machineSelections[exIdx] == nil, let machine = preferredMachine(forExercise: exIdx) else { return }
+        machineSelections[exIdx] = .some(machine.id)
+        conventionOverrides[exIdx] = machine.convention
+        persist()
+    }
+
+    func selectedMachine(for exIdx: Int) -> Machine? {
+        let id = selectedMachineID(forExercise: exIdx)
+        return machineOptions(forExercise: exIdx).first { $0.id == id }
+    }
+
+    func setup(for exIdx: Int) -> WorkoutSetup {
+        WorkoutSetup(exerciseID: displayedExercise(forExercise: exIdx).id,
+                     variationID: displayedVariationID(forExercise: exIdx),
+                     machineID: selectedMachineID(forExercise: exIdx),
+                     convention: selectedMachine(for: exIdx)?.convention ?? conventionOverrides[exIdx] ?? .total)
+    }
+
+    func setConvention(_ convention: LoadConvention, forExercise exIdx: Int) {
+        machineSelections[exIdx] = .some(nil)
+        conventionOverrides[exIdx] = convention
+        reloadSuggestion()
+        persist()
+    }
+
     func lastSessionSets(_ groups: [HistoricSetGroup], forSlot exIdx: Int) -> [SessionSet] {
-        let ordered = groups.filter { !$0.sets.isEmpty }.sorted { $0.date > $1.date }
-        if let id = selectedMachineID(forExercise: exIdx) {
-            for group in ordered {
-                let scoped = group.sets.filter { $0.machineID == id }
-                if !scoped.isEmpty { return scoped }
-            }
-        }
-        return ordered.first?.sets ?? []
+        setup(for: exIdx).latest(in: groups)?.sets ?? []
     }
 
     /// Active (non-archived) machines for a slot's displayed exercise — the
@@ -575,6 +610,11 @@ final class ActiveWorkoutModel {
     /// only compare within one machine.
     func selectMachine(_ id: Machine.ID?, forExercise exIdx: Int) {
         machineSelections[exIdx] = .some(id)
+        if let machine = selectedMachine(for: exIdx) {
+            conventionOverrides[exIdx] = machine.convention
+        } else {
+            conventionOverrides.removeValue(forKey: exIdx)
+        }
         reloadSuggestion()
         persist()
     }
@@ -584,27 +624,74 @@ final class ActiveWorkoutModel {
     /// fails; the sheet keeps its field so nothing typed is lost.
     @discardableResult
     func addMachine(named name: String, forExercise exIdx: Int) async -> Machine? {
+        await saveSetup(Machine(exerciseID: displayedExercise(forExercise: exIdx).id, name: name),
+                        forExercise: exIdx, select: true)
+    }
+
+    @discardableResult
+    func saveSetup(_ draft: Machine, forExercise exIdx: Int, select: Bool) async -> Machine? {
         guard let machineRepo else { return nil }
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        let exID = displayedExercise(forExercise: exIdx).id
-        guard let saved = try? await machineRepo.saveMachine(
-            Machine(exerciseID: exID, name: trimmed)) else { return nil }
-        machinesByExercise[exID, default: []].append(saved)
-        selectMachine(saved.id, forExercise: exIdx)
-        return saved
+        var machine = draft
+        machine.name = machine.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !machine.name.isEmpty else { return nil }
+        let generation = sessionGeneration
+        let revision = targetRevision
+        await ensureMachines(forExercise: machine.exerciseID)
+        guard generation == sessionGeneration else { return nil }
+        do {
+            let saved = try await machineRepo.saveMachine(machine)
+            guard generation == sessionGeneration else { return nil }
+            var options = machinesByExercise[machine.exerciseID] ?? []
+            if let i = options.firstIndex(where: { $0.id == saved.id }) { options[i] = saved }
+            else { options.append(saved) }
+            machinesByExercise[machine.exerciseID] = options
+            guard workout.exercises.indices.contains(exIdx), displayedExercise(forExercise: exIdx).id == machine.exerciseID,
+                  targetRevision == revision else { return saved }
+            machineError = nil
+            if select || selectedMachineID(forExercise: exIdx) == saved.id {
+                selectMachine(saved.id, forExercise: exIdx)
+            }
+            return saved
+        } catch {
+            if generation == sessionGeneration { machineError = "Couldn’t save the machine. Your entry is ready to retry." }
+            return nil
+        }
     }
 
     func renameMachine(_ id: Machine.ID, to name: String, forExercise exIdx: Int) async {
+        guard var machine = machineOptions(forExercise: exIdx).first(where: { $0.id == id }) else { return }
+        machine.name = name
+        await saveSetup(machine, forExercise: exIdx, select: false)
+    }
+
+    func preferMachine(_ id: Machine.ID, forExercise exIdx: Int) async {
         guard let machineRepo else { return }
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let exID = displayedExercise(forExercise: exIdx).id
-        guard !trimmed.isEmpty,
-              var machine = machinesByExercise[exID]?.first(where: { $0.id == id }) else { return }
-        machine.name = trimmed
-        guard let saved = try? await machineRepo.saveMachine(machine) else { return }
-        if let i = machinesByExercise[exID]?.firstIndex(where: { $0.id == id }) {
-            machinesByExercise[exID]?[i] = saved
+        let exerciseID = displayedExercise(forExercise: exIdx).id
+        let generation = sessionGeneration
+        do {
+            try await machineRepo.prefer(id, for: exerciseID)
+            let fresh = try await machineRepo.machines(forExercise: exerciseID)
+            guard generation == sessionGeneration else { return }
+            machinesByExercise[exerciseID] = fresh
+            machineError = nil
+        } catch {
+            if generation == sessionGeneration { machineError = "Couldn’t update the preference. Please retry." }
+        }
+    }
+
+    func tagHistorySet(_ set: SessionSet, in sessionID: UUID, with machineID: UUID) async -> Bool {
+        let generation = sessionGeneration
+        do {
+            try await historyRepo.tagUntaggedSet(set.id, sessionID: sessionID,
+                                                 exerciseID: set.exerciseID, machineID: machineID)
+            guard generation == sessionGeneration else { return false }
+            historyRevision += 1
+            lastWorkingWeights = lastWorkingWeights.filter { $0.key.exerciseID != set.exerciseID }
+            reloadSuggestion()
+            return true
+        } catch {
+            if generation == sessionGeneration { machineError = "Couldn’t tag that set. Reload history and retry." }
+            return false
         }
     }
 
@@ -613,13 +700,20 @@ final class ActiveWorkoutModel {
     /// resolve to a name).
     func archiveMachine(_ id: Machine.ID, forExercise exIdx: Int) async {
         guard let machineRepo else { return }
-        guard (try? await machineRepo.archiveMachine(id: id)) != nil else { return }
         let exID = displayedExercise(forExercise: exIdx).id
+        let generation = sessionGeneration
+        do { try await machineRepo.archiveMachine(id: id) }
+        catch {
+            if generation == sessionGeneration { machineError = "Couldn’t archive this machine. Please retry." }
+            return
+        }
+        guard generation == sessionGeneration else { return }
         if let i = machinesByExercise[exID]?.firstIndex(where: { $0.id == id }) {
             machinesByExercise[exID]?[i].archivedAt = .now
         }
-        for (slot, selection) in machineSelections where selection == id {
+        for (slot, selection) in machineSelections where selection == id && displayedExercise(forExercise: slot).id == exID {
             machineSelections[slot] = .some(nil)
+            conventionOverrides.removeValue(forKey: slot)
         }
         reloadSuggestion()
         persist()
@@ -642,30 +736,27 @@ final class ActiveWorkoutModel {
     /// when the flow appears.
     func loadPRBaselines() async {
         var base: [Exercise.ID: Double] = [:]
-        var weights: [Exercise.ID: Double] = [:]
+        let generation = sessionGeneration
+        let sourceRevision = historyRevision
         // Key by the displayed (swapped-in) exercise so a swapped slot's PR is judged
         // against that exercise's history, not the planned one (BAK-81). Re-run when
         // `swaps` changes.
         for idx in workout.exercises.indices {
             let id = displayedExercise(forExercise: idx).id
             let groups = (try? await historyRepo.recentSetGroups(exerciseID: id)) ?? []
+            guard generation == sessionGeneration, !Task.isCancelled, displayedExercise(forExercise: idx).id == id else { return }
             let prior = groups.flatMap(\.sets)
             // PR baselines stay per-exercise, machine-agnostic (design doc) —
             // only the seed weight below is machine- and session-scoped.
             if let best = bestEpley(in: prior) { base[id] = best }
-            // Seed the slot's machine tag before scoping, so this writer and
-            // `loadSuggestion` compute the same machine-scoped weight for the
-            // same key: they run as independent tasks racing on
-            // `lastWorkingWeights`, and mismatched scoping let whichever
-            // finished last leak another machine's numbers into the seeds
-            // (BAK-311 deep review).
             await ensureMachines(forExercise: id)
-            seedDefaultMachine(forSlot: idx, exerciseID: id, history: prior)
-            let lastSession = lastSessionSets(groups, forSlot: idx)
-            if let top = Self.topWorkingWeight(in: lastSession) { weights[id] = top }
+            guard generation == sessionGeneration, !Task.isCancelled, displayedExercise(forExercise: idx).id == id else { return }
+            seedDefaultMachine(forSlot: idx)
+            let key = setup(for: idx)
+            if let top = Self.topWorkingWeight(in: key.latest(in: groups)?.sets ?? []),
+               sourceRevision == historyRevision, lastWorkingWeights[key] == nil { lastWorkingWeights[key] = top }
         }
         prBaseline = base
-        lastWorkingWeights.merge(weights) { _, new in new }
     }
 
     // MARK: - progression
@@ -707,11 +798,19 @@ final class ActiveWorkoutModel {
         // ahead of the working sets must not shift the slot — BAK-207).
         let workingSlot = ex.sets[..<step.setIdx].filter { $0.type == .working }.count
         let last = matchingLastSets(history, setIndex: workingSlot)
-        return suggestProgression(ProgressionInput(target: spec,
+        guard let suggestion = suggestProgression(ProgressionInput(target: spec,
                                                    lastSets: last,
                                                    increment: progressionIncrement,
                                                    autoProgress: autoProgress,
-                                                   unit: units))
+                                                   unit: units)) else { return nil }
+        guard let machine = selectedMachine(for: step.exIdx), !machine.stack.isEmpty,
+              let old = last.first else { return suggestion }
+        let increase = autoProgress && old.reps >= spec.reps
+        let weight = increase ? machine.adjacent(to: old.weight, increasing: true, fallback: progressionIncrement)
+                              : machine.selectable(old.weight)
+        let explanation = increase && weight > old.weight ? "Hit target · next stack setting"
+            : "Repeat the closest available stack setting"
+        return ProgressionSuggestion(weight: weight, reps: suggestion.reps, rationale: explanation)
     }
 
     /// Fetch history for the step's exercise and cache the resulting suggestion.
@@ -722,23 +821,34 @@ final class ActiveWorkoutModel {
         // History follows the swapped-in exercise (BAK-81); the set prescription
         // (reps/type) still comes from the planned slot in `suggestion(forStep:)`.
         let exID = displayedExercise(forExercise: step.exIdx).id
-        let groups = (try? await historyRepo.recentSetGroups(exerciseID: exID)) ?? []
+        let generation = sessionGeneration
+        let revision = targetRevision
         await ensureMachines(forExercise: exID)
-        // The step moved on (or this load was superseded by a newer reload)
-        // while the fetch was in flight — the result belongs to a step we've
-        // left, and writing it would resurrect exactly the stale-suggestion
-        // race the synchronous clear prevents (BAK-229).
-        guard i == stepIdx, !Task.isCancelled else { return }
-        // The last-used-machine default reads the full flat slice (a machine
-        // is "usual" across sessions); groups arrive newest-session-first, so
-        // flattening preserves the newest-first contract the seeding relies on.
-        seedDefaultMachine(forSlot: step.exIdx, exerciseID: exID,
-                           history: groups.flatMap(\.sets))
-        // The suggestion and seed weight read exactly one prior session,
-        // machine-scoped when the slot is tagged (see `lastSessionSets`).
-        let lastSession = lastSessionSets(groups, forSlot: step.exIdx)
-        if let top = Self.topWorkingWeight(in: lastSession) { lastWorkingWeights[exID] = top }
-        currentSuggestion = suggestion(forStep: step, history: lastSession)
+        guard generation == sessionGeneration, targetRevision == revision, i == stepIdx, !Task.isCancelled else { return }
+        if machineRepo != nil, machinesByExercise[exID] == nil, machineSelections[step.exIdx] == nil {
+            // On a cold offline start the preferred apparatus is unknown. Keep
+            // the baseline editable without consulting an unrelated untagged log.
+            historyUnavailable = true
+            targetLoaded = true
+            return
+        }
+        seedDefaultMachine(forSlot: step.exIdx)
+        let key = setup(for: step.exIdx)
+        do {
+            let group = try await historyRepo.latestWorkingGroup(for: key)
+            guard generation == sessionGeneration, targetRevision == revision, i == stepIdx,
+                  !Task.isCancelled, setup(for: step.exIdx) == key else { return }
+            targetLoaded = true
+            targetHistory = group
+            historyUnavailable = false
+            let last = group?.sets ?? []
+            lastWorkingWeights[key] = Self.topWorkingWeight(in: last)
+            currentSuggestion = suggestion(forStep: step, history: last)
+        } catch {
+            guard generation == sessionGeneration, targetRevision == revision, !Task.isCancelled else { return }
+            historyUnavailable = true
+            targetLoaded = true
+        }
     }
 
     /// The step (or its displayed exercise) changed: the old suggestion must
@@ -747,6 +857,10 @@ final class ActiveWorkoutModel {
     /// step-change `onChange` — so clear it synchronously, then reload for the
     /// new step (BAK-229).
     private func reloadSuggestion() {
+        targetRevision += 1
+        targetHistory = nil
+        targetLoaded = false
+        historyUnavailable = false
         currentSuggestion = nil
         suggestionTask?.cancel()
         let target = stepIdx   // capture now; loadSuggestion re-checks on landing
@@ -757,7 +871,10 @@ final class ActiveWorkoutModel {
     /// flight). Lets `ActiveSetView` seed its steppers after the async load
     /// completes without owning the suggestion lifecycle (BAK-229).
     func awaitSuggestion() async {
-        if suggestionTask == nil { reloadSuggestion() }
+        if suggestionTask == nil {
+            let index = stepIdx
+            suggestionTask = Task { await self.loadSuggestion(forStepIndex: index) }
+        }
         await suggestionTask?.value
     }
 
@@ -843,18 +960,20 @@ final class ActiveWorkoutModel {
         guard steps.indices.contains(i) else { return 0 }
         if i == stepIdx, let suggested = currentSuggestion?.weight { return suggested }
         let step = steps[i]
-        if !isExerciseSwapped(step.exIdx) {
+        let key = setup(for: step.exIdx)
+        if !isSwapped(step.exIdx), key.machineID == nil, key.convention == .total,
+           (machineRepo == nil || machinesByExercise[key.exerciseID]?.isEmpty == true) {
             let ex = workout.exercises[step.exIdx]
             if step.setIdx < ex.sets.count, let target = ex.sets[step.setIdx].weight, target > 0 {
                 return target
             }
         }
-        let exID = displayedExercise(forExercise: step.exIdx).id
         let inSession = loggedSets.values
-            .filter { $0.exerciseID == exID && $0.type == .working && $0.weight > 0 }
+            .filter { key.matches($0) && $0.type == .working && $0.weight > 0 }
             .max { $0.order < $1.order }?
             .weight
-        return inSession ?? lastWorkingWeights[exID] ?? 0
+        let seed = inSession ?? lastWorkingWeights[key] ?? 0
+        return selectedMachine(for: step.exIdx)?.selectable(seed) ?? seed
     }
 
     /// The heaviest working weight in a recent-history slice, or nil when nothing

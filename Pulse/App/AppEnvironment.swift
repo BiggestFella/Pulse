@@ -19,6 +19,7 @@ final class RepositoryContainer {
     let user: any UserRepository
     let settings: any SettingsRepository
     let folders: any FolderRepository
+    let mockWorkoutHistory: MockHistoryRepository?
     let machines: any MachineRepository
     /// Apple Health seam: pulls in steps + bodyweight and exports finished workouts.
     /// Mock path uses the no-op (Health reads as unavailable) so `-uiMock`/preview
@@ -85,6 +86,9 @@ final class RepositoryContainer {
             // `-uiTestOffline` makes every save throw a connectivity error so the
             // offline buffer + pending-sync path (BAK-32) is exercisable.
             let writer = MockSessionWriter()
+            let history = MockHistoryRepository(tagged: true)
+            writer.workoutHistory = history
+            mockWorkoutHistory = history
             if CommandLine.arguments.contains("-uiTestSaveFail") {
                 writer.failOnce = NSError(domain: "Pulse.UITest", code: -1)
             }
@@ -98,6 +102,7 @@ final class RepositoryContainer {
             // tile stays hidden and UI-test layout is unaffected.
             health = NoopHealthService()
         } else {
+            mockWorkoutHistory = nil
             let config: AppConfig
             if let loaded = try? AppConfig.fromBundle() {
                 config = loaded
@@ -112,6 +117,7 @@ final class RepositoryContainer {
             // offline-class failures. Writes through the same decorators drop
             // the snapshots they made stale.
             let cache = OfflineReadCache()
+            let setupCache = WorkoutSetupCache(storage: cache, account: { client.auth.currentUser?.id })
             readCache = cache
             programs = CachedProgramRepository(
                 wrapping: SupabaseProgramRepository(client: client),
@@ -120,21 +126,21 @@ final class RepositoryContainer {
                 wrapping: SupabaseWorkoutRepository(client: client),
                 cache: cache, status: readStatus)
             exercises = SupabaseExerciseRepository(client: client)
-            sessions = SupabaseSessionRepository(client: client)
+            sessions = SupabaseSessionRepository(client: client, setupCache: setupCache)
             schedule = CachedScheduleRepository(
                 wrapping: SupabaseScheduleRepository(client: client),
                 cache: cache, status: readStatus)
             stats = SupabaseStatsRepository(client: client)
             prs = SupabasePRRepository(client: client)
             folders = SupabaseFolderRepository(client: client)
-            machines = SupabaseMachineRepository(client: client)
+            machines = SupabaseMachineRepository(client: client, setupCache: setupCache)
             user = SupabaseUserRepository(client: client)
             settings = SupabaseSettingsRepository(client: client)
             health = HealthKitService()
             // Mirror finished sessions to Apple Health (best-effort, opt-in) before
             // the canonical save is buffered, so a successful save exports exactly once.
             baseWriter = HealthExportingSessionWriter(
-                wrapping: SupabaseSessionWriter(client: client), health: health)
+                wrapping: SupabaseSessionWriter(client: client, setupCache: setupCache), health: health)
         }
 
         let buffered = BufferedSessionWriter(wrapping: baseWriter, store: store, monitor: monitor)

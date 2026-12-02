@@ -44,6 +44,23 @@ struct InMemorySessionRepository: SessionRepository {
             .sorted { $0.startedAt > $1.startedAt }
             .prefix(limit).map { $0 }
     }
+    func latestWorkingGroup(for setup: WorkoutSetup) async throws -> HistoricSetGroup? {
+        try await store.gate()
+        return setup.latest(in: store.sessions.map {
+            HistoricSetGroup(id: $0.id, date: $0.startedAt, sets: $0.sets)
+        })
+    }
+
+    func tagUntaggedSet(_ setID: UUID, sessionID: UUID, exerciseID: UUID, machineID: UUID) async throws {
+        try await store.gate()
+        guard store.machines.contains(where: { $0.id == machineID && $0.exerciseID == exerciseID && $0.archivedAt == nil }),
+              let s = store.sessions.firstIndex(where: { $0.id == sessionID }),
+              let i = store.sessions[s].sets.firstIndex(where: {
+                  $0.id == setID && $0.exerciseID == exerciseID && $0.machineID == nil
+              }) else { throw RepositoryError.notFound }
+        store.sessions[s].sets[i].machineID = machineID
+    }
+
     func deleteSession(id: WorkoutSession.ID) async throws {
         try await store.gate(); store.sessions.removeAll { $0.id == id }
     }

@@ -12,6 +12,8 @@ protocol SessionRepository {
     func fetchSessions(limit: Int?) async throws -> [WorkoutSession]
     func fetchSession(id: WorkoutSession.ID) async throws -> WorkoutSession?
     func lastSessions(forExercise: Exercise.ID, limit: Int) async throws -> [WorkoutSession]
+    func latestWorkingGroup(for setup: WorkoutSetup) async throws -> HistoricSetGroup?
+    func tagUntaggedSet(_ setID: UUID, sessionID: UUID, exerciseID: UUID, machineID: UUID) async throws
     func deleteSession(id: WorkoutSession.ID) async throws
 }
 

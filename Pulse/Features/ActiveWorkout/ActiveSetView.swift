@@ -6,6 +6,9 @@ struct ActiveSetView: View {
 
     @State private var reps: Int = 0
     @State private var weight: Double = 0
+    @State private var editedWeight = false
+    @State private var editedReps = false
+    @State private var entryRevision: Int?
     @State private var rir: Int? = nil   // unset until the lifter taps a chip
 
     private var step: WorkoutStep { model.currentStep }
@@ -25,45 +28,36 @@ struct ActiveSetView: View {
         VStack(alignment: .leading, spacing: theme.spacing[2]) {
             topBar
             progressSegments
-            exerciseHeader
-            actionChips
-            if let s = model.currentSuggestion { suggestionPill(s) }
-            heroCard
-            // BAK-30: failure/AMRAP sets also show the entry controls so you can
-            // record the weight you used and the reps you actually hit.
-            steppers
-            if capturesRIR { rirSelector }
-            if exercise.supersetGroup != nil { partnerPeek }
-            Spacer()
+            ScrollView {
+                VStack(alignment: .leading, spacing: theme.spacing[2]) {
+                    exerciseHeader
+                    actionChips
+                    if let s = model.currentSuggestion { suggestionPill(s) }
+                    heroCard
+                    steppers
+                    if capturesRIR { rirSelector }
+                    if exercise.supersetGroup != nil { partnerPeek }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .scrollBounceBehavior(.basedOnSize)
             footer
         }
         .padding(theme.spacing[5])
         // The model owns the suggestion lifecycle — it clears + reloads on every
         // step change (BAK-229); the view only awaits the load to seed steppers.
-        .task(id: model.stepIdx) {
-            await model.awaitSuggestion()
+        .task(id: model.targetRevision) {
+            let revision = model.targetRevision
+            entryRevision = revision
+            editedWeight = false
+            editedReps = false
             reps = model.seedReps
             weight = model.seedWeight
-            rir = nil   // reset on every step change; logging without tapping stores nil
-        }
-        // A same-step swap changes the exercise but not stepIdx; the model has
-        // already kicked a reload, so await it and re-seed the stepper from the
-        // swapped-in exercise (BAK-81).
-        .onChange(of: model.swaps) {
-            Task {
-                await model.awaitSuggestion()
-                reps = model.seedReps
-                weight = model.seedWeight
-            }
-        }
-        // A machine change re-scopes the suggestion to that machine's history
-        // (weights differ per machine — BAK-311); re-seed like a swap does.
-        .onChange(of: model.machineSelections) {
-            Task {
-                await model.awaitSuggestion()
-                reps = model.seedReps
-                weight = model.seedWeight
-            }
+            rir = nil
+            await model.awaitSuggestion()
+            guard !Task.isCancelled, model.targetRevision == revision else { return }
+            if !editedReps { reps = model.seedReps }
+            if !editedWeight { weight = model.seedWeight }
         }
     }
 
@@ -158,7 +152,6 @@ struct ActiveSetView: View {
                     }
                     .accessibilityIdentifier("active.variationChip")
                 }
-                if model.supportsMachines { machineChip }
             }
         }
     }
@@ -172,7 +165,7 @@ struct ActiveSetView: View {
         return Button { model.activeSheet = .machine } label: {
             Text("▣ \(name ?? "Machine")")
                 .pulseStyle(.monoLabel)
-                .foregroundStyle(name == nil ? theme.inkSoft : theme.ink)
+                .foregroundStyle(theme.onAccent)
                 .lineLimit(1)
         }
         .accessibilityIdentifier("active.machineChip")
@@ -206,6 +199,7 @@ struct ActiveSetView: View {
         VStack(alignment: .leading, spacing: theme.spacing[2]) {
             HStack(alignment: .top) {
                 SetTypePill(label: model.setTypeLabel(setSpec.type), isWorking: setSpec.type == .working)
+                if model.supportsMachines { machineChip }
                 Spacer()
                 Text("SET \(step.setIdx + 1) / \(exercise.sets.count)")
                     .pulseStyle(.monoLabel)
@@ -216,6 +210,22 @@ struct ActiveSetView: View {
                    bottom: isFailure ? failureBottom : "Reps @ \(WeightFormat.weight(weight, unit: units)).",
                    failure: isFailure)
 
+            if model.supportsMachines {
+                Text(model.setup(for: exIdx).convention.label)
+                    .pulseStyle(.monoLabel).foregroundStyle(theme.onAccent)
+                    .accessibilityIdentifier("active.loadConvention")
+                if let group = model.targetHistory {
+                    Text("\(SessionDateLabel.row(group.date)) · \(group.sets.map { "\(WeightFormat.weight($0.weight, unit: units)) × \($0.reps)" }.joined(separator: " · "))")
+                        .pulseStyle(.caption).foregroundStyle(theme.onAccent)
+                        .accessibilityIdentifier("active.targetHistory")
+                } else if model.historyUnavailable {
+                    Text("History unavailable · enter your load").pulseStyle(.caption).foregroundStyle(theme.onAccent)
+                } else if model.targetLoaded && model.selectedMachineID(forExercise: exIdx) != nil {
+                    Text("First-set baseline · tap weight to edit")
+                        .pulseStyle(.caption).foregroundStyle(theme.onAccent)
+                        .accessibilityIdentifier("active.firstBaseline")
+                }
+            }
             HStack {
                 Text(isFailure && weight == 0 ? "BODYWEIGHT" : WeightFormat.eyebrow(weight: weight, reps: reps, unit: units))
                     .pulseStyle(.monoLabel)
@@ -253,13 +263,22 @@ struct ActiveSetView: View {
         HStack(spacing: 8) {
             StepperField(label: "WEIGHT", value: WeightFormat.weight(weight, unit: units),
                          allowsDecimal: true, idBase: "active.stepper.weight",
-                         onDec: { weight = max(0, weight - units.stepKg) },
-                         onInc: { weight += units.stepKg },
-                         onManualSet: { weight = max(0, units.toKg($0)) })
+                         onDec: { adjustWeight(increasing: false) },
+                         onInc: { adjustWeight(increasing: true) },
+                         onManualSet: { editedWeight = true; weight = model.selectedMachine(for: exIdx)?.selectable(max(0, units.toKg($0))) ?? max(0, units.toKg($0)) })
             StepperField(label: "REPS", value: "\(reps)", accent: true,
                          allowsDecimal: false, idBase: "active.stepper.reps",
-                         onDec: { reps = max(0, reps - 1) }, onInc: { reps += 1 },
-                         onManualSet: { reps = max(0, Int($0.rounded())) })
+                         onDec: { editedReps = true; reps = max(0, reps - 1) }, onInc: { editedReps = true; reps += 1 },
+                         onManualSet: { editedReps = true; reps = max(0, Int($0.rounded())) })
+        }
+    }
+
+    private func adjustWeight(increasing: Bool) {
+        editedWeight = true
+        if let machine = model.selectedMachine(for: exIdx) {
+            weight = machine.adjacent(to: weight, increasing: increasing, fallback: units.stepKg)
+        } else {
+            weight = max(0, weight + (increasing ? units.stepKg : -units.stepKg))
         }
     }
 
@@ -298,6 +317,7 @@ struct ActiveSetView: View {
             Button(model.logButtonLabel) { model.logSet(reps: reps, weight: weight, rir: rir) }
                 .buttonStyle(PressableButtonStyle(variant: .primary, size: .md))
                 .frame(maxWidth: .infinity)
+                .disabled(entryRevision != model.targetRevision)
                 .accessibilityIdentifier("active.log")
         }
     }

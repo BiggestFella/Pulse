@@ -726,6 +726,12 @@ begin
   perform set_config('smoke.a_machine', a_machine::text, true);
   perform set_config('smoke.machines_curated_ex', curated_ex::text, true);
 
+  -- BAK-345: preference changes leave the usage history untouched.
+  perform public.prefer_machine(a_machine, curated_ex);
+  if not exists (select 1 from machines where id = a_machine and preferred_at is not null) then
+    raise exception 'A could not choose their own preferred machine';
+  end if;
+
   -- A must not mint a machine owned by B.
   begin
     insert into machines (user_id, exercise_id, name)
@@ -798,6 +804,13 @@ begin
       values ('bbbbbbbb-0000-0000-0000-0000000000c0', curated_ex, a_machine, 10, 50, 'working', 0);
     raise exception 'RLS hole: user B tagged a set with user A''s machine';
   exception when insufficient_privilege then null; -- expected
+  end;
+
+  begin
+    perform public.prefer_machine(a_machine, curated_ex);
+    raise exception 'RLS hole: B preferred another user''s machine';
+  exception when raise_exception then
+    if sqlerrm <> 'Machine unavailable' then raise; end if;
   end;
 
   -- B defacing A's machine matches zero visible rows. Wrapped like every other

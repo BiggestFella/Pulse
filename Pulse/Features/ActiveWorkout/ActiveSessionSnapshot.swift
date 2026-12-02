@@ -30,19 +30,22 @@ struct ActiveSessionSnapshot: Codable, Equatable {
     /// stored nil = the user explicitly chose "no machine".
     var machineSelections: [Int: Machine.ID?] = [:]
 
+    var conventionOverrides: [Int: LoadConvention]?
+
     private enum CodingKeys: String, CodingKey {
         case version, workout, phase, stepIdx, doneSteps, swaps, loggedSets,
-             startedAt, restEndsAt, machineSelections
+             startedAt, restEndsAt, machineSelections, conventionOverrides
     }
 
     init(workout: Workout, phase: ActiveWorkoutModel.Phase, stepIdx: Int,
          doneSteps: Set<Int>, swaps: [Int: ExerciseSelection],
          loggedSets: [Int: SessionSet], startedAt: Date, restEndsAt: Date?,
-         machineSelections: [Int: Machine.ID?] = [:]) {
+         machineSelections: [Int: Machine.ID?] = [:], conventionOverrides: [Int: LoadConvention]? = nil) {
         self.workout = workout; self.phase = phase; self.stepIdx = stepIdx
         self.doneSteps = doneSteps; self.swaps = swaps; self.loggedSets = loggedSets
         self.startedAt = startedAt; self.restEndsAt = restEndsAt
         self.machineSelections = machineSelections
+        self.conventionOverrides = conventionOverrides
     }
 
     /// Hand-written so a snapshot persisted before machine tagging existed
@@ -60,6 +63,7 @@ struct ActiveSessionSnapshot: Codable, Equatable {
         loggedSets = try c.decode([Int: SessionSet].self, forKey: .loggedSets)
         startedAt = try c.decode(Date.self, forKey: .startedAt)
         restEndsAt = try c.decodeIfPresent(Date.self, forKey: .restEndsAt)
+        conventionOverrides = try c.decodeIfPresent([Int: LoadConvention].self, forKey: .conventionOverrides)
         machineSelections = try c.decodeIfPresent([Int: Machine.ID?].self,
                                                   forKey: .machineSelections) ?? [:]
     }

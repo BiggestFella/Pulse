@@ -45,7 +45,7 @@ struct AppShell: View {
         if useMock {
             history = CommandLine.arguments.contains("-uiTestLongHistory")
                 ? LongHistoryRepository()
-                : MockHistoryRepository()
+                : container.mockWorkoutHistory ?? MockHistoryRepository(tagged: true)
         } else {
             history = SessionHistory(sessions: container.sessions)
         }

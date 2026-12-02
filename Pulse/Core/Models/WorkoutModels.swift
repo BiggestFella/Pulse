@@ -147,6 +147,24 @@ struct Machine: Codable, Equatable, Identifiable {
     var exerciseID: Exercise.ID
     var name: String
     var archivedAt: Date? = nil
+    var notes = ""
+    /// Empty for freely loadable equipment. Stored canonically in kg.
+    var loadsKg: [Double] = []
+    var convention: LoadConvention = .total
+    /// Written only by an explicit preference change.
+    var preferredAt: Date?
+}
+
+enum LoadConvention: String, Codable, CaseIterable {
+    case total, perHand = "per_hand", perLeg = "per_leg"
+
+    var label: String {
+        switch self {
+        case .total: "Total load and reps"
+        case .perHand: "Load and reps per hand"
+        case .perLeg: "Load and reps per leg"
+        }
+    }
 }
 
 /// A logged set — actual performance against a Workout. `exerciseID` lets logged
@@ -170,6 +188,8 @@ struct SessionSet: Codable, Equatable, Identifiable {
     /// tagged (legacy rows, watch-logged sets, exercises with no machines).
     /// Optional-typed so pre-0023 rows and old snapshots/buffers decode to nil.
     var machineID: Machine.ID? = nil
+    /// Legacy sets used the total-load convention.
+    var loadConvention: LoadConvention? = nil
 }
 
 struct WorkoutSession: Codable, Equatable, Identifiable {

@@ -1,209 +1,222 @@
 import SwiftUI
 import PhotosUI
 
-/// Which physical machine the current exercise's sets are tagged with, and the
-/// one place machines are managed (BAK-311): create with the inline field,
-/// rename / photograph / archive from a row's context menu. The slot's default
-/// is seeded upstream to the last-used machine, so the common case never opens
-/// this sheet; tapping a row (or "No machine") re-tags the slot, re-scopes the
-/// progression suggestion, and dismisses.
 struct MachinePickerSheet: View {
     let model: ActiveWorkoutModel
     @Environment(Theme.self) private var theme
-    @Environment(\.machinePhotoStore) private var photoStore
-
-    @State private var newName = ""
-    @State private var renameTarget: Machine?
-    @State private var renameText = ""
-    @State private var photoTarget: Machine.ID?
-    @State private var showsPhotoPicker = false
-    @State private var photoItem: PhotosPickerItem?
-    /// Bumped after any photo write/delete; the row list re-resolves its
-    /// thumbnails off this (file contents aren't observable state).
+    @Environment(\.machinePhotoStore) private var photos
+    @State private var editor: Machine?
+    @State private var adding = false
+    @State private var busy = false
     @State private var photoVersion = 0
 
-    private var exIdx: Int { model.currentStep.exIdx }
-    private var machines: [Machine] { model.machineOptions(forExercise: exIdx) }
-    private var selectedID: Machine.ID? { model.selectedMachineID(forExercise: exIdx) }
+    private var slot: Int { model.currentStep.exIdx }
+    private var options: [Machine] { model.machineOptions(forExercise: slot) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: theme.spacing[2]) {
-            Text("MACHINE")
-                .pulseStyle(.monoBody)
-                .foregroundStyle(theme.inkSoft)
+            Text("MACHINE").pulseStyle(.monoBody).foregroundStyle(theme.inkSoft)
                 .accessibilityIdentifier("machine.header")
-            Text(model.displayName(forExercise: exIdx))
-                .font(.title3.bold()).foregroundStyle(theme.ink)
-            Text("Same movement, different apparatus — weights only compare on the same machine.")
-                .pulseStyle(.caption)
-                .foregroundStyle(theme.inkSoft)
+            Text(model.displayName(forExercise: slot)).pulseStyle(.rowTitle)
             ScrollView {
-                VStack(spacing: theme.spacing[2]) {
-                    ForEach(machines) { machine in
-                        machineRow(machine)
+                VStack(alignment: .leading, spacing: theme.spacing[2]) {
+                    ForEach(options.sorted { lhs, rhs in
+                        let preferred = model.preferredMachine(forExercise: slot)?.id
+                        return lhs.id == preferred && rhs.id != preferred
+                    }) { machine in row(machine) }
+                    Button("No machine") {
+                        model.selectMachine(nil, forExercise: slot)
+                        model.activeSheet = nil
                     }
-                    if !machines.isEmpty { noMachineRow }
+                    .buttonStyle(.bordered).accessibilityIdentifier("machine.row.none")
+                    if model.selectedMachineID(forExercise: slot) == nil {
+                        Picker("Logging convention", selection: Binding(
+                            get: { model.setup(for: slot).convention },
+                            set: { model.setConvention($0, forExercise: slot) })) {
+                            ForEach(LoadConvention.allCases, id: \.self) { Text($0.label).tag($0) }
+                        }
+                        .pickerStyle(.menu)
+                    }
+                    if let message = model.machineError {
+                        Text(message).pulseStyle(.caption).foregroundStyle(theme.inkSoft)
+                        Button("Retry loading machines") { Task { await model.refreshMachines(forExercise: slot) } }
+                    }
                 }
-                .id(photoVersion)
             }
-            .scrollBounceBehavior(.basedOnSize)
-            addRow
+            Button {
+                adding = true
+                editor = Machine(exerciseID: model.displayedExercise(forExercise: slot).id, name: "")
+            } label: { Label("Add machine", systemImage: "plus") }
+            .buttonStyle(PressableButtonStyle(variant: .secondary, size: .md))
+            .accessibilityIdentifier("machine.add")
         }
-        .padding(theme.spacing[5])
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(theme.bg)
-        .photosPicker(isPresented: $showsPhotoPicker, selection: $photoItem, matching: .images)
-        .onChange(of: photoItem) {
-            // `photoTarget` is cleared here (not by the picker's dismissal) so
-            // the selected item can never race the target it belongs to.
-            guard let item = photoItem, let target = photoTarget else { return }
-            Task {
-                if let data = try? await item.loadTransferable(type: Data.self) {
-                    try? photoStore.savePhoto(data, for: target)
-                    photoVersion += 1
-                }
-                photoItem = nil
-                photoTarget = nil
-            }
-        }
-        .alert("Rename machine", isPresented: Binding(
-            get: { renameTarget != nil },
-            set: { if !$0 { renameTarget = nil } })
-        ) {
-            TextField("Name", text: $renameText)
-            Button("Save") {
-                if let target = renameTarget {
-                    let name = renameText
-                    Task { await model.renameMachine(target.id, to: name, forExercise: exIdx) }
-                }
-                renameTarget = nil
-            }
-            Button("Cancel", role: .cancel) { renameTarget = nil }
-        }
-    }
-
-    private func machineRow(_ machine: Machine) -> some View {
-        let selected = machine.id == selectedID
-        return Button {
-            model.selectMachine(machine.id, forExercise: exIdx)
-            model.activeSheet = nil
-        } label: {
-            HStack(spacing: theme.spacing[2]) {
-                thumbnail(for: machine)
-                Text(machine.name)
-                    .pulseStyle(.rowTitle)
-                    .foregroundStyle(theme.ink)
-                    .lineLimit(1)
-                Spacer()
-                if selected {
-                    Image(systemName: "checkmark")
-                        .pulseStyle(.iconSmall)
-                        .foregroundStyle(theme.accent)
-                }
-            }
-            .padding(theme.spacing[2])
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(theme.surface, in: RoundedRectangle(cornerRadius: theme.radiusCard))
-            .overlay(RoundedRectangle(cornerRadius: theme.radiusCard)
-                .strokeBorder(selected ? theme.accent : .clear, lineWidth: 1.5))
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("machine.row.\(machine.name)")
-        .contextMenu {
-            Button("Rename") { renameTarget = machine; renameText = machine.name }
-            Button(photoStore.photoURL(for: machine.id) == nil ? "Add photo" : "Replace photo") {
-                photoTarget = machine.id
-                showsPhotoPicker = true
-            }
-            if photoStore.photoURL(for: machine.id) != nil {
-                Button("Remove photo", role: .destructive) {
-                    photoStore.deletePhoto(for: machine.id)
-                    photoVersion += 1
-                }
-            }
-            Button("Archive", role: .destructive) {
-                // An archived machine never reappears in any picker, so its
-                // on-device photo is unreachable from here on — delete it so
-                // archiving doesn't leak storage that nothing can ever surface.
-                photoStore.deletePhoto(for: machine.id)
+        .padding(theme.spacing[5]).foregroundStyle(theme.ink)
+        .frame(maxWidth: .infinity, alignment: .leading).background(theme.bg)
+        .disabled(busy)
+        .task { await model.refreshMachines(forExercise: slot) }
+        .sheet(item: $editor) { machine in
+            MachineSetupEditor(initial: machine, units: model.units, adding: adding) { draft in
+                await model.saveSetup(draft, forExercise: slot, select: adding) != nil
+            } onFinish: {
                 photoVersion += 1
-                Task { await model.archiveMachine(machine.id, forExercise: exIdx) }
+                editor = nil
+                if adding { model.activeSheet = nil }
             }
         }
     }
 
-    /// Explicitly untag the slot — distinct from "never chose", which keeps
-    /// the last-used default seeding eligible. Only offered once machines
-    /// exist; before that every set is untagged anyway.
-    private var noMachineRow: some View {
-        let selected = selectedID == nil
-        return Button {
-            model.selectMachine(nil, forExercise: exIdx)
-            model.activeSheet = nil
-        } label: {
-            HStack {
-                Text("No machine")
-                    .pulseStyle(.rowTitle)
-                    .foregroundStyle(theme.inkSoft)
-                Spacer()
-                if selected {
-                    Image(systemName: "checkmark")
-                        .pulseStyle(.iconSmall)
-                        .foregroundStyle(theme.accent)
-                }
-            }
-            .padding(theme.spacing[2])
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(theme.surface, in: RoundedRectangle(cornerRadius: theme.radiusCard))
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("machine.row.none")
-    }
-
-    /// The optional identification photo, or a quiet placeholder. Stored
-    /// on-device only (see `MachinePhotoStoring`).
-    @ViewBuilder private func thumbnail(for machine: Machine) -> some View {
-        // 40pt: glanceable identification thumbnail — deliberately under the
-        // 44pt HIG hit-target minimum because the whole row is the tap target,
-        // not the image.
-        if let url = photoStore.photoURL(for: machine.id),
-           let image = UIImage(contentsOfFile: url.path) {
-            Image(uiImage: image)
-                .resizable()
-                .scaledToFill()
-                .frame(width: 40, height: 40)
-                .clipShape(RoundedRectangle(cornerRadius: theme.radiusChip))
-        } else {
-            RoundedRectangle(cornerRadius: theme.radiusChip)
-                .fill(theme.surface2)
-                .frame(width: 40, height: 40)
-                .overlay(Image(systemName: "photo")
-                    .pulseStyle(.iconSmall)
-                    .foregroundStyle(theme.inkFaint))
-        }
-    }
-
-    private var addRow: some View {
-        HStack(spacing: theme.spacing[2]) {
-            TextField("Add machine (e.g. Hammer press)", text: $newName)
-                .textFieldStyle(.plain)
-                .pulseStyle(.body)
-                .foregroundStyle(theme.ink)
-                .accessibilityIdentifier("machine.addField")
-            Button("Add") {
-                let name = newName
-                Task {
-                    if await model.addMachine(named: name, forExercise: exIdx) != nil {
-                        newName = ""
+    private func row(_ machine: Machine) -> some View {
+        let preferred = model.preferredMachine(forExercise: slot)?.id == machine.id
+        return HStack(spacing: theme.spacing[2]) {
+            Button {
+                model.selectMachine(machine.id, forExercise: slot)
+                model.activeSheet = nil
+            } label: {
+                HStack(spacing: theme.spacing[2]) {
+                    if let url = photos.photoURL(for: machine.id), let image = UIImage(contentsOfFile: url.path) {
+                        Image(uiImage: image).resizable().scaledToFill()
+                            .frame(width: theme.spacing[6] * 2, height: theme.spacing[6] * 2)
+                            .clipShape(RoundedRectangle(cornerRadius: theme.radiusChip)).id(photoVersion)
+                    }
+                    VStack(alignment: .leading) {
+                        Text(machine.name).pulseStyle(.rowTitle)
+                        Text(preferred ? "Preferred" : "Alternative").pulseStyle(.caption)
+                        if !machine.notes.isEmpty { Text(machine.notes).pulseStyle(.rowSub) }
+                    }
+                    Spacer()
+                    if model.selectedMachineID(forExercise: slot) == machine.id {
+                        Image(systemName: "checkmark").foregroundStyle(theme.accent)
+                    }
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityIdentifier("machine.row.\(machine.name)")
+            Menu {
+                if !preferred {
+                    Button("Make preferred") {
+                        busy = true
+                        Task { await model.preferMachine(machine.id, forExercise: slot); busy = false }
                     }
                 }
+                Button("Edit details") { adding = false; editor = machine }
+                Button("Archive", role: .destructive) {
+                    busy = true
+                    Task {
+                        await model.archiveMachine(machine.id, forExercise: slot)
+                        if !options.contains(where: { $0.id == machine.id }) { photos.deletePhoto(for: machine.id) }
+                        busy = false
+                    }
+                }
+            } label: {
+                Image(systemName: "ellipsis.circle").padding(theme.spacing[2])
             }
-            .pulseStyle(.captionEmphasis)
-            .foregroundStyle(theme.accent)
-            .disabled(newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            .accessibilityIdentifier("machine.addButton")
+            .accessibilityLabel("Options for \(machine.name)")
         }
         .padding(theme.spacing[2])
         .background(theme.surface, in: RoundedRectangle(cornerRadius: theme.radiusCard))
     }
+}
+
+private struct MachineSetupEditor: View {
+    @Environment(Theme.self) private var theme
+    @Environment(\.machinePhotoStore) private var photos
+    @Environment(\.dismiss) private var dismiss
+    let units: Units
+    let adding: Bool
+    let save: (Machine) async -> Bool
+    let onFinish: () -> Void
+    @State private var draft: Machine
+    @State private var loadList: String
+    @State private var photo: PhotosPickerItem?
+    @State private var removePhoto = false
+    @State private var saving = false
+    @State private var error: String?
+
+    init(initial: Machine, units: Units, adding: Bool,
+         save: @escaping (Machine) async -> Bool, onFinish: @escaping () -> Void) {
+        self.units = units
+        self.adding = adding
+        self.save = save
+        self.onFinish = onFinish
+        _draft = State(initialValue: initial)
+        _loadList = State(initialValue: initial.stack.map { WeightFormat.numeral($0, unit: units) }.joined(separator: ", "))
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                TextField("Nickname", text: $draft.name).accessibilityIdentifier("machine.addField")
+                TextField("Location or notes", text: $draft.notes, axis: .vertical)
+                Picker("Logging convention", selection: $draft.convention) {
+                    ForEach(LoadConvention.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                Section("Available loads (\(units.suffix))") {
+                    TextField("e.g. 11, 19, 31", text: $loadList)
+                        .accessibilityIdentifier("machine.stack")
+                    Text("Leave blank for freely adjustable weights.").pulseStyle(.caption)
+                }
+                Section {
+                    PhotosPicker(selection: $photo, matching: .images) {
+                        Label(photo == nil ? "Choose on-device photo" : "Photo selected", systemImage: "photo")
+                    }
+                    if photos.photoURL(for: draft.id) != nil || photo != nil {
+                        Button("Remove photo", role: .destructive) { photo = nil; removePhoto = true }
+                    }
+                }
+                if let error { Text(error).pulseStyle(.caption).foregroundStyle(theme.ink) }
+            }
+            .navigationTitle(adding ? "Add machine" : "Edit machine")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { Task { await submit() } }
+                        .disabled(draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .accessibilityIdentifier("machine.addButton")
+                }
+            }
+            .disabled(saving)
+        }.interactiveDismissDisabled(saving)
+    }
+
+    private func submit() async {
+        guard !saving else { return }
+        saving = true
+        defer { saving = false }
+        let fields = loadList.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parts = fields.isEmpty ? [] : fields.components(separatedBy: ",")
+        let numbers = parts.compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+        guard numbers.count == parts.count, numbers.allSatisfy({ Machine.validLoad(units.toKg($0)) }) else {
+            error = "Enter valid stack weights separated by commas."
+            return
+        }
+        // Keep exact kg when only a name or photo changes in imperial display.
+        let original = draft.stack.map { WeightFormat.numeral($0, unit: units) }.joined(separator: ", ")
+        if fields != original { draft.loadsKg = Array(Set(numbers.map { units.toKg($0) })).sorted() }
+        var data: Data?
+        if let photo {
+            data = try? await photo.loadTransferable(type: Data.self)
+            guard let data, UIImage(data: data) != nil else {
+                error = "Couldn’t read that photo. Choose it again."
+                return
+            }
+        }
+        guard await save(draft) else {
+            error = "Couldn’t save this machine. Check your connection and retry."
+            return
+        }
+        do {
+            if let data { try photos.savePhoto(data, for: draft.id) }
+            else if removePhoto { photos.deletePhoto(for: draft.id) }
+            onFinish()
+        } catch {
+            self.error = "Machine saved. Couldn’t save its photo on this device."
+        }
+    }
+}
+
+#Preview {
+    let model = ActiveWorkoutModel(exerciseRepo: MockSwapAlternativesRepository(),
+                                   historyRepo: MockHistoryRepository(tagged: true),
+                                   sessionWriter: MockSessionWriter(), machineRepo: MockMachineRepository())
+    model.startWorkout(ActiveWorkoutSample.workout)
+    return MachinePickerSheet(model: model).environment(Theme())
 }

@@ -11,7 +11,10 @@ struct HistorySheet: View {
     /// once, then re-sectioned per pill in-memory (no repository round-trip on
     /// each tap).
     @State private var allGroups: [HistoricSetGroup] = []
+    @State private var sessionLimit = 10
     @State private var loaded = false
+    @State private var tagging: SessionSet.ID?
+    @State private var tagError: String?
     /// nil until seeded to the workout-selected variation (`seedSelection`).
     /// Pills only show with 2+ variations, where every real selection is a
     /// non-nil id, so nil unambiguously means "not yet seeded".
@@ -22,7 +25,7 @@ struct HistorySheet: View {
     private var showsPills: Bool { !variations.isEmpty }
     private var visibleSections: [HistorySheetSection] {
         HistorySheetGrouping.sections(allGroups, forVariation: selectedVariationID,
-                                      filtered: showsPills)
+                                      filtered: showsPills && selectedVariationID != nil)
     }
 
     var body: some View {
@@ -34,6 +37,11 @@ struct HistorySheet: View {
             Text(model.displayName(forExercise: exIdx))
                 .font(.title3.bold()).foregroundStyle(theme.ink)
             if showsPills { variationPills }
+            if let tagError { Text(tagError).pulseStyle(.caption).foregroundStyle(theme.inkSoft) }
+            if allGroups.count >= sessionLimit {
+                Button("Show earlier sessions") { sessionLimit += 10 }
+                    .pulseStyle(.captionEmphasis)
+            }
             if loaded && visibleSections.isEmpty {
                 emptyState
                 Spacer()
@@ -45,8 +53,10 @@ struct HistorySheet: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(theme.bg)
         .onAppear(perform: seedSelection)
-        .task {
-            allGroups = await model.historyGroups(for: exIdx)
+        .task(id: sessionLimit) {
+            let groups = await model.historyGroups(for: exIdx, limit: sessionLimit)
+            guard !Task.isCancelled else { return }
+            allGroups = groups
             loaded = true
         }
     }
@@ -54,6 +64,9 @@ struct HistorySheet: View {
     private var variationPills: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: theme.spacing[1]) {
+                Button("All") { selectedVariationID = nil }
+                    .pulseStyle(.rowSub).foregroundStyle(theme.ink)
+                    .accessibilityIdentifier("history.pill.all")
                 ForEach(variations) { variation in
                     let selected = variation.id == selectedVariationID
                     Button { selectedVariationID = variation.id } label: {
@@ -95,7 +108,7 @@ struct HistorySheet: View {
     private func sessionRows(_ section: HistorySheetSection) -> some View {
         ForEach(Array(section.sets.enumerated()), id: \.offset) { i, s in
             HStack(spacing: theme.spacing[2]) {
-                Text("\(s.reps) reps").foregroundStyle(theme.ink)
+                Text(s.loadConvention == .perHand ? "\(s.reps) / hand" : s.loadConvention == .perLeg ? "\(s.reps) / leg" : "\(s.reps) reps").foregroundStyle(theme.ink)
                 Text(SessionDateLabel.row(section.date))
                     .pulseStyle(.rowSub)
                     .foregroundStyle(theme.inkSoft)
@@ -107,6 +120,26 @@ struct HistorySheet: View {
                         .pulseStyle(.rowSub)
                         .foregroundStyle(theme.accent2)
                         .lineLimit(1)
+                }
+                if s.machineID == nil {
+                    Menu {
+                        ForEach(model.machineOptions(forExercise: exIdx)) { machine in
+                            Button(machine.name) {
+                                guard tagging == nil else { return }
+                                tagging = s.id
+                                Task {
+                                    let success = await model.tagHistorySet(s, in: section.id, with: machine.id)
+                                    allGroups = await model.historyGroups(for: exIdx, limit: sessionLimit)
+                                    tagError = success ? nil : model.machineError
+                                    tagging = nil
+                                }
+                            }
+                        }
+                    } label: {
+                        Text("Untagged").pulseStyle(.rowSub)
+                    }
+                    .disabled(tagging != nil || model.machineOptions(forExercise: exIdx).isEmpty)
+                    .accessibilityLabel("Tag untagged set")
                 }
                 Spacer()
                 Text(WeightFormat.weight(s.weight, unit: model.units))
@@ -120,7 +153,7 @@ struct HistorySheet: View {
             // One element per row: VoiceOver reads "10 reps, MON · AUG 17, 55 kg"
             // as a unit, and the scrolling test addresses a row by position —
             // numbered continuously across sessions via `rowOffset` (BAK-312).
-            .accessibilityElement(children: .combine)
+            .accessibilityElement(children: s.machineID == nil ? .contain : .combine)
             .accessibilityIdentifier("history.set.\(section.rowOffset + i)")
         }
     }

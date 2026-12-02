@@ -6,6 +6,7 @@ import Supabase
 /// Uses the shared signed-in client so RLS sees `auth.uid()`.
 struct SupabaseSessionWriter: SessionWriter {
     let client: SupabaseClient
+    var setupCache: WorkoutSetupCache?
 
     // Encoded with the client's convertToSnakeCase encoder → snake_case columns.
     private struct SessionRow: Encodable {
@@ -36,6 +37,9 @@ struct SupabaseSessionWriter: SessionWriter {
             // Upsert for the same idempotent-replay reason (BAK-67): a re-flushed
             // session re-writes its sets by `id` rather than duplicating them.
             try await client.from("session_sets").upsert(rows).execute()
+            for exercise in Set(session.sets.map(\.exerciseID)) {
+                await setupCache?.invalidate("target.\(exercise.uuidString).", for: userID)
+            }
         }
     }
 }
