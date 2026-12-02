@@ -1,30 +1,36 @@
 #!/usr/bin/env bash
 #
-# setup-mac-runner.sh — one-shot setup of a self-hosted GitHub Actions runner on
-# THIS Mac for BAKERSLCB/Pulse CI. The `build-test` job in .github/workflows/ci.yml
-# runs on `runs-on: [self-hosted, macOS]`; a macOS runner auto-applies the labels
-# `self-hosted`, `macOS` and its arch, which is exactly what that requires.
+# Set up the optional Deploy to Device runner for a private Pulse repository.
+# For public Pulse, run simulator CI on GitHub and install on a phone from Xcode.
 #
 # Prereqs on the Mac: Xcode (so `xcodebuild` works) and Homebrew (the workflow
-# installs `xcodegen` via `brew`). Keep this Mac powered on with the runner service
-# running — CI only fires while the runner is online.
+# installs `xcodegen` via `brew`) and the paired iPhone for installation.
 #
 # Usage:
-#   1. Open https://github.com/BAKERSLCB/Pulse/settings/actions/runners/new and copy
+#   1. Set PULSE_DEVICE_REPO to the owner/name of your private device repository.
+#   2. Open that repository's Settings → Actions → Runners and copy
 #      the token shown after `--token` (a one-time value, valid ~1 hour).
-#   2. ./scripts/setup-mac-runner.sh <TOKEN>
+#   3. ./scripts/setup-mac-runner.sh <TOKEN>
 #
 # Re-running is safe: it re-registers (--replace) and restarts the service.
 #
 set -euo pipefail
 
-REPO_URL="https://github.com/BAKERSLCB/Pulse"
+REPO_URL="https://github.com/${PULSE_DEVICE_REPO:-ch-leon/Pulse}"
 RUNNER_DIR="${HOME}/actions-runner-pulse"
 TOKEN="${1:-}"
 
 if [ -z "$TOKEN" ]; then
   echo "error: pass the registration token as the first argument." >&2
   echo "       grab it from ${REPO_URL}/settings/actions/runners/new" >&2
+  exit 1
+fi
+
+# A runner registered to a public repository can be requested by other workflows.
+# Verify the registration destination before downloading or changing a service.
+visibility=$(gh repo view "$REPO_URL" --json visibility --jq .visibility)
+if [ "$visibility" != "PRIVATE" ]; then
+  echo "Device runner registration requires a private repository. Install public Pulse from Xcode." >&2
   exit 1
 fi
 
@@ -77,10 +83,7 @@ cat <<EOF
     Verify it shows "Idle" (green) at: ${REPO_URL}/settings/actions/runners
 
 Next:
-  - The queued CI job on PR #62 should start within ~1 min and run ~25 min.
-  - Security gate (this repo is public): Settings -> Actions -> General ->
-    "Fork pull request workflows from outside collaborators" ->
-    Require approval for all external contributors.
+  - Use the Deploy to Device workflow when the paired iPhone is ready.
   - If a job fails instantly with 'brew: command not found' or
     'xcodegen: command not found', the service PATH is missing Homebrew. Fix:
         echo '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin' > "${RUNNER_DIR}/.path"

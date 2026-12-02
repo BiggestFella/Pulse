@@ -2,8 +2,8 @@
 #
 # select-simulator.sh (BAK-227): single source of truth for simulator selection,
 # shared by .github/workflows/ci.yml and .agent-loop/checks.yml so both always
-# test on the same device. Picks whatever iPhone simulator the machine actually
-# has (never pins a model/OS that drifts between images), pre-boots it so the
+# test on the same device. An optional iOS version (such as 26.5) selects a
+# runtime on images with multiple versions. Pre-boots the chosen iPhone so the
 # first XCUITest launch isn't paying for a cold boot, and prints the UDID —
 # and only the UDID — on stdout:
 #
@@ -11,12 +11,15 @@
 #
 set -euo pipefail
 
-AVAILABLE_IDS=$(xcrun simctl list devices available \
-  | grep -E 'iPhone' \
-  | grep -oE '[0-9A-Fa-f-]{36}')
+runtime="${1:-}"
+AVAILABLE_IDS=$(xcrun simctl list devices available --json | jq -r --arg version "${runtime//./-}" '
+  .devices | to_entries[]
+  | select($version == "" or .key == ("com.apple.CoreSimulator.SimRuntime.iOS-" + $version))
+  | .value[] | select(.name | startswith("iPhone")) | .udid
+')
 
 if [ -z "$AVAILABLE_IDS" ]; then
-  echo "error: no available iPhone simulator found (xcrun simctl list devices available)" >&2
+  echo "error: no available iPhone simulator found${runtime:+ for iOS $runtime}" >&2
   exit 1
 fi
 
