@@ -233,26 +233,18 @@ final class CachedScheduleRepository: ScheduleRepository {
         // request was answered before, so a day absent from the snapshot is
         // genuinely unplanned — never a fabricated empty for unfetched days.
         let key = "schedule.plans.\(stableKeyHash(strings.sorted().joined(separator: "|")))"
-        do {
+        let byDay = try await serveRemoteFirst(key, cache: cache, status: status) {
             let fresh = try await inner.plans(on: dates)
-            // Snapshot by day string, then rebuild against the CALLER's dates on
-            // a hit — the protocol promises `result[d]` for the exact instants
-            // passed in, and a later same-days request may carry different times.
-            var byDay: [String: DayPlan] = [:]
-            for (date, plan) in fresh { byDay[Self.dayFmt.string(from: date)] = plan }
-            cache.save(byDay, key: key)
-            status.servedFresh()
-            return fresh
-        } catch {
-            guard SaveClassification.isOffline(error),
-                  let byDay = cache.load([String: DayPlan].self, key: key) else { throw error }
-            status.servedFromCache()
-            var result: [Date: DayPlan] = [:]
-            for (date, string) in zip(dates, strings) {
-                if let plan = byDay[string] { result[date] = plan }
-            }
-            return result
+            var grouped: [String: DayPlan] = [:]
+            for (date, plan) in fresh { grouped[Self.dayFmt.string(from: date)] = plan }
+            return grouped
         }
+        // The caller can request a different instant on a previously cached day.
+        var result: [Date: DayPlan] = [:]
+        for (date, string) in zip(dates, strings) {
+            if let plan = byDay[string] { result[date] = plan }
+        }
+        return result
     }
 
     func upcoming(from date: Date, days: Int) async throws -> [(date: Date, plan: DayPlan)] {

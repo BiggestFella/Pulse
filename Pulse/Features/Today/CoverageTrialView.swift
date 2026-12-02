@@ -8,7 +8,8 @@ struct CoverageTrialView: View {
 
     var body: some View {
         CoverageCard(planned: planned, workouts: workouts, onStart: onStart,
-                     preferences: repos.coverage, sessions: repos.sessions, catalog: repos.exercises)
+                     preferences: repos.coverage, sessions: repos.sessions, catalog: repos.exercises,
+                     bufferedSessions: { repos.pendingStore.all() })
     }
 }
 
@@ -23,11 +24,13 @@ private struct CoverageCard: View {
     @State private var reason = ""
 
     init(planned: Workout?, workouts: [Workout], onStart: @escaping (Workout) -> Void,
-         preferences: any CoverageRepository, sessions: any SessionRepository, catalog: any ExerciseRepository) {
+         preferences: any CoverageRepository, sessions: any SessionRepository, catalog: any ExerciseRepository,
+         bufferedSessions: @escaping () -> [WorkoutSession]) {
         self.planned = planned
         self.workouts = workouts
         self.onStart = onStart
-        _model = State(initialValue: CoverageTrialModel(preferences: preferences, sessions: sessions, catalog: catalog))
+        _model = State(initialValue: CoverageTrialModel(preferences: preferences, sessions: sessions, catalog: catalog,
+                                                      bufferedSessions: bufferedSessions))
     }
 
     var body: some View {

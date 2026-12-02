@@ -20,8 +20,9 @@ struct WatchSetView: View {
                 Text(model.weightLabel).font(.title3.bold())
             }
             .padding(.vertical, 2)
-            Button("Log set") { model.logSet() }
+            Button(s.targetReady == false ? "Check set on iPhone" : "Log set") { model.logSet() }
                 .buttonStyle(.borderedProminent)
+                .disabled(s.targetReady == false)
             Button("Skip set") { model.skipSet() }
                 .buttonStyle(.bordered)
             WatchMetricsStrip(metrics: model.metrics)

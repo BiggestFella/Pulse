@@ -71,8 +71,9 @@ extension WorkoutSyncTests {
     }
 
     // AC3: builder pulls the engine's current step, seeds, phase, restEndsAt.
-    func testBuilderProjectsActiveStep() {
+    func testBuilderProjectsActiveStep() async {
         let m = started()                                   // step 0 = bench warmup
+        await m.awaitSuggestion()
         let snap = WorkoutSyncSnapshotBuilder.make(from: m, soundOnRestEnd: true)
         XCTAssertTrue(snap.isActive)
         XCTAssertEqual(snap.phase, .active)
@@ -98,8 +99,8 @@ extension WorkoutSyncTests {
 
     // BAK-229 — a snapshot built synchronously after a step change (exactly what
     // WatchSyncBridge does inside the stepIdx onChange) must not carry the
-    // previous step's suggested weight; it falls back to the exercise's last
-    // working weight until the new step's suggestion loads.
+    // previous step's suggested weight. A wrist confirmation must wait for
+    // the newly selected setup and match the target that the watch displayed.
     func testSnapshotAfterStepChangeDoesNotCarryPreviousSuggestion() async throws {
         let m = ActiveWorkoutModel(exerciseRepo: MockSwapAlternativesRepository(),
                                    historyRepo: MetTargetHistoryRepository(),
@@ -111,9 +112,19 @@ extension WorkoutSyncTests {
         let suggested = try XCTUnwrap(m.currentSuggestion)
         XCTAssertEqual(suggested.weight, 62.5, accuracy: 0.001)   // 60 + 2.5 bump
 
+        let previousTarget = m.watchTargetID
         m.skipSet()                                   // → step 2; suggestion cleared
         let snap = WorkoutSyncSnapshotBuilder.make(from: m, soundOnRestEnd: true)
-        XCTAssertEqual(try XCTUnwrap(snap.targetWeight), 60, accuracy: 0.001)  // last weight, not 62.5
+        XCTAssertNil(snap.targetWeight)
+        XCTAssertEqual(snap.targetReady, false)
+        let loggedCount = m.loggedSets.count
+        WorkoutCommandApplier.apply(.logSet, to: m)
+        XCTAssertEqual(m.loggedSets.count, loggedCount)
+        await m.awaitSuggestion()
+        WorkoutCommandApplier.apply(.confirmSet(previousTarget), to: m)
+        XCTAssertEqual(m.loggedSets.count, loggedCount)
+        WorkoutCommandApplier.apply(.confirmSet(m.watchTargetID), to: m)
+        XCTAssertEqual(m.loggedSets.count, loggedCount + 1)
     }
 
     // AC3: a not-started model projects the idle snapshot (join-only).
@@ -158,8 +169,9 @@ final class WorkoutCommandApplierTests: XCTestCase {
     }
 
     // AC1: logSet command advances the model exactly as an in-app log would.
-    func testLogSetCommandMatchesInAppLog() {
+    func testLogSetCommandMatchesInAppLog() async {
         let actual = started()
+        await actual.awaitSuggestion()
         WorkoutCommandApplier.apply(.logSet, to: actual)        // step 0 → rest
 
         let expected = started()
@@ -255,8 +267,9 @@ final class WatchSyncBridgeTests: XCTestCase {
     }
 
     // AC1 + re-broadcast: an inbound command is applied then a fresh snapshot is pushed.
-    func testInboundCommandAppliesThenRebroadcasts() {
+    func testInboundCommandAppliesThenRebroadcasts() async {
         let m = started()
+        await m.awaitSuggestion()
         let ch = MockWorkoutSyncChannel()
         let bridge = WatchSyncBridge(model: m, channel: ch, soundOnRestEnd: { true })
         bridge.sync()

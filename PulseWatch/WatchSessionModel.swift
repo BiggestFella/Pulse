@@ -55,7 +55,10 @@ final class WatchSessionModel {
     }
 
     // MARK: - commands (fire-and-forget; phone re-broadcasts the result)
-    func logSet()           { channel.send(command: .logSet) }
+    func logSet() {
+        guard snapshot.targetReady != false else { return }
+        channel.send(command: snapshot.targetID.map(WorkoutCommand.confirmSet) ?? .logSet)
+    }
     func skipSet()          { channel.send(command: .skipSet) }
     func skipRest()         { channel.send(command: .skipRest) }
     func adjustRest(_ d: TimeInterval) { channel.send(command: .adjustRest(delta: d)) }
@@ -64,11 +67,13 @@ final class WatchSessionModel {
     /// `targetWeight` is canonical kg; render in the phone's display unit
     /// (BAK-239). An older phone build sends no `unit` → fall back to kg.
     var weightLabel: String {
+        guard snapshot.targetReady != false else { return "—" }
         guard let w = snapshot.targetWeight, w > 0 else { return "BW" }
         let unit = snapshot.unit ?? .kg
         return "\(unit.numeral(fromKg: w)) \(unit.suffix)"
     }
     var repsLabel: String {
-        snapshot.isFailure ? "∞" : "\(snapshot.targetReps ?? 0)"
+        guard snapshot.targetReady != false else { return "—" }
+        return snapshot.isFailure ? "∞" : "\(snapshot.targetReps ?? 0)"
     }
 }

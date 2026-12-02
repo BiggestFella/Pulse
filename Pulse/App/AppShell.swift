@@ -53,9 +53,7 @@ struct AppShell: View {
         // Support so a background termination can be resumed. Gated out of the
         // `-uiMock` UI-test path (like the Live Activity / rest cues) so the suite
         // never resumes a session left behind by a previous run.
-        let sessionStore: ActiveSessionPersisting = useMock
-            ? NoopActiveSessionStore()
-            : FileActiveSessionStore()
+        let sessionStore = container.activeSessionStore
         self.activeSessionStore = sessionStore
         let session = ActiveWorkoutModel(
             exerciseRepo: swaps,
@@ -173,17 +171,7 @@ struct AppShell: View {
                 session.rotationWorkoutIDs = Set(cycle.workoutIDs)
             }
             await container.flushPending()   // BAK-32: drain any buffered session at launch
-            // BAK-265: recover a session left behind by a background termination
-            // and offer it as a resume prompt (not an auto-takeover). A session
-            // that's gone stale — started longer ago than we'd sensibly resume —
-            // is dropped rather than surfaced.
-            if !session.isActive, let saved = activeSessionStore.load() {
-                if Date().timeIntervalSince(saved.startedAt) <= Self.resumeMaxAge {
-                    resumable = saved
-                } else {
-                    activeSessionStore.clear()
-                }
-            }
+            await recoverActiveSession()
             // BAK-63/BAK-44: apply the user's persisted preferences here on appear —
             // settings load async but the session is built synchronously (per-workout
             // rest overrides still come from the workout itself).
@@ -208,7 +196,12 @@ struct AppShell: View {
         }
         .onChange(of: scenePhase) { _, phase in
             // Returning to the foreground is a good moment to retry a pending sync.
-            if phase == .active { Task { await container.flushPending() } }
+            if phase == .active {
+                Task {
+                    await container.flushPending()
+                    await recoverActiveSession()
+                }
+            }
         }
         // Starting (or resuming) any workout supersedes the recovered session, so
         // drop the resume prompt once a session is running — otherwise finishing
@@ -247,7 +240,7 @@ struct AppShell: View {
 
     /// Session takeover replaces the whole shell (no tab bar) while active.
     @ViewBuilder private var shell: some View {
-        if session.isActive {
+        if session.isActive && session.belongsToCurrentAccount {
             ActiveWorkoutFlowView(model: session)
                 .accessibilityIdentifier("activeFlow.root")
         } else {
@@ -255,7 +248,7 @@ struct AppShell: View {
             // prompt; resuming flips `session.isActive` and takes over full-screen.
             tabs
                 .safeAreaInset(edge: .top) {
-                    if let saved = resumable {
+                    if let saved = resumable, activeSessionStore.owns(saved) {
                         ResumeWorkoutBanner(
                             workoutName: saved.workout.name,
                             startedAt: saved.startedAt,
@@ -265,13 +258,42 @@ struct AppShell: View {
                                 resumable = nil
                             },
                             onDiscard: {
-                                activeSessionStore.clear()
+                                if activeSessionStore.owns(saved) { activeSessionStore.clear() }
                                 resumable = nil
                             })
                         .transition(.move(edge: .top).combined(with: .opacity))
                     }
                 }
                 .animation(.easeOut(duration: 0.28), value: resumable)
+        }
+    }
+
+    /// Retry legacy ownership verification on foreground after an offline launch.
+    private func recoverActiveSession() async {
+        guard !(session.isActive && session.belongsToCurrentAccount) else { return }
+        await activeSessionStore.migrateLegacySnapshot()
+        guard !(session.isActive && session.belongsToCurrentAccount) else { return }
+        guard let saved = activeSessionStore.load() else { resumable = nil; return }
+        if saved.phase == .summary, let id = saved.sessionID {
+            let local = container.pendingStore.all() + container.pendingStore.quarantined
+            let buffered = local.contains(where: saved.wasAccepted(as:))
+            var accepted = buffered
+            if !buffered, let remote = try? await container.sessions.fetchSession(id: id) {
+                accepted = saved.wasAccepted(as: remote)
+            }
+            guard !(session.isActive && session.belongsToCurrentAccount), activeSessionStore.owns(saved),
+                  activeSessionStore.load() == saved else { return }
+            if accepted {
+                activeSessionStore.clear()
+                resumable = nil
+                return
+            }
+        }
+        if saved.finishingSession != nil || Date().timeIntervalSince(saved.startedAt) <= Self.resumeMaxAge {
+            resumable = saved
+        } else {
+            activeSessionStore.clear()
+            resumable = nil
         }
     }
 

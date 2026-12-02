@@ -32,6 +32,8 @@ struct ActiveSessionSnapshot: Codable, Equatable {
 
     var conventionOverrides: [Int: LoadConvention]?
     // Optional so pre-editing snapshots resume with their original template order.
+    var finishingSession: WorkoutSession?
+    var ownerID: UUID?
     var sessionID: UUID?
     var stepOrder: [Int]?
     var templateStepCount: Int?
@@ -41,18 +43,20 @@ struct ActiveSessionSnapshot: Codable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case version, workout, phase, stepIdx, doneSteps, swaps, loggedSets,
-             startedAt, restEndsAt, machineSelections, conventionOverrides, sessionID, stepOrder, templateStepCount, recordedMachineNames, recordedExercises, correctedSetIDs
+             startedAt, restEndsAt, machineSelections, conventionOverrides, finishingSession, ownerID, sessionID, stepOrder, templateStepCount, recordedMachineNames, recordedExercises, correctedSetIDs
     }
 
     init(workout: Workout, phase: ActiveWorkoutModel.Phase, stepIdx: Int,
          doneSteps: Set<Int>, swaps: [Int: ExerciseSelection],
          loggedSets: [Int: SessionSet], startedAt: Date, restEndsAt: Date?,
          machineSelections: [Int: Machine.ID?] = [:], conventionOverrides: [Int: LoadConvention]? = nil,
-         sessionID: UUID? = nil, stepOrder: [Int]? = nil, templateStepCount: Int? = nil,
+         finishingSession: WorkoutSession? = nil, ownerID: UUID? = nil, sessionID: UUID? = nil, stepOrder: [Int]? = nil, templateStepCount: Int? = nil,
          recordedMachineNames: [UUID: String]? = nil, recordedExercises: [UUID: Exercise]? = nil, correctedSetIDs: Set<UUID>? = nil) {
         self.workout = workout; self.phase = phase; self.stepIdx = stepIdx
         self.doneSteps = doneSteps; self.swaps = swaps; self.loggedSets = loggedSets
         self.startedAt = startedAt; self.restEndsAt = restEndsAt
+        self.finishingSession = finishingSession
+        self.ownerID = ownerID
         self.sessionID = sessionID
         self.stepOrder = stepOrder
         self.templateStepCount = templateStepCount
@@ -79,6 +83,8 @@ struct ActiveSessionSnapshot: Codable, Equatable {
         startedAt = try c.decode(Date.self, forKey: .startedAt)
         restEndsAt = try c.decodeIfPresent(Date.self, forKey: .restEndsAt)
         conventionOverrides = try c.decodeIfPresent([Int: LoadConvention].self, forKey: .conventionOverrides)
+        finishingSession = try c.decodeIfPresent(WorkoutSession.self, forKey: .finishingSession)
+        ownerID = try c.decodeIfPresent(UUID.self, forKey: .ownerID)
         sessionID = try c.decodeIfPresent(UUID.self, forKey: .sessionID)
         stepOrder = try c.decodeIfPresent([Int].self, forKey: .stepOrder)
         templateStepCount = try c.decodeIfPresent(Int.self, forKey: .templateStepCount)
@@ -87,5 +93,16 @@ struct ActiveSessionSnapshot: Codable, Equatable {
         correctedSetIDs = try c.decodeIfPresent(Set<UUID>.self, forKey: .correctedSetIDs)
         machineSelections = try c.decodeIfPresent([Int: Machine.ID?].self,
                                                   forKey: .machineSelections) ?? [:]
+    }
+}
+
+extension ActiveSessionSnapshot {
+    /// An acknowledgement may have been lost after Supabase committed. A parent
+    /// row on its own cannot acknowledge a partially written set list. Corrections
+    /// can legitimately change values, so reconcile by immutable result IDs.
+    func wasAccepted(as session: WorkoutSession) -> Bool {
+        guard phase == .summary, session.id == sessionID, session.endedAt != nil else { return false }
+        let expectedIDs = Set(finishingSession?.sets.map(\.id) ?? loggedSets.values.map(\.id))
+        return expectedIDs.isSubset(of: Set(session.sets.map(\.id)))
     }
 }

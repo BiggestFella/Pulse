@@ -34,6 +34,7 @@ final class RepositoryContainer {
     let sessionWriter: any SessionWriter
     /// Durable buffer of finished-but-unsynced sessions; drives the Today tab's
     /// "pending sync" indicator (BAK-32).
+    let activeSessionStore: any ActiveSessionPersisting
     let pendingStore: PendingSessionStore
     private let bufferedWriter: BufferedSessionWriter
     /// Set while the most recent content read was served from the offline read
@@ -57,17 +58,12 @@ final class RepositoryContainer {
         let readStatus = OfflineReadStatus()
         offlineReads = readStatus
         let store: PendingSessionStore
+        let baseWriter: any SessionWriter
         if useMock {
             let dir = FileManager.default.temporaryDirectory
                 .appendingPathComponent("pending-sessions-uitest-\(UUID().uuidString)")
+            activeSessionStore = NoopActiveSessionStore()
             store = PendingSessionStore(directory: dir)
-        } else {
-            store = PendingSessionStore()
-        }
-        pendingStore = store
-
-        let baseWriter: any SessionWriter
-        if useMock {
             let mockStore = MockStore()
             // `-uiTestError` forces every mock repository call to throw, so the
             // Today screen's error + retry state (composed from the container, BAK-24)
@@ -149,12 +145,27 @@ final class RepositoryContainer {
                 config = .placeholder
             }
             let client = SupabaseClientProvider.make(config)
+            struct OwnedID: Decodable { let id: UUID }
+            let ownsWorkout: (UUID, UUID) async throws -> Bool = { workout, owner in
+                let matches: [OwnedID] = try await client.from("workouts").select("id,programs!inner(user_id)")
+                    .eq("id", value: workout).eq("programs.user_id", value: owner).limit(1).execute().value
+                return !matches.isEmpty
+            }
+            let account = { client.auth.currentUser?.id }
+            activeSessionStore = FileActiveSessionStore(account: account, ownsLegacyWorkout: ownsWorkout)
+            store = PendingSessionStore(account: account, ownsLegacySession: { session, owner in
+                let saved: [OwnedID] = try await client.from("sessions").select("id")
+                    .eq("id", value: session.id).eq("user_id", value: owner).limit(1).execute().value
+                if !saved.isEmpty { return true }
+                guard let workout = session.workoutID else { return false }
+                return try await ownsWorkout(workout, owner)
+            })
             authGateway = AuthGateway(client: client)
             // BAK-236: content reads go through offline caching decorators —
             // remote-first, falling back to the last synced snapshot only on
             // offline-class failures. Writes through the same decorators drop
             // the snapshots they made stale.
-            let cache = OfflineReadCache()
+            let cache = OfflineReadCache(account: { client.auth.currentUser?.id })
             let setupCache = WorkoutSetupCache(storage: cache, account: { client.auth.currentUser?.id })
             readCache = cache
             positions = SupabasePositionRepository(client: client, cache: cache)
@@ -186,6 +197,7 @@ final class RepositoryContainer {
                 wrapping: SupabaseSessionWriter(client: client, setupCache: setupCache), health: health)
         }
 
+        pendingStore = store
         let buffered = BufferedSessionWriter(wrapping: baseWriter, store: store, monitor: monitor)
         bufferedWriter = buffered
         sessionWriter = buffered

@@ -22,6 +22,23 @@ final class MachineSetupTests: XCTestCase {
         } catch { XCTAssertEqual(error as? RepositoryError, .forced) }
     }
 
+    func testArchivedOnlyMachinesAllowAnUntaggedPlannedBaseline() async {
+        let exercise = ActiveWorkoutSample.bench
+        let store = MockStore(seeded: false)
+        var archived = Machine(exerciseID: exercise.id, name: "Removed bench")
+        archived.archivedAt = .now
+        store.machines = [archived]
+        let model = ActiveWorkoutModel(exerciseRepo: MockSwapAlternativesRepository(),
+            historyRepo: SessionHistory(sessions: InMemorySessionRepository(store: store)), sessionWriter: MockSessionWriter(),
+            machineRepo: InMemoryMachineRepository(store: store))
+        let slot = WorkoutExercise(exercise: exercise, variationID: exercise.variations.first?.id,
+                                   sets: [SetSpec(reps: 8, rir: 2, type: .working, weight: 64)])
+        model.startWorkout(Workout(name: "Press", order: 0, exercises: [slot]))
+        await model.awaitSuggestion()
+        XCTAssertNil(model.selectedMachineID(forExercise: 0))
+        XCTAssertEqual(model.seedWeight, 64)
+    }
+
     func testColdOfflineMachineLookupCanRetryWithoutBorrowingThePlan() async {
         let store = MockStore(seeded: false)
         let exercise = ActiveWorkoutSample.bench
@@ -79,7 +96,7 @@ final class MachineSetupTests: XCTestCase {
         let day = Date(timeIntervalSince1970: 1_000)
         let untagged = SessionSet(exerciseID: leg.id, variationID: variation, order: 1,
                                   reps: 12, weight: 15, type: .working)
-        store.sessions = [WorkoutSession(workoutID: nil, startedAt: day, sets: [
+        store.sessions = [WorkoutSession(workoutID: nil, startedAt: day, endedAt: day, sets: [
             SessionSet(exerciseID: leg.id, variationID: variation, order: 0,
                        reps: 12, weight: 19, type: .working, machineID: backup.id, loadConvention: .perLeg),
             untagged,

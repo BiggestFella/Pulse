@@ -26,7 +26,9 @@ struct SummaryView: View {
 
             if model.rotationWorkoutIDs.contains(model.workout.id),
                !model.loggedSets.isEmpty, model.loggedSets.count < model.steps.count {
-                Toggle("Count shortened workout in rotation", isOn: $countShortenedSession)
+                Toggle("Count shortened workout in rotation", isOn: Binding(
+                    get: { model.finalizedRotationChoice ?? countShortenedSession },
+                    set: { countShortenedSession = $0 }))
                     .pulseStyle(.rowName)
                     .foregroundStyle(theme.ink)
                     .disabled(model.saveState != .idle)
@@ -39,8 +41,8 @@ struct SummaryView: View {
                 VStack(spacing: 6) {
                     ForEach(Array(model.logRows.enumerated()), id: \.element.id) { index, row in
                         HStack {
-                            Text("\(index + 1)").font(.caption.bold()).foregroundStyle(theme.ink)
-                                .frame(width: 20, height: 20)
+                            Text("\(index + 1)").pulseStyle(.captionEmphasis).foregroundStyle(theme.ink)
+                                .frame(width: theme.spacing[6], height: theme.spacing[6])
                                 .background(theme.surface2, in: Circle())
                             VStack(alignment: .leading) {
                                 Text(row.name).font(.subheadline).foregroundStyle(theme.ink)

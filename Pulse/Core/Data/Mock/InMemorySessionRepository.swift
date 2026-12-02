@@ -57,7 +57,7 @@ struct InMemorySessionRepository: SessionRepository {
     }
     func latestWorkingGroup(for setup: WorkoutSetup) async throws -> HistoricSetGroup? {
         try await store.gate()
-        return setup.latest(in: store.sessions.map {
+        return setup.latest(in: store.sessions.filter { $0.endedAt != nil }.map {
             HistoricSetGroup(id: $0.id, date: $0.startedAt, sets: $0.sets)
         })
     }

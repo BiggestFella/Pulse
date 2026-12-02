@@ -26,6 +26,9 @@ struct WorkoutSyncSnapshot: Codable, Hashable {
     /// Optional for Codable back-compat: a snapshot from an older phone build
     /// has no `unit` key, decodes as nil, and the watch falls back to kg.
     var unit: Units? = nil
+    /// Older phones do not send readiness or the identifier for a particular target.
+    var targetReady: Bool? = nil
+    var targetID: UUID? = nil
 
     /// Shown when no session is running (join-only: phone hasn't started one).
     static let idle = WorkoutSyncSnapshot(
@@ -58,6 +61,7 @@ struct WorkoutSyncSnapshot: Codable, Hashable {
 /// re-broadcasts; the watch never mutates session truth locally.
 enum WorkoutCommand: Codable, Hashable {
     case logSet          // log current set with the phone's seeded reps × weight
+    case confirmSet(UUID) // log only the exact target shown on the watch
     case skipSet         // advance without logging
     case skipRest        // end rest early (== afterRest)
     case nextSet         // explicit advance (alias used by the set screen)

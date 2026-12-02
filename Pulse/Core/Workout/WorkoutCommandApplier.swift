@@ -9,11 +9,15 @@ enum WorkoutCommandApplier {
     static func apply(_ command: WorkoutCommand,
                       to model: ActiveWorkoutModel,
                       now: Date = .now) {
+        guard model.belongsToCurrentAccount else { return }
         switch command {
+        case .confirmSet(let id):
+            guard model.phase == .active, model.canConfirmWatchTarget, model.watchTargetID == id else { return }
+            model.logSet(reps: model.seedReps, weight: model.seedWeight, now: now)
         case .logSet:
             // In-app: "Log set" logs the current step with the seeded reps × weight.
-            // Only valid while actively on a set.
-            guard model.phase == .active else { return }
+            // Compatibility with a watch that does not send a target identifier.
+            guard model.phase == .active, model.canConfirmWatchTarget else { return }
             model.logSet(reps: model.seedReps, weight: model.seedWeight, now: now)
 
         case .skipSet, .nextSet:

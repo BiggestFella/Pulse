@@ -99,6 +99,7 @@ struct SupabaseSessionRepository: SessionRepository {
 
     private func fetchLatestWorkingGroup(for setup: WorkoutSetup) async throws -> HistoricSetGroup? {
         var query = client.from("sessions").select("*,session_sets!inner(*)")
+            .not("ended_at", operator: .is, value: AnyJSON.null)
             .eq("session_sets.exercise_id", value: setup.exerciseID.uuidString)
             .eq("session_sets.type", value: SetType.working.rawValue)
             .eq("session_sets.load_convention", value: setup.convention.rawValue)

@@ -57,6 +57,105 @@ final class ActiveSessionPersistenceTests: XCTestCase {
         XCTAssertEqual(reloaded?.doneSteps, snap.doneSteps)
     }
 
+    func testScopedSnapshotOnlyResumesAndSavesForItsOriginatingAccount() async throws {
+        let dir = tempDir(), alice = UUID(), bob = UUID()
+        var signedIn: UUID? = alice
+        let store = FileActiveSessionStore(directory: dir, account: { signedIn })
+        let active = model(store: store)
+        active.startWorkout(ActiveWorkoutSample.workout)
+        active.beginSets()
+        active.logSet(reps: 8, weight: 42)
+        let aliceSnapshot = try XCTUnwrap(store.load())
+        signedIn = bob
+        XCTAssertNil(store.load())
+        active.finishEarly()
+        await active.finishAndSave()
+        guard case .failed = active.saveState else { return XCTFail("Another account saved the session") }
+        let other = model(store: store)
+        other.restore(from: aliceSnapshot)
+        XCTAssertFalse(other.isActive)
+        signedIn = nil
+        XCTAssertNil(store.load())
+        signedIn = alice
+        XCTAssertEqual(store.load()?.loggedSets, aliceSnapshot.loggedSets)
+    }
+
+    func testLegacyResumeWaitsForVerifiedWorkoutOwnership() async throws {
+        let dir = tempDir(), alice = UUID(), bob = UUID()
+        let old = FileActiveSessionStore(directory: dir)
+        let original = loggedSnapshot()
+        old.save(original)
+        var signedIn: UUID? = bob
+        let store = FileActiveSessionStore(directory: dir, account: { signedIn },
+            ownsLegacyWorkout: { workout, owner in workout == original.workout.id && owner == alice })
+        await store.migrateLegacySnapshot()
+        XCTAssertNil(store.load())
+        XCTAssertNotNil(old.load())
+        signedIn = alice
+        await store.migrateLegacySnapshot()
+        XCTAssertEqual(store.load()?.loggedSets, original.loggedSets)
+        XCTAssertNil(old.load())
+        signedIn = bob
+        XCTAssertNil(store.load())
+    }
+
+    func testInterruptedFinishRestoresExactLockedShortenedReceipt() async throws {
+        let store = FileActiveSessionStore(directory: tempDir())
+        let failing = MockSessionWriter()
+        failing.failOnce = RepositoryError.forced
+        func make(_ writer: MockSessionWriter) -> ActiveWorkoutModel {
+            ActiveWorkoutModel(exerciseRepo: MockSwapAlternativesRepository(), historyRepo: MockHistoryRepository(),
+                               sessionWriter: writer, store: store)
+        }
+        let first = make(failing)
+        first.startWorkout(ActiveWorkoutSample.workout)
+        first.beginSets()
+        first.logSet(reps: 8, weight: 42)
+        first.finishEarly()
+        let end = first.startedAt.addingTimeInterval(60)
+        await first.finishAndSave(now: end, countShortenedSession: true)
+        let snapshot = try XCTUnwrap(store.load())
+        let expected = try XCTUnwrap(snapshot.finishingSession)
+        XCTAssertEqual(expected.endedAt, end)
+        XCTAssertEqual(expected.countsTowardRotation, true)
+        var remote = expected
+        remote.sets = []
+        XCTAssertFalse(snapshot.wasAccepted(as: remote))
+        remote.sets = expected.sets
+        remote.sets[0].weight += 5  // the committed result was corrected on another device
+        XCTAssertTrue(snapshot.wasAccepted(as: remote))
+        let writer = MockSessionWriter()
+        let restored = make(writer)
+        restored.restore(from: snapshot)
+        guard case .failed = restored.saveState else { return XCTFail("Finalized work must resume locked") }
+        restored.resumeOutstanding()
+        XCTAssertEqual(restored.phase, .summary)
+        var changed = try XCTUnwrap(expected.sets.first)
+        changed.weight = 800
+        restored.correctSet(changed, exercise: first.workout.exercises[0].exercise)
+        XCTAssertEqual(restored.performedSets, expected.sets)
+        await restored.finishAndSave(now: end.addingTimeInterval(86_400), countShortenedSession: false)
+        XCTAssertEqual(writer.saved, [expected])
+        XCTAssertNil(store.load())
+    }
+
+    func testOfflineAcceptanceRemovesEditableSnapshot() async {
+        let store = FileActiveSessionStore(directory: tempDir())
+        let writer = MockSessionWriter()
+        writer.failAlways = URLError(.notConnectedToInternet)
+        let model = ActiveWorkoutModel(exerciseRepo: MockSwapAlternativesRepository(), historyRepo: MockHistoryRepository(),
+                                       sessionWriter: writer, store: store)
+        model.startWorkout(ActiveWorkoutSample.workout)
+        model.beginSets()
+        model.logSet(reps: 8, weight: 42)
+        model.finishEarly()
+        await model.finishAndSave()
+        XCTAssertEqual(model.saveState, .pendingSync)
+        XCTAssertNil(store.load())
+        model.beginSets() // A late transition must not revive the accepted snapshot.
+        XCTAssertNil(store.load())
+    }
+
     func testClearRemovesSnapshot() {
         let dir = tempDir()
         let store = FileActiveSessionStore(directory: dir)

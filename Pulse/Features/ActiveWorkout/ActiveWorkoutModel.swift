@@ -37,6 +37,8 @@ final class ActiveWorkoutModel {
     /// dependency — nil simply hides the picker's create row.
     private let editorRepo: (any ExerciseRepository)?
     private let historyRepo: HistoryRepository
+    private var sessionScope: PendingSessionStore.Scope?
+    var belongsToCurrentAccount: Bool { sessionScope == store.scope && sessionScope != nil }
     private let sessionWriter: SessionWriter
     private let restCue: RestCuePlaying
     private let restNotifier: RestEndNotificationScheduling
@@ -123,6 +125,10 @@ final class ActiveWorkoutModel {
     private(set) var targetLoaded = false
     private var historyRevision = 0
     private(set) var targetRevision = 0
+    private(set) var watchTargetID = UUID()
+    var canConfirmWatchTarget: Bool {
+        targetLoaded && !historyUnavailable && (selectedMachineID(forExercise: currentStep.exIdx) == nil || targetHistory != nil || seedWeight > 0)
+    }
     private var sessionGeneration = UUID()
     private(set) var conventionOverrides: [Int: LoadConvention] = [:]
     var machineError: String?
@@ -186,6 +192,7 @@ final class ActiveWorkoutModel {
         // Guard once here so every caller is covered (BAK-220).
         let builtSteps = buildSteps(w)
         guard !w.exercises.isEmpty, !builtSteps.isEmpty else { return }
+        sessionScope = store.scope
         sessionGeneration = UUID()
         machinesByExercise = [:]
         conventionOverrides = [:]
@@ -231,10 +238,12 @@ final class ActiveWorkoutModel {
     /// `.task`/`onAppear` calls `loadPRBaselines()` and the suggestion reload
     /// fires here for the restored step.
     func restore(from snapshot: ActiveSessionSnapshot) {
+        guard store.owns(snapshot) else { return }
         let builtSteps = buildSteps(snapshot.workout)
         guard !snapshot.workout.exercises.isEmpty, !builtSteps.isEmpty else {
             store.clear(); return
         }
+        sessionScope = store.scope
         sessionGeneration = UUID()
         machinesByExercise = [:]
         machineError = nil
@@ -261,8 +270,13 @@ final class ActiveWorkoutModel {
         restEndsAt = snapshot.restEndsAt
         isActive = true
         activeSheet = nil
-        saveState = .idle
-        pendingSession = nil
+        pendingSession = snapshot.finishingSession
+        if pendingSession != nil {
+            phase = .summary
+            saveState = .failed("Your finished session is ready to retry.")
+        } else {
+            saveState = .idle
+        }
         lastWorkingWeights = [:]
         reloadSuggestion()
         // Re-arm the background rest-end cue for a rest we resumed into (a stray
@@ -276,7 +290,7 @@ final class ActiveWorkoutModel {
         ActiveSessionSnapshot(workout: workout, phase: phase, stepIdx: stepIdx,
                               doneSteps: doneSteps, swaps: swaps, loggedSets: loggedSets,
                               startedAt: startedAt, restEndsAt: restEndsAt,
-                              machineSelections: machineSelections, conventionOverrides: conventionOverrides, sessionID: sessionID, stepOrder: stepOrder,
+                              machineSelections: machineSelections, conventionOverrides: conventionOverrides, finishingSession: pendingSession, ownerID: sessionScope?.owner, sessionID: sessionID, stepOrder: stepOrder,
                               templateStepCount: templateStepCount, recordedMachineNames: recordedMachineNames,
                               recordedExercises: recordedExercises,
                               correctedSetIDs: correctedSetIDs)
@@ -286,7 +300,7 @@ final class ActiveWorkoutModel {
     /// teardown transitions (which flip it false first) never re-write a session
     /// that `endWorkout` is about to clear.
     private func persist() {
-        guard isActive else { return }
+        guard isActive, saveState == .idle else { return }
         store.save(snapshot)
     }
 
@@ -297,7 +311,7 @@ final class ActiveWorkoutModel {
         activeSheet = nil
         // The session is finished, saved, or abandoned — drop the durable snapshot
         // so it can't resurface as a resume prompt on the next launch (BAK-265).
-        store.clear()
+        if belongsToCurrentAccount { store.clear() }
         suggestionTask?.cancel()
         // Safety net: abandoning mid-rest (back button, save success during
         // rest) must still hand the audio session back so other apps' audio
@@ -315,6 +329,8 @@ final class ActiveWorkoutModel {
     /// keeps the session pending so the summary can offer a retry — the workout
     /// is never silently dropped (BAK-31). Called from the summary's Done button.
     func finishAndSave(now: Date = .now, countShortenedSession: Bool = false) async {
+        guard saveState != .saving, saveState != .pendingSync, saveState != .saved else { return }
+        if pendingSession != nil { await retrySave(); return }
         let sets = loggedSets.values.sorted { $0.order < $1.order }
         pendingSession = WorkoutSession(id: sessionID, workoutID: workout.id, workoutName: workout.name,
                                         startedAt: startedAt, endedAt: now, sets: sets,
@@ -324,23 +340,36 @@ final class ActiveWorkoutModel {
 
     /// Re-attempt a previously failed save, reusing the held session so the
     /// original end time and logged sets are preserved.
-    func retrySave() async { await attemptSave() }
+    var finalizedRotationChoice: Bool? { pendingSession?.countsTowardRotation }
+
+    func retrySave() async {
+        guard saveState != .saving else { return }
+        await attemptSave()
+    }
 
     private func attemptSave() async {
         guard let session = pendingSession else { return }
+        let generation = sessionGeneration
         saveState = .saving
         do {
-            try await sessionWriter.save(session)
+            guard belongsToCurrentAccount else { throw PendingSessionAccountError() }
+            try store.saveFinishing(snapshot)
+            try await BufferedSessionAccount.$owner.withValue(sessionScope?.owner) {
+                try await sessionWriter.save(session)
+            }
+            guard generation == sessionGeneration else { return }
             saveState = .saved
             pendingSession = nil
             endWorkout()
         } catch {
+            guard generation == sessionGeneration else { return }
             // BAK-32: an offline failure means the writer has buffered the session
             // on-device (it will sync when connectivity returns), so we surface a
             // calm "saved on device" note and let the summary's Done button tear
             // the takeover down. Any other error keeps the blocking BAK-31 retry UI.
             if SaveClassification.isOffline(error) {
                 saveState = .pendingSync
+                if belongsToCurrentAccount { store.clear() }
                 pendingSession = nil
             } else {
                 print("[Pulse] session save failed: \(error)")
@@ -488,12 +517,13 @@ final class ActiveWorkoutModel {
     }
 
     func resumeOutstanding() {
+        guard saveState == .idle else { return }
         guard let idx = stepOrder.first(where: { !doneSteps.contains($0) }) else { return }
         move(to: idx)
     }
 
     func finishEarly() {
-        guard isActive else { return }
+        guard saveState == .idle, isActive else { return }
         cancelRest()
         activeSheet = nil
         phase = .summary
@@ -521,6 +551,7 @@ final class ActiveWorkoutModel {
     }
 
     func correctSet(_ corrected: SessionSet, exercise: Exercise) {
+        guard saveState == .idle else { return }
         guard let logged = loggedSets.first(where: { $0.value.id == corrected.id }),
               corrected.exerciseID == exercise.id else { return }
         loggedSets[logged.key] = logged.value.applyingCorrection(corrected)
@@ -992,6 +1023,7 @@ final class ActiveWorkoutModel {
     /// new step (BAK-229).
     private func reloadSuggestion() {
         targetRevision += 1
+        watchTargetID = UUID()
         targetHistory = nil
         targetLoaded = false
         historyUnavailable = false
@@ -1114,7 +1146,7 @@ final class ActiveWorkoutModel {
         let step = steps[i]
         let key = setup(for: step.exIdx)
         if !isSwapped(step.exIdx), key.machineID == nil, key.convention == .total,
-           (machineRepo == nil || machinesByExercise[key.exerciseID]?.isEmpty == true) {
+           (machineRepo == nil || machinesByExercise[key.exerciseID]?.allSatisfy { $0.archivedAt != nil } == true) {
             let ex = workout.exercises[step.exIdx]
             if step.setIdx < ex.sets.count, let target = ex.sets[step.setIdx].weight, target > 0 {
                 return target
@@ -1141,7 +1173,7 @@ final class ActiveWorkoutModel {
         // Canonical volume (working/amrap only — warmup & dropset & failure excluded),
         // matching Stats/History so totals agree app-wide.
         let volume = logged.reduce(0) { $0 + WorkoutAnalytics.setVolume($1) }
-        let elapsed = Int(Date.now.timeIntervalSince(startedAt) / 60)
+        let elapsed = Int((pendingSession?.endedAt ?? .now).timeIntervalSince(startedAt) / 60)
         let byExercise = Dictionary(grouping: logged, by: \.exerciseID)
         let prs = byExercise.reduce(into: 0) { count, pair in
             // No baseline means no prior history for this exercise — a
