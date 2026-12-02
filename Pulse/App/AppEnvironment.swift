@@ -74,6 +74,7 @@ final class RepositoryContainer {
             // is exercisable from a UI test.
             mockStore.forceError = CommandLine.arguments.contains("-uiTestError")
             let rotation = InMemoryRollingCycleRepository()
+            var coveragePreferences = CoverageSettings()
             if CommandLine.arguments.contains("-uiTestRollingCycle") {
                 var upper = SampleData.pushWorkout
                 var lower = SampleData.legsWorkout
@@ -90,6 +91,15 @@ final class RepositoryContainer {
                 mockStore.programs[0].workouts = [upper, lower]
                 mockStore.schedule = [:]
                 mockStore.sessions = []
+                if CommandLine.arguments.contains("-uiTestCoveragePreview") {
+                    let squat = lower.exercises[0].exercise
+                    coveragePreferences.mode = .shortfall
+                    coveragePreferences.targets[TrainingMuscle.quads.rawValue] = 6
+                    coveragePreferences.attributions[squat.id.uuidString] = TrainingMuscle.quads.rawValue
+                    let day = Date.now.addingTimeInterval(-5 * 86400)
+                    let set = SessionSet(exerciseID: squat.id, order: 0, reps: 8, weight: 30, type: .working)
+                    mockStore.sessions = [WorkoutSession(workoutID: lower.id, startedAt: day, endedAt: day, sets: [set])]
+                }
             }
             rollingCycles = rotation
             programs = InMemoryProgramRepository(store: mockStore)
@@ -103,7 +113,7 @@ final class RepositoryContainer {
             folders = InMemoryFolderRepository(store: mockStore)
             machines = MockMachineRepository()
             positions = InMemoryPositionRepository(store: mockStore)
-            coverage = InMemoryCoverageRepository()
+            coverage = InMemoryCoverageRepository(preferences: coveragePreferences)
             user = InMemoryUserRepository()
             settings = InMemorySettingsRepository()
             // `-uiTestSaveFail` makes the first save throw so the summary's

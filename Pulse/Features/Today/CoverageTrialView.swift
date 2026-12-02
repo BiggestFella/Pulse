@@ -19,6 +19,7 @@ private struct CoverageCard: View {
     @Environment(Theme.self) private var theme
     @State private var model: CoverageTrialModel
     @State private var details = false
+    @State private var preview: CoverageOption?
     @State private var reason = ""
 
     init(planned: Workout?, workouts: [Workout], onStart: @escaping (Workout) -> Void,
@@ -52,14 +53,8 @@ private struct CoverageCard: View {
                         .pulseStyle(.caption).foregroundStyle(theme.inkSoft)
                     TextField("Reason for your choice (optional)", text: $reason).textFieldStyle(.roundedBorder)
                     ForEach(options) { option in
-                        Button(option.title) {
-                            Task {
-                                if await model.respond(.accepted, action: option.title, reason: reason, workout: planned.id) {
-                                    reason = ""
-                                    onStart(option.workout)
-                                }
-                            }
-                        }.accessibilityIdentifier("coverage.option.\(option.kind.rawValue)")
+                        Button("Preview · \(option.title)") { preview = option }
+                            .accessibilityIdentifier("coverage.option.\(option.kind.rawValue)")
                     }
                     HStack(spacing: theme.spacing[3]) {
                         Button("Ignore today") { record(.ignored, planned: planned) }
@@ -79,6 +74,47 @@ private struct CoverageCard: View {
         .task(id: planned?.id) { await model.load() }
         .sheet(isPresented: $details) {
             CoverageSettingsView(model: model, planned: planned, workouts: workouts)
+        }
+        .sheet(item: $preview) { option in
+            if let planned {
+                NavigationStack {
+                    Form {
+                        Section {
+                            LabeledContent("Planned", value: planned.name)
+                            Text(option.title).pulseStyle(.bodyEmphasis)
+                        }
+                        Section(option.workout.name) {
+                            ForEach(option.workout.exercises) { slot in
+                                LabeledContent(slot.exercise.name, value: "\(slot.sets.count) sets")
+                            }
+                        }
+                        Section {
+                            TextField("Reason for your choice (optional)", text: $reason)
+                            Button("Accept change for today") {
+                                Task {
+                                    if await model.respond(.accepted, action: option.title, reason: reason, workout: planned.id) {
+                                        reason = ""
+                                        preview = nil
+                                        onStart(option.workout)
+                                    }
+                                }
+                            }
+                            .accessibilityIdentifier("coverage.accept")
+                            if let error = model.error { Text(error).pulseStyle(.caption) }
+                        }
+                    }
+                    .navigationTitle("Workout preview")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Close preview") { preview = nil }
+                                .accessibilityIdentifier("coverage.cancelPreview")
+                        }
+                    }
+                    .disabled(model.working)
+                    .interactiveDismissDisabled(model.working)
+                }
+            }
         }
     }
 

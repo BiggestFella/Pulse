@@ -123,7 +123,7 @@ struct WorkoutPositionGuidance: View {
         let exercise = model.displayedExercise(forExercise: index)
         if let repo = model.positionRepository, model.swaps[index] == nil, exercise.variations.count > 1,
            !model.loggedSets.keys.contains(where: { model.steps.indices.contains($0) && model.steps[$0].exIdx == index }) {
-            PositionSuggestionView(exercise: exercise, planned: model.displayedVariationID(forExercise: index) ?? exercise.defaultVariationID,
+            PositionSuggestionView(exercise: exercise, planned: model.displayedVariationID(forExercise: index),
                                    repository: repo) { id in
                 model.swap(exerciseIndex: index, to: exercise, variationID: id)
             }

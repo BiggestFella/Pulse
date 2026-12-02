@@ -3,6 +3,36 @@ import XCTest
 
 @MainActor
 final class WorkoutFlexibilityIntegrationTests: XCTestCase {
+    func testImplicitDefaultPositionFeedsTheNextVisitAndLeavesOldUnknownSetsUnlabelled() async throws {
+        let seated = Variation(name: "Seated"), lying = Variation(name: "Lying")
+        let curl = Exercise(name: "Leg Curl", muscleGroup: "Legs", variations: [seated, lying], defaultVariationID: seated.id)
+        let workout = Workout(name: "Lower A", order: 0, exercises: [
+            WorkoutExercise(exercise: curl, sets: [SetSpec(reps: 10, rir: 2, type: .working)])
+        ])
+        let store = MockStore(seeded: false)
+        let legacySet = SessionSet(exerciseID: curl.id, order: 0, reps: 10, weight: 100, type: .working)
+        let yesterday = Date.now.addingTimeInterval(-86400)
+        store.sessions = [WorkoutSession(workoutID: workout.id, startedAt: yesterday, endedAt: yesterday, sets: [legacySet])]
+        let positions = InMemoryPositionRepository(store: store)
+        try await positions.save(pair: PositionPair(first: seated.id, second: lying.id), for: curl.id)
+        let sessions = InMemorySessionRepository(store: store)
+        let writer = MockSessionWriter()
+        writer.onSave = { store.sessions.append($0) }
+        let model = ActiveWorkoutModel(exerciseRepo: MockSwapAlternativesRepository(),
+                                       historyRepo: SessionHistory(sessions: sessions), sessionWriter: writer)
+        model.startWorkout(workout)
+        model.beginSets()
+        await model.awaitSuggestion()
+        XCTAssertEqual(model.displayedVariationName(forExercise: 0), "Seated")
+        XCTAssertNil(model.targetHistory)
+        model.logSet(reps: 10, weight: 20)
+        await model.finishAndSave()
+        XCTAssertNil(store.sessions.first?.sets.first?.variationID)
+        XCTAssertEqual(store.sessions.last?.sets.first?.variationID, seated.id)
+        let advice = try await PositionAdvice.forSlot(exercise: curl, planned: seated.id, repository: positions)
+        XCTAssertEqual(advice?.next.id, lying.id)
+    }
+
     func testLowerASubstitutionAndEarlyFinishFeedTheNextWorkoutAndMuscleTotals() async throws {
         let seated = Variation(name: "Seated"), lying = Variation(name: "Lying")
         let curl = Exercise(name: "Leg Curl", muscleGroup: "Legs", variations: [seated, lying], defaultVariationID: seated.id)

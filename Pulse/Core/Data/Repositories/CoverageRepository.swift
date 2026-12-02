@@ -9,8 +9,10 @@ protocol CoverageRepository {
 
 @MainActor
 final class InMemoryCoverageRepository: CoverageRepository {
-    private var preferences = CoverageSettings()
+    private var preferences: CoverageSettings
     private var responses: [CoverageResponse] = []
+
+    init(preferences: CoverageSettings = CoverageSettings()) { self.preferences = preferences }
 
     func settings() async throws -> CoverageSettings { preferences }
     func save(_ settings: CoverageSettings) async throws { preferences = settings }

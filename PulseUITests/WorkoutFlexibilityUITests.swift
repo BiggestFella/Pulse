@@ -1,6 +1,32 @@
 import XCTest
 
 final class WorkoutFlexibilityUITests: XCTestCase {
+    func testPreviewingCoverageSwitchLeavesUpperPlannedUntilAcceptance() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiMock", "-uiTestRollingCycle", "-uiTestConfiguredCycle", "-uiTestCoveragePreview"]
+        app.launch()
+        let hero = app.staticTexts["today.hero.name"]
+        XCTAssertTrue(hero.waitForExistence(timeout: 8))
+        XCTAssertEqual(hero.label, "Upper A")
+        let option = app.buttons["coverage.option.switchWorkout"]
+        XCTAssertTrue(option.waitForExistence(timeout: 5))
+        if !option.isHittable { app.swipeUp() }
+        option.tap()
+        let cancel = app.buttons["coverage.cancelPreview"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+        cancel.tap()
+        XCTAssertTrue(option.waitForExistence(timeout: 5))
+        XCTAssertEqual(hero.label, "Upper A")
+        option.tap()
+        app.buttons["coverage.accept"].tap()
+        XCTAssertTrue(app.buttons["pre.begin"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Lower."].exists)
+        app.buttons["pre.back"].tap()
+        XCTAssertTrue(app.buttons["coverage.open"].waitForExistence(timeout: 5))
+        XCTAssertFalse(option.exists)
+    }
+
     func testTemporaryAndLastingSwapChoicesAreAvailableWhileTraining() {
         let app = XCUIApplication()
         app.launchArguments = ["-uiMock"]
