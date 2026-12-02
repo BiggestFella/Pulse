@@ -862,6 +862,26 @@ begin
   end if;
 end $$;
 
+-- A can round-trip ordered slots (including repeats), B sees only B's configuration.
+set local role authenticated;
+do $$ begin
+  perform set_config('request.jwt.claims',
+    '{"sub":"aaaaaaaa-0000-0000-0000-000000000001","role":"authenticated"}', true);
+end $$;
+insert into rolling_cycles(user_id, workout_ids, rest_weekdays, started_at)
+values (auth.uid(), array['aaaaaaaa-0000-0000-0000-0000000000b0'::uuid,
+                          'aaaaaaaa-0000-0000-0000-0000000000b0'::uuid], array[7], now());
+do $$ begin
+  if (select cardinality(workout_ids) from rolling_cycles where user_id = auth.uid()) is distinct from 2 then
+    raise exception 'Rolling cycle did not preserve repeated slots';
+  end if;
+  perform set_config('request.jwt.claims',
+    '{"sub":"bbbbbbbb-0000-0000-0000-000000000001","role":"authenticated"}', true);
+  if exists(select 1 from rolling_cycles) then
+    raise exception 'A rolling cycle was visible outside its owner account';
+  end if;
+end $$;
+
 rollback;
 
 \echo ok: RLS smoke checks passed (all fixtures rolled back)

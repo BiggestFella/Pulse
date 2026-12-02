@@ -130,6 +130,8 @@ final class ActiveWorkoutModel {
     /// stays canonical kg. `AppShell` seeds it once settings load and keeps it
     /// in sync when the You tab changes the preference.
     var units: Units = .kg
+    /// Shortened sessions prompt for rotation credit only for a workout in the configured cycle.
+    var rotationWorkoutIDs: Set<UUID> = []
     /// Default kg increment for v1 (single value; per-movement is an Open Question).
     private let progressionIncrement: Double = 2.5
     /// Suggestion for the current step, loaded async from history. `nil` until
@@ -282,10 +284,11 @@ final class ActiveWorkoutModel {
     /// success it tears down the takeover; on failure it surfaces `.failed` and
     /// keeps the session pending so the summary can offer a retry — the workout
     /// is never silently dropped (BAK-31). Called from the summary's Done button.
-    func finishAndSave(now: Date = .now) async {
+    func finishAndSave(now: Date = .now, countShortenedSession: Bool = false) async {
         let sets = loggedSets.values.sorted { $0.order < $1.order }
         pendingSession = WorkoutSession(workoutID: workout.id, workoutName: workout.name,
-                                        startedAt: startedAt, endedAt: now, sets: sets)
+                                        startedAt: startedAt, endedAt: now, sets: sets,
+                                        countsTowardRotation: !sets.isEmpty && (sets.count == steps.count || countShortenedSession))
         await attemptSave()
     }
 

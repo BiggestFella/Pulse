@@ -16,6 +16,7 @@ struct SupabaseSessionWriter: SessionWriter {
         let workoutName: String?  // name snapshot written at save time (BAK-211)
         let startedAt: Date
         let endedAt: Date?
+        let countsTowardRotation: Bool?
     }
     func save(_ session: WorkoutSession) async throws {
         let userID = try await client.auth.session.user.id
@@ -27,7 +28,8 @@ struct SupabaseSessionWriter: SessionWriter {
         try await client.from("sessions").upsert(SessionRow(
             id: session.id, userId: userID, workoutId: session.workoutID,
             workoutName: session.workoutName,
-            startedAt: session.startedAt, endedAt: session.endedAt)).execute()
+            startedAt: session.startedAt, endedAt: session.endedAt,
+            countsTowardRotation: session.countsTowardRotation)).execute()
 
         // Shared write DTO (BAK-231); its explicit-null encoding also keeps every
         // object in the bulk upsert carrying the same keys (mixed key sets are

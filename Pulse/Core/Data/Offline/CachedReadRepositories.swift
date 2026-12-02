@@ -268,3 +268,25 @@ final class CachedScheduleRepository: ScheduleRepository {
         status.servedFresh()
     }
 }
+
+/// Keep the user's schedule mode alongside cached calendar reads. In particular
+/// a saved weekday plan should remain readable when the connection drops.
+@MainActor
+struct CachedRollingCycleRepository: RollingCycleRepository {
+    let wrapping: any RollingCycleRepository
+    let cache: OfflineReadCache
+    let status: OfflineReadStatus
+    private let key = "rotation.configuration"
+
+    func load() async throws -> RollingCycle? {
+        let result = try await serveRemoteFirst(key, cache: cache, status: status) {
+            CachedOptional(value: try await wrapping.load())
+        }
+        return result.value
+    }
+
+    func save(_ cycle: RollingCycle?) async throws {
+        try await wrapping.save(cycle)
+        cache.save(CachedOptional(value: cycle), key: key)
+    }
+}

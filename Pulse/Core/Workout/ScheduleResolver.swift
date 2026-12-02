@@ -14,7 +14,12 @@ enum ScheduleResolver {
     /// `weekdays` include this weekday (lowest `order`); else `nil` (no plan —
     /// callers map that to their own empty/rest state).
     static func plan(for date: Date, entry: DayPlan?,
-                     workouts: [Workout], calendar: Calendar) -> DayPlan? {
+                     workouts: [Workout], calendar: Calendar, cycle: RollingCycle? = nil,
+                     sessions: [WorkoutSession] = [], today: Date = .now) -> DayPlan? {
+        if let cycle {
+            return cycle.plan(on: date, today: today, entry: entry, workouts: workouts,
+                              sessions: sessions, calendar: calendar)
+        }
         if let entry { return entry }
         let wd = appWeekday(of: date, calendar: calendar)
         if let w = workouts.filter({ $0.weekdays.contains(wd) })

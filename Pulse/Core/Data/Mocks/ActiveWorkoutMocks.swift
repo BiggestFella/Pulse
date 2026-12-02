@@ -226,6 +226,7 @@ struct EmptyHistoryRepository: HistoryRepository {
 
 final class MockSessionWriter: SessionWriter {
     var workoutHistory: MockHistoryRepository?
+    var onSave: ((WorkoutSession) -> Void)?
     private(set) var saved: [WorkoutSession] = []
     private(set) var attempts: Int = 0
     /// When set, the next `save` throws this instead of recording, then clears
@@ -240,5 +241,6 @@ final class MockSessionWriter: SessionWriter {
         if let err = failOnce { failOnce = nil; throw err }
         try await workoutHistory?.record(session)
         saved.append(session)
+        onSave?(session)
     }
 }
