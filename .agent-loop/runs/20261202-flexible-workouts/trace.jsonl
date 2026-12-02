@@ -2,4 +2,4 @@
 {"phase":"implementation","priority":"BAK-345","areas":["machine and setup targets","session editing and quick logging","rolling schedules","performed positions and set-coverage trial"]}
 {"phase":"database","checks":["position-pair history round trip","per-user position and coverage isolation"],"environment":"disposable PostgreSQL 17"}
 {"phase":"review","areas":["product acceptance","owner isolation and replay","independent integrated engineering review"],"sourceVerdict":"pass"}
-{"phase":"verification","unitTests":910,"failures":0,"freshDatabaseMigrations":29,"hostedChecks":"https://github.com/ch-leon/Pulse/pull/87/checks"}
+{"phase":"verification","unitTests":910,"uiTests":99,"failures":0,"freshDatabaseMigrations":29,"hostedMigrations":"success","hostedMac":"queued","hostedChecks":"https://github.com/ch-leon/Pulse/pull/87/checks"}
