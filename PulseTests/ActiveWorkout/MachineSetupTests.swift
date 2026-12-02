@@ -119,8 +119,15 @@ final class MachineSetupTests: XCTestCase {
         await model.awaitSuggestion()
         XCTAssertEqual(model.selectedMachineID(forExercise: 0), usual.id)
         try await sessions.tagUntaggedSet(untagged.id, sessionID: store.sessions[0].id,
-                                          exerciseID: leg.id, machineID: usual.id)
-        XCTAssertEqual(store.sessions[0].sets[1].machineID, usual.id)
+                                          exerciseID: leg.id, machine: backup)
+        XCTAssertEqual(store.sessions[0].sets[1].machineID, backup.id)
+        XCTAssertEqual(store.sessions[0].sets[1].loadConvention, backup.convention)
+        do {
+            try await sessions.tagUntaggedSet(untagged.id, sessionID: store.sessions[0].id, exerciseID: leg.id, machine: usual)
+            XCTFail("A competing tag must preserve the first confirmed setup")
+        } catch {
+            XCTAssertEqual(store.sessions[0].sets[1].loadConvention, backup.convention)
+        }
         XCTAssertEqual(store.sessions[0].sets[0].machineID, backup.id)
         try await machines.prefer(backup.id, for: leg.id)
         model.startWorkout(workout)

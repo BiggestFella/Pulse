@@ -29,7 +29,7 @@ struct HistoricSetGroup: Codable, Equatable, Identifiable {
 protocol HistoryRepository {
     func recentSetGroups(exerciseID: Exercise.ID, limit: Int) async throws -> [HistoricSetGroup]
     func latestWorkingGroup(for setup: WorkoutSetup) async throws -> HistoricSetGroup?
-    func tagUntaggedSet(_ setID: UUID, sessionID: UUID, exerciseID: UUID, machineID: UUID) async throws
+    func tagUntaggedSet(_ setID: UUID, sessionID: UUID, exerciseID: UUID, machine: Machine) async throws
     func recentSetGroups(exerciseID: Exercise.ID) async throws -> [HistoricSetGroup]
 }
 
@@ -42,7 +42,7 @@ extension HistoryRepository {
         setup.latest(in: try await recentSetGroups(exerciseID: setup.exerciseID))
     }
 
-    func tagUntaggedSet(_ setID: UUID, sessionID: UUID, exerciseID: UUID, machineID: UUID) async throws {
+    func tagUntaggedSet(_ setID: UUID, sessionID: UUID, exerciseID: UUID, machine: Machine) async throws {
         throw RepositoryError.notImplemented
     }
 
@@ -85,8 +85,8 @@ struct SessionHistory: HistoryRepository {
         try await sessions.latestWorkingGroup(for: setup)
     }
 
-    func tagUntaggedSet(_ setID: UUID, sessionID: UUID, exerciseID: UUID, machineID: UUID) async throws {
-        try await sessions.tagUntaggedSet(setID, sessionID: sessionID, exerciseID: exerciseID, machineID: machineID)
+    func tagUntaggedSet(_ setID: UUID, sessionID: UUID, exerciseID: UUID, machine: Machine) async throws {
+        try await sessions.tagUntaggedSet(setID, sessionID: sessionID, exerciseID: exerciseID, machine: machine)
     }
 
     func recentSetGroups(exerciseID: Exercise.ID) async throws -> [HistoricSetGroup] {

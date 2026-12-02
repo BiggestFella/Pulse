@@ -100,9 +100,9 @@ private struct SetCorrectionForm: View {
         NavigationStack {
             Form {
                 Picker("Exercise", selection: Binding(get: { draft.exerciseID }, set: { id in
-                    draft.exerciseID = id
-                    draft.variationID = exercises.first { $0.id == id }?.defaultVariationID
-                    draft.machineID = nil
+                    guard let exercise = exercises.first(where: { $0.id == id }),
+                          draft.exerciseID != id else { return }
+                    draft.selectCorrectionExercise(exercise)
                     options = []
                 })) {
                     ForEach(exercises) { Text($0.name).tag($0.id) }
@@ -113,7 +113,13 @@ private struct SetCorrectionForm: View {
                         Text($0.name).tag(Optional($0.id))
                     }
                 }
-                Picker("Machine", selection: $draft.machineID) {
+                Picker("Machine", selection: Binding(get: { draft.machineID }, set: { id in
+                    if let id {
+                        if let machine = options.first(where: { $0.id == id }) { draft.selectCorrectionMachine(machine) }
+                    } else {
+                        draft.selectCorrectionMachine(nil)
+                    }
+                })) {
                     Text("None").tag(nil as UUID?)
                     if let id = draft.machineID, !options.contains(where: { $0.id == id }) {
                         Text("Recorded machine").tag(Optional(id))
@@ -180,6 +186,21 @@ private struct SetCorrectionForm: View {
 }
 
 extension SessionSet {
+    mutating func selectCorrectionExercise(_ exercise: Exercise) {
+        guard exercise.id != exerciseID else { return }
+        exerciseID = exercise.id
+        variationID = exercise.defaultVariationID
+        machineID = nil
+        loadConvention = .total
+    }
+
+    mutating func selectCorrectionMachine(_ machine: Machine?) {
+        guard machineID != machine?.id else { return }
+        if let machine, machine.exerciseID != exerciseID { return }
+        machineID = machine?.id
+        loadConvention = machine?.convention ?? .total
+    }
+
     func performanceLabel(units: Units, exercise: Exercise? = nil, machineName: String? = nil) -> String {
         let full = "\(reps) reps @ \(WeightFormat.weightOrBodyweight(weight, unit: units))"
         let partials = partialReps.map { " + \($0) partials" } ?? ""

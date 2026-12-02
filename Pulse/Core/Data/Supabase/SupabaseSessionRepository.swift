@@ -72,10 +72,11 @@ struct SupabaseSessionRepository: SessionRepository {
         return session
     }
 
-    func tagUntaggedSet(_ setID: UUID, sessionID: UUID, exerciseID: UUID, machineID: UUID) async throws {
+    func tagUntaggedSet(_ setID: UUID, sessionID: UUID, exerciseID: UUID, machine: Machine) async throws {
         let user = client.auth.currentUser?.id
         let result = try await client.from("session_sets")
-            .update(["machine_id": machineID.uuidString], returning: .minimal, count: .exact)
+            .update(["machine_id": machine.id.uuidString, "load_convention": machine.convention.rawValue],
+                    returning: .minimal, count: .exact)
             .eq("id", value: setID.uuidString).eq("session_id", value: sessionID.uuidString)
             .eq("exercise_id", value: exerciseID.uuidString).is("machine_id", value: nil)
             .execute()

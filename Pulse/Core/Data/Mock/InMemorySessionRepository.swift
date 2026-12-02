@@ -62,14 +62,15 @@ struct InMemorySessionRepository: SessionRepository {
         })
     }
 
-    func tagUntaggedSet(_ setID: UUID, sessionID: UUID, exerciseID: UUID, machineID: UUID) async throws {
+    func tagUntaggedSet(_ setID: UUID, sessionID: UUID, exerciseID: UUID, machine: Machine) async throws {
         try await store.gate()
-        guard store.machines.contains(where: { $0.id == machineID && $0.exerciseID == exerciseID && $0.archivedAt == nil }),
+        guard store.machines.contains(where: { $0.id == machine.id && $0.exerciseID == exerciseID && $0.archivedAt == nil }),
               let s = store.sessions.firstIndex(where: { $0.id == sessionID }),
               let i = store.sessions[s].sets.firstIndex(where: {
                   $0.id == setID && $0.exerciseID == exerciseID && $0.machineID == nil
               }) else { throw RepositoryError.notFound }
-        store.sessions[s].sets[i].machineID = machineID
+        store.sessions[s].sets[i].machineID = machine.id
+        store.sessions[s].sets[i].loadConvention = machine.convention
     }
 
     func deleteSession(id: WorkoutSession.ID) async throws {

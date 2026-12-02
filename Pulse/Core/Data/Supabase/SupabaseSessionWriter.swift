@@ -20,6 +20,7 @@ struct SupabaseSessionWriter: SessionWriter {
     }
     func save(_ session: WorkoutSession) async throws {
         let userID = try await client.auth.session.user.id
+        try BufferedSessionAccount.validate(userID)
 
         // Upsert (not insert) so replaying a buffered session that partially wrote —
         // e.g. the `sessions` row committed but `session_sets` then failed — completes
@@ -36,9 +37,10 @@ struct SupabaseSessionWriter: SessionWriter {
         // rejected by the PostgREST bulk endpoint).
         let rows = session.sets.map { SessionSetWriteRow(set: $0, sessionID: session.id) }
         if !rows.isEmpty {
-            // Upsert for the same idempotent-replay reason (BAK-67): a re-flushed
-            // session re-writes its sets by `id` rather than duplicating them.
-            try await client.from("session_sets").upsert(rows).execute()
+            // A lost acknowledgement may leave the original finish buffered after a
+            // lifter corrects a persisted set. Only insert children still missing.
+            try await client.from("session_sets")
+                .upsert(rows, onConflict: "id", ignoreDuplicates: true).execute()
             for exercise in Set(session.sets.map(\.exerciseID)) {
                 await setupCache?.invalidate("target.\(exercise.uuidString).", for: userID)
             }

@@ -712,6 +712,8 @@ declare
   curated_ex uuid;
   b_ex uuid := current_setting('smoke.b_exercise')::uuid;   -- B's private custom exercise
   a_machine uuid;
+  corrected_set uuid := gen_random_uuid();
+  missing_set uuid := gen_random_uuid();
 begin
   -- Deterministic pick (ORDER BY, not a bare LIMIT) so the fixture is stable.
   select id into curated_ex from exercises where user_id is null order by id limit 1;
@@ -762,8 +764,20 @@ begin
 
   -- Happy path for the 0023 session_sets clause: tagging your own set with
   -- your own machine works.
-  insert into session_sets (session_id, exercise_id, machine_id, reps, weight, type, "order")
-    values ('aaaaaaaa-0000-0000-0000-0000000000c0', curated_ex, a_machine, 10, 50, 'working', 0);
+  insert into session_sets (id, session_id, exercise_id, machine_id, reps, weight, type, "order")
+    values (corrected_set, 'aaaaaaaa-0000-0000-0000-0000000000c0', curated_ex, a_machine, 10, 50, 'working', 0);
+
+  -- Replay the original buffered finish after a successful correction and a
+  -- lost acknowledgement. The missing child arrives and the correction wins.
+  update session_sets set reps = 7, weight = 45 where id = corrected_set;
+  insert into session_sets (id, session_id, exercise_id, machine_id, reps, weight, type, "order")
+    values (corrected_set, 'aaaaaaaa-0000-0000-0000-0000000000c0', curated_ex, a_machine, 10, 50, 'working', 0),
+           (missing_set, 'aaaaaaaa-0000-0000-0000-0000000000c0', curated_ex, a_machine, 8, 40, 'working', 1)
+    on conflict (id) do nothing;
+  if not exists (select 1 from session_sets where id = corrected_set and reps = 7 and weight = 45)
+     or not exists (select 1 from session_sets where id = missing_set and reps = 8 and weight = 40) then
+    raise exception 'Buffered finish lost a correction or a missing set';
+  end if;
 
   -- A must not tag a set logged for a DIFFERENT exercise with this machine —
   -- the composite (machine_id, exercise_id) FK (0023). RLS passes (A owns the

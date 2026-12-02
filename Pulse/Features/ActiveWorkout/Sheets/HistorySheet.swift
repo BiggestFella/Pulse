@@ -124,11 +124,11 @@ struct HistorySheet: View {
                 if s.machineID == nil {
                     Menu {
                         ForEach(model.machineOptions(forExercise: exIdx)) { machine in
-                            Button(machine.name) {
+                            Button("\(machine.name) · \(machine.convention.label)") {
                                 guard tagging == nil else { return }
                                 tagging = s.id
                                 Task {
-                                    let success = await model.tagHistorySet(s, in: section.id, with: machine.id)
+                                    let success = await model.tagHistorySet(s, in: section.id, with: machine)
                                     allGroups = await model.historyGroups(for: exIdx, limit: sessionLimit)
                                     tagError = success ? nil : model.machineError
                                     tagging = nil

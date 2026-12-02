@@ -1,3 +1,4 @@
+import Supabase
 import XCTest
 @testable import Pulse
 
@@ -173,6 +174,95 @@ extension SessionQueueAndCorrectionTests {
         XCTAssertEqual(fields["partial_reps"] as? Int, 2)
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
-        XCTAssertEqual(try decoder.decode(SessionSetReadRow.self, from: payload).toModel(), set)
+        var canonical = set
+        canonical.loadConvention = .total
+        XCTAssertEqual(fields["load_convention"] as? String, "total")
+        XCTAssertEqual(try decoder.decode(SessionSetReadRow.self, from: payload).toModel(), canonical)
+    }
+}
+
+extension SessionQueueAndCorrectionTests {
+    func testCorrectionFollowsChosenMachineUnlessLifterOverridesConvention() {
+        let leg = Exercise(name: "Extension", muscleGroup: "Legs", variations: [])
+        let station = Machine(exerciseID: leg.id, name: "Unilateral", convention: .perLeg)
+        var draft = SessionSet(exerciseID: leg.id, order: 0, reps: 8, weight: 20, type: .working,
+                               loadConvention: .perHand)
+        draft.reps = 9
+        XCTAssertEqual(draft.loadConvention, .perHand)
+        draft.selectCorrectionMachine(station)
+        XCTAssertEqual(draft.machineID, station.id)
+        XCTAssertEqual(draft.loadConvention, .perLeg)
+        draft.loadConvention = .total
+        draft.selectCorrectionMachine(station)
+        XCTAssertEqual(draft.loadConvention, .total)
+        draft.loadConvention = .perLeg
+        draft.selectCorrectionMachine(nil)
+        XCTAssertNil(draft.machineID)
+        XCTAssertEqual(draft.loadConvention, .total)
+        draft.selectCorrectionMachine(station)
+        let other = Exercise(name: "Curl", muscleGroup: "Arms", variations: [])
+        draft.selectCorrectionExercise(other)
+        XCTAssertEqual(draft.exerciseID, other.id)
+        XCTAssertNil(draft.machineID)
+        XCTAssertEqual(draft.loadConvention, .total)
+    }
+
+    func testFinishedSessionWriterRequestsInsertOnlyForBufferedSetIDs() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ReplayRequestProtocol.self]
+        let network = URLSession(configuration: config)
+        defer { network.invalidateAndCancel() }
+        let url = try XCTUnwrap(URL(string: "https://writer-test.invalid"))
+        let client = SupabaseClient(supabaseURL: url, supabaseKey: "test", options: SupabaseClientOptions(
+            db: .init(encoder: SupabaseDecoding.encoder, decoder: SupabaseDecoding.decoder),
+            auth: .init(storage: try ReplayAuthStorage(), storageKey: "replay-session", autoRefreshToken: false),
+            global: .init(session: network)))
+        let exercise = UUID()
+        let sets = (0..<2).map { SessionSet(exerciseID: exercise, order: $0, reps: 8, weight: 20, type: .working) }
+        let workout = WorkoutSession(workoutID: UUID(), startedAt: .now, endedAt: .now, sets: sets)
+        let submitted = expectation(forNotification: ReplayRequestProtocol.receivedSets, object: nil)
+        try await SupabaseSessionWriter(client: client).save(workout)
+        await fulfillment(of: [submitted], timeout: 2)
+    }
+}
+
+private struct ReplayAuthStorage: AuthLocalStorage {
+    let data: Data
+
+    init() throws {
+        let user = Supabase.User(id: UUID(), appMetadata: [:], userMetadata: [:], aud: "authenticated",
+                                 createdAt: .now, updatedAt: .now)
+        data = try JSONEncoder().encode(Session(accessToken: "fixture", tokenType: "bearer", expiresIn: 3600,
+                                               expiresAt: Date.now.timeIntervalSince1970 + 3600,
+                                               refreshToken: "fixture", user: user))
+    }
+
+    func store(key: String, value: Data) throws {}
+    func retrieve(key: String) throws -> Data? { key == "replay-session" ? data : nil }
+    func remove(key: String) throws {}
+}
+
+/// Intercepts the actual SDK request before transport. A merge-duplicates
+/// header would overwrite a corrected child on lost-ack replay.
+private final class ReplayRequestProtocol: URLProtocol {
+    static let receivedSets = Notification.Name("ReplayRequestProtocol.receivedSets")
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        guard let url = request.url else { return }
+        if url.lastPathComponent == "session_sets" {
+            let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            XCTAssertTrue(query.contains(URLQueryItem(name: "on_conflict", value: "id")))
+            XCTAssertTrue(request.value(forHTTPHeaderField: "Prefer")?.contains("resolution=ignore-duplicates") == true)
+            NotificationCenter.default.post(name: Self.receivedSets, object: nil)
+        } else {
+            XCTAssertEqual(url.lastPathComponent, "sessions")
+        }
+        let response = HTTPURLResponse(url: url, statusCode: 201, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocolDidFinishLoading(self)
     }
 }

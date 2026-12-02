@@ -805,11 +805,11 @@ final class ActiveWorkoutModel {
         }
     }
 
-    func tagHistorySet(_ set: SessionSet, in sessionID: UUID, with machineID: UUID) async -> Bool {
+    func tagHistorySet(_ set: SessionSet, in sessionID: UUID, with machine: Machine) async -> Bool {
         let generation = sessionGeneration
         do {
             try await historyRepo.tagUntaggedSet(set.id, sessionID: sessionID,
-                                                 exerciseID: set.exerciseID, machineID: machineID)
+                                                 exerciseID: set.exerciseID, machine: machine)
             guard generation == sessionGeneration else { return false }
             historyRevision += 1
             lastWorkingWeights = lastWorkingWeights.filter { $0.key.exerciseID != set.exerciseID }

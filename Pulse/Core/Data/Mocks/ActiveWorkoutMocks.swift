@@ -102,20 +102,31 @@ actor MockHistoryRepository: HistoryRepository {
         return sample
     }
 
-    func tagUntaggedSet(_ setID: UUID, sessionID: UUID, exerciseID: UUID, machineID: UUID) async throws {
-        var history = try await recentSetGroups(exerciseID: exerciseID)
-        guard let g = history.firstIndex(where: { $0.id == sessionID }),
-              let i = history[g].sets.firstIndex(where: { $0.id == setID && $0.machineID == nil })
-        else { throw RepositoryError.notFound }
-        history[g].sets[i].machineID = machineID
-        groups[exerciseID] = history
+    func tagUntaggedSet(_ setID: UUID, sessionID: UUID, exerciseID: UUID, machine: Machine) async throws {
+        let history = try await recentSetGroups(exerciseID: exerciseID)
+        guard machine.exerciseID == exerciseID, machine.archivedAt == nil,
+              history.first(where: { $0.id == sessionID })?.sets.contains(where: {
+                  $0.id == setID && $0.machineID == nil
+              }) == true else { throw RepositoryError.notFound }
         if let store {
-            await MainActor.run {
-                guard let s = store.sessions.firstIndex(where: { $0.id == sessionID }),
-                      let index = store.sessions[s].sets.firstIndex(where: { $0.id == setID }) else { return }
-                store.sessions[s].sets[index].machineID = machineID
+            try await MainActor.run {
+                // Generated history fixtures have no backing session. Real mock
+                // sessions share the same guard as the database update.
+                guard let s = store.sessions.firstIndex(where: { $0.id == sessionID }) else { return }
+                guard let index = store.sessions[s].sets.firstIndex(where: {
+                    $0.id == setID && $0.exerciseID == exerciseID && $0.machineID == nil
+                }) else { throw RepositoryError.notFound }
+                store.sessions[s].sets[index].machineID = machine.id
+                store.sessions[s].sets[index].loadConvention = machine.convention
             }
         }
+        // Re-read after crossing actors; another tag may already have won.
+        guard var current = groups[exerciseID], let group = current.firstIndex(where: { $0.id == sessionID }),
+              let index = current[group].sets.firstIndex(where: { $0.id == setID && $0.machineID == nil })
+        else { throw RepositoryError.notFound }
+        current[group].sets[index].machineID = machine.id
+        current[group].sets[index].loadConvention = machine.convention
+        groups[exerciseID] = current
     }
 
     func record(_ session: WorkoutSession) async throws {
@@ -206,8 +217,8 @@ struct LongHistoryRepository: HistoryRepository {
         try await backing.recentSetGroups(exerciseID: exerciseID)
     }
 
-    func tagUntaggedSet(_ setID: UUID, sessionID: UUID, exerciseID: UUID, machineID: UUID) async throws {
-        try await backing.tagUntaggedSet(setID, sessionID: sessionID, exerciseID: exerciseID, machineID: machineID)
+    func tagUntaggedSet(_ setID: UUID, sessionID: UUID, exerciseID: UUID, machine: Machine) async throws {
+        try await backing.tagUntaggedSet(setID, sessionID: sessionID, exerciseID: exerciseID, machine: machine)
     }
 }
 
