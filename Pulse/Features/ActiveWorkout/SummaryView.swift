@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SummaryView: View {
     let model: ActiveWorkoutModel
+    @State private var countShortenedSession = false
     @Environment(Theme.self) private var theme
 
     var body: some View {
@@ -21,6 +22,15 @@ struct SummaryView: View {
                 statBox("TIME", value: "\(s.elapsedMinutes)", sub: "min elapsed")
                 statBox("SETS", value: "\(s.completedSets)/\(s.totalSets)", sub: "complete", dim: true)
                 statBox("PR", value: "+\(s.prCount)", sub: "this session", accent: true)
+            }
+
+            if model.rotationWorkoutIDs.contains(model.workout.id),
+               !model.loggedSets.isEmpty, model.loggedSets.count < model.steps.count {
+                Toggle("Count shortened workout in rotation", isOn: $countShortenedSession)
+                    .pulseStyle(.rowName)
+                    .foregroundStyle(theme.ink)
+                    .disabled(model.saveState != .idle)
+                    .accessibilityIdentifier("summary.countRotation")
             }
 
             Text("LOG")
@@ -114,7 +124,7 @@ struct SummaryView: View {
         switch model.saveState {
         case .failed:      await model.retrySave()
         case .pendingSync: model.endWorkout()
-        default:           await model.finishAndSave()
+        default:           await model.finishAndSave(countShortenedSession: countShortenedSession)
         }
     }
 

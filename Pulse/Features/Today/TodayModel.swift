@@ -14,6 +14,10 @@ final class TodayModel {
     private(set) var today: TodayWorkoutCard?
     private(set) var week: [WeekDayCell] = []
     private(set) var yesterday: SessionRecap?
+    private(set) var availableWorkouts: [Workout] = []
+    private(set) var cycle: RollingCycle?
+    private(set) var planExplanation: String?
+    private(set) var doneToday = false
 
     /// Advisory "consider a deload" banner derived from recent RIR trends (BAK-36).
     /// `nil` = no signal, not enough data, or dismissed for this session. Named
@@ -37,10 +41,11 @@ final class TodayModel {
 
     /// Builds the snapshot from the shared repositories (BAK-24).
     private let composer: TodaySnapshotComposer
-    /// The reference "now" for this load. Captured at construction so the eyebrow,
-    /// week strip, and streak are stable for the screen's lifetime (and injectable
-    /// in tests). `AppShell` pins it on the mock/UI-test path; live uses `.now`.
-    private let now: Date
+    /// A mock/test can pin its calendar day. Live loads take a fresh clock reading
+    /// so a screen reopened after midnight resolves the new day.
+    private let pinnedNow: Date?
+    private var now: Date { pinnedNow ?? .now }
+    private let onStartVariant: ((Workout) -> Void)?
     /// Recent logged sessions also feed the advisory deload banner (BAK-36).
     private let sessions: any SessionRepository
     private let onStartWorkout: (UUID) -> Void
@@ -59,15 +64,20 @@ final class TodayModel {
          schedule: any ScheduleRepository,
          sessions: any SessionRepository,
          user: any UserRepository,
-         now: Date = .now,
+         now: Date? = nil,
          calendar: Calendar = .current,
+         rollingCycles: (any RollingCycleRepository)? = nil,
+         bufferedSessions: @escaping () -> [WorkoutSession] = { [] },
+         onStartVariant: ((Workout) -> Void)? = nil,
          onStartWorkout: @escaping (UUID) -> Void = { _ in },
          onOpenSession: @escaping (UUID) -> Void = { _ in },
          onSnapshot: @escaping (TodaySnapshot) -> Void = { _ in }) {
         self.composer = TodaySnapshotComposer(
             programs: programs, workouts: workouts, stats: stats,
-            schedule: schedule, sessions: sessions, user: user, calendar: calendar)
-        self.now = now
+            schedule: schedule, sessions: sessions, user: user, calendar: calendar,
+            rollingCycles: rollingCycles, bufferedSessions: bufferedSessions)
+        self.pinnedNow = now
+        self.onStartVariant = onStartVariant
         self.sessions = sessions
         self.onStartWorkout = onStartWorkout
         self.onOpenSession = onOpenSession
@@ -89,6 +99,10 @@ final class TodayModel {
                 greetingName = s.greetingName
                 streak = s.streak
                 today = s.today
+                availableWorkouts = s.availableWorkouts
+                cycle = s.cycle
+                planExplanation = s.planExplanation
+                doneToday = s.doneToday
                 week = s.week
                 yesterday = s.yesterday
                 phase = (s.today == nil) ? .empty : .loaded
@@ -107,6 +121,27 @@ final class TodayModel {
     func startTodaysWorkout() {
         guard let id = today?.workoutID else { return }
         onStartWorkout(id)
+    }
+
+    func startVariant(_ workout: Workout) {
+        if let onStartVariant { onStartVariant(workout) }
+        else { onStartWorkout(workout.id) }
+    }
+
+    func chooseForToday(_ workout: Workout) async throws {
+        try await composer.schedule.setPlan(.workout(workout.id), on: now)
+        await load()
+    }
+
+    func saveCycle(ids: [UUID], rest: Set<Int>) async throws {
+        guard let repository = composer.rollingCycles else { throw RepositoryError.notImplemented }
+        // Changing rest preferences preserves progress. A new ordering starts a
+        // new cycle at its first workout, as explained in the editor.
+        let start = cycle?.workoutIDs == ids ? cycle?.startedAt : nil
+        let configuration = ids.isEmpty ? nil : RollingCycle(workoutIDs: ids, restWeekdays: rest,
+                                                              startedAt: start ?? .now)
+        try await repository.save(configuration)
+        await load()
     }
 
     func openYesterday() {
@@ -146,7 +181,7 @@ final class TodayModel {
                    now: now,
                    // The in-memory schedule repo keys by SampleData's UTC calendar,
                    // so the mock/preview composer must resolve days with it too.
-                   calendar: SampleData.calendar,
+                   calendar: SampleData.calendar, rollingCycles: InMemoryRollingCycleRepository(),
                    onStartWorkout: onStartWorkout,
                    onOpenSession: onOpenSession)
     }

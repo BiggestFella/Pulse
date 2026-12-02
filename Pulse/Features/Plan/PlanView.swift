@@ -19,8 +19,9 @@ struct PlanView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(theme.bg.ignoresSafeArea())
         .task {
-            guard model == nil else { return }
-            let m = PlanModel(schedule: repos.schedule, workouts: repos.workouts)
+            let m = model ?? PlanModel(schedule: repos.schedule, workouts: repos.workouts,
+                              rollingCycles: repos.rollingCycles, sessions: repos.sessions,
+                              bufferedSessions: { repos.pendingStore.all() })
             m.onStartWorkout = onStartWorkout
             model = m
             await m.load()
