@@ -96,13 +96,13 @@ struct AppShell: View {
         // `-uiTestError` variant is expressed through the container's forced-error
         // mock store (see `RepositoryContainer`).
         let args = ProcessInfo.processInfo.arguments
-        let todayNow: Date
-        if RepositoryContainer.useMock() {
+        let todayNow: Date?
+        if useMock && !args.contains("-uiTestRollingCycle") {
             todayNow = args.contains("-uiTestRestDay")
                 ? Self.nearestRestWeekday(from: Date())
                 : Self.nearestTrainingWeekday(from: Date())
         } else {
-            todayNow = Date()
+            todayNow = nil
         }
         // Today resolves "today" in the device's timezone on the live path; the
         // mock/UI-test path keeps SampleData's UTC calendar so the pinned `now`
@@ -121,6 +121,9 @@ struct AppShell: View {
             user: container.user,
             now: todayNow,
             calendar: todayCalendar,
+            rollingCycles: container.rollingCycles,
+            bufferedSessions: { container.pendingStore.all() },
+            onStartVariant: { session.startWorkout($0) },
             // Start → fetches the scheduled workout by id and launches the active flow.
             onStartWorkout: { id in Task { @MainActor in
                 if let w = try? await container.workouts.fetchWorkout(id: id) {
@@ -165,6 +168,9 @@ struct AppShell: View {
                         : FileMachinePhotoStore())
         .task {
             await container.bootstrap()
+            if let cycle = try? await container.rollingCycles.load() {
+                session.rotationWorkoutIDs = Set(cycle.workoutIDs)
+            }
             await container.flushPending()   // BAK-32: drain any buffered session at launch
             // BAK-265: recover a session left behind by a background termination
             // and offer it as a resume prompt (not an auto-takeover). A session
@@ -191,9 +197,10 @@ struct AppShell: View {
                 todayModel.units = settings.units
             }
         }
-        // The You tab (or the load above) changed the preference: keep the
-        // string-baking models in step so the active flow / Today recap don't
-        // lag behind the rest of the app (BAK-239).
+        .onChange(of: todayModel.cycle) { _, cycle in
+            session.rotationWorkoutIDs = Set(cycle?.workoutIDs ?? [])
+        }
+        // Keep the active flow and Today recap in sync with the You-tab unit preference.
         .onChange(of: unitsStore.unit) { _, unit in
             session.units = unit
             todayModel.units = unit
@@ -224,7 +231,8 @@ struct AppShell: View {
                         on: Date(),
                         schedule: container.schedule,
                         workouts: container.workouts,
-                        calendar: .current) {
+                        calendar: .current, rollingCycles: container.rollingCycles,
+                        sessions: container.sessions, bufferedSessions: container.pendingStore.all()) {
                         session.startWorkout(w)
                     }
                 }
@@ -288,7 +296,8 @@ struct AppShell: View {
                     on: Date(),
                     schedule: container.schedule,
                     workouts: container.workouts,
-                    calendar: .current) {
+                    calendar: .current, rollingCycles: container.rollingCycles,
+                    sessions: container.sessions, bufferedSessions: container.pendingStore.all()) {
                     session.startWorkout(w)
                 }
             } })

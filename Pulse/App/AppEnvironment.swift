@@ -20,6 +20,7 @@ final class RepositoryContainer {
     let settings: any SettingsRepository
     let folders: any FolderRepository
     let machines: any MachineRepository
+    let rollingCycles: any RollingCycleRepository
     /// Apple Health seam: pulls in steps + bodyweight and exports finished workouts.
     /// Mock path uses the no-op (Health reads as unavailable) so `-uiMock`/preview
     /// runs are unchanged; the live path uses the real HealthKit-backed service.
@@ -69,6 +70,25 @@ final class RepositoryContainer {
             // Today screen's error + retry state (composed from the container, BAK-24)
             // is exercisable from a UI test.
             mockStore.forceError = CommandLine.arguments.contains("-uiTestError")
+            let rotation = InMemoryRollingCycleRepository()
+            if CommandLine.arguments.contains("-uiTestRollingCycle") {
+                var upper = SampleData.pushWorkout
+                var lower = SampleData.legsWorkout
+                upper.name = "Upper A"
+                lower.name = "Lower"
+                upper.weekdays = Array(1...7)
+                let twoSets = (0..<2).map { _ in SetSpec(reps: 8, rir: 2, type: .working) }
+                upper.exercises = [WorkoutExercise(exercise: upper.exercises[0].exercise, sets: twoSets)]
+                lower.exercises = [WorkoutExercise(exercise: lower.exercises[0].exercise, sets: twoSets)]
+                if CommandLine.arguments.contains("-uiTestConfiguredCycle") {
+                    rotation.cycle = RollingCycle(workoutIDs: [upper.id, lower.id], restWeekdays: [],
+                                                  startedAt: Date.now.addingTimeInterval(-7 * 86400))
+                }
+                mockStore.programs[0].workouts = [upper, lower]
+                mockStore.schedule = [:]
+                mockStore.sessions = []
+            }
+            rollingCycles = rotation
             programs = InMemoryProgramRepository(store: mockStore)
             workouts = InMemoryWorkoutRepository(store: mockStore)
             exercises = InMemoryExerciseRepository(store: mockStore)
@@ -85,6 +105,10 @@ final class RepositoryContainer {
             // `-uiTestOffline` makes every save throw a connectivity error so the
             // offline buffer + pending-sync path (BAK-32) is exercisable.
             let writer = MockSessionWriter()
+            writer.onSave = { session in
+                mockStore.sessions.removeAll { $0.id == session.id }
+                mockStore.sessions.append(session)
+            }
             if CommandLine.arguments.contains("-uiTestSaveFail") {
                 writer.failOnce = NSError(domain: "Pulse.UITest", code: -1)
             }
@@ -113,6 +137,8 @@ final class RepositoryContainer {
             // the snapshots they made stale.
             let cache = OfflineReadCache()
             readCache = cache
+            rollingCycles = CachedRollingCycleRepository(wrapping: SupabaseRollingCycleRepository(client: client),
+                                                        cache: cache, status: readStatus)
             programs = CachedProgramRepository(
                 wrapping: SupabaseProgramRepository(client: client),
                 cache: cache, status: readStatus)

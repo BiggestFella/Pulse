@@ -5,6 +5,8 @@ struct TodayView: View {
     @Environment(RepositoryContainer.self) private var repos
     @State private var model: TodayModel
     @State private var path: [UUID] = []
+    @State private var scheduleSheet: TodayScheduleSheet?
+    @Environment(\.scenePhase) private var scenePhase
     /// Offline buffer of unsynced sessions + a flush trigger (BAK-32). `AppShell`
     /// injects these from the `RepositoryContainer`; previews/tests omit them.
     private let pendingStore: PendingSessionStore?
@@ -35,6 +37,18 @@ struct TodayView: View {
                 }
         }
         .task { await model.load() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { Task { await model.load() } }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
+            Task { await model.load() }
+        }
+        .sheet(item: $scheduleSheet) { sheet in
+            switch sheet {
+            case .cycle: RollingCycleEditor(model: model)
+            case .choose: TodayChoiceSheet(model: model)
+            }
+        }
     }
 
     @ViewBuilder private var content: some View {
@@ -68,8 +82,12 @@ struct TodayView: View {
                 if repos.offlineReads.isShowingOfflineCopy {
                     OfflineCopyBanner()
                 }
-                TodayHeroCard(card: model.today) { model.startTodaysWorkout() }
+                TodayHeroCard(card: model.today, doneToday: model.doneToday) { model.startTodaysWorkout() }
                 if !skeleton {
+                    if let explanation = model.planExplanation {
+                        Text(explanation).pulseStyle(.sub).foregroundStyle(theme.inkSoft)
+                            .accessibilityIdentifier("today.cycleReason")
+                    }
                     StepsTile(health: repos.health)
                 }
                 TodayWeekStrip(week: model.week, progressLabel: model.weekProgressLabel)
@@ -89,10 +107,17 @@ struct TodayView: View {
         HStack {
             Eyebrow(model.dateEyebrow)
             Spacer()
-            Button { /* inert placeholder (product decision) */ } label: {
+            Menu {
+                if !model.doneToday {
+                    Button("Choose a workout for today") { scheduleSheet = .choose }
+                }
+                Button("Workout cycle") { scheduleSheet = .cycle }
+            } label: {
                 Image(systemName: "ellipsis").foregroundStyle(theme.inkSoft)
             }
             .buttonStyle(IconButtonStyle())
+            .disabled(model.phase == .loading)
+            .accessibilityLabel("Workout options")
             .accessibilityIdentifier("today.overflow")
         }
     }
