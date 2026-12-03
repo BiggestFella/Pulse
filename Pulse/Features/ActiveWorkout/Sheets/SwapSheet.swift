@@ -12,34 +12,54 @@ struct SwapSheet: View {
     /// flow presents — the only placement from which a sheet-on-a-sheet reliably
     /// presents (it silently fails from deeper in the content).
     @State private var editorIntent: ExerciseEditorIntent?
-    @State private var makeUsual = false
+    @State private var createdExercises: [Exercise] = []
+    @State private var presentedTarget: Target?
     @State private var editingPair = false
     @State private var saving = false
     @State private var saveError: String?
     @Environment(Theme.self) private var theme
 
     private var exIdx: Int { model.currentStep.exIdx }
+    private var canUpdateWorkout: Bool { !adding && model.currentSlotIsPlanned && model.positionRepository != nil }
 
-    private func apply(_ exercise: Exercise, variation: UUID?) {
+    private struct Target: Equatable {
+        let startedAt: Date
+        let slot: UUID
+    }
+
+    private var target: Target? {
+        guard model.isActive, model.steps.indices.contains(model.stepIdx),
+              model.workout.exercises.indices.contains(exIdx) else { return nil }
+        return Target(startedAt: model.startedAt, slot: model.workout.exercises[exIdx].id)
+    }
+
+    private var catalog: [BuilderCatalogGroup] {
+        guard !createdExercises.isEmpty else { return model.catalog }
+        let added = Set(createdExercises.map(\.id))
+        let exercises = model.catalog.flatMap(\.exercises).filter { !added.contains($0.id) }
+        return WorkoutBuilderModel.group(exercises + createdExercises)
+    }
+
+    private func apply(_ pick: PickedExercise, updateWorkout: Bool = false) {
+        guard let presentedTarget, presentedTarget == target,
+              let exercise = catalog.lazy.flatMap(\.exercises).first(where: { $0.id == pick.id }) else { return }
         let index = exIdx
-        let selection = ExerciseSelection(exercise: exercise, variationID: variation ?? exercise.defaultVariationID)
-        guard makeUsual, let repository = model.positionRepository else {
+        let selection = ExerciseSelection(exercise: exercise, variationID: pick.variationID ?? exercise.defaultVariationID)
+        if !updateWorkout {
             model.swap(exerciseIndex: index, to: exercise, variationID: selection.variationID)
             return
         }
+        guard canUpdateWorkout, !saving, let repository = model.positionRepository else { return }
         let workout = model.workout.id
-        let slot = model.workout.exercises[index].id
-        let started = model.startedAt
         saving = true
         saveError = nil
         Task {
             defer { saving = false }
             do {
-                try await repository.makeUsual(selection, slot: slot, workout: workout)
-                guard model.isActive, model.startedAt == started,
-                      let currentIndex = model.workout.exercises.firstIndex(where: { $0.id == slot }) else { return }
-                model.swap(exerciseIndex: currentIndex, to: exercise, variationID: selection.variationID)
-            } catch { saveError = "Couldn’t change the saved workout. Retry or choose Today only." }
+                try await repository.makeUsual(selection, slot: presentedTarget.slot, workout: workout)
+                guard target == presentedTarget else { return }
+                model.swap(exerciseIndex: exIdx, to: exercise, variationID: selection.variationID)
+            } catch { saveError = "Couldn’t update the saved workout. Try again or swap for today." }
         }
     }
 
@@ -50,21 +70,8 @@ struct SwapSheet: View {
         // the exercise's default — so a preselected multi-variation row never shows
         // a misleading "Default".
         let currentVar = model.displayedVariationID(forExercise: exIdx) ?? current.defaultVariationID
-        VStack(spacing: theme.spacing[1]) {
-            if !adding, model.currentSlotIsPlanned, model.positionRepository != nil {
-                Picker("Swap applies to", selection: $makeUsual) {
-                    Text("Today only").tag(false)
-                    Text("Make this my usual").tag(true)
-                }
-                .pickerStyle(.segmented).padding(.horizontal, theme.spacing[3])
-                if isMulti {
-                    Button("Alternate positions for " + current.name) { editingPair = true }
-                        .pulseStyle(.captionEmphasis).accessibilityIdentifier("swap.positions")
-                }
-                if let saveError { Text(saveError).pulseStyle(.caption).foregroundStyle(theme.ink) }
-            }
-            ExercisePickerSheet(
-            catalog: model.catalog,
+        ExercisePickerSheet(
+            catalog: catalog,
             loading: model.catalogLoading,
             errorText: model.catalogError,
             alreadyAdded: [],                       // current exercise is selectable (change its variation)
@@ -72,6 +79,10 @@ struct SwapSheet: View {
             mode: adding ? .add : .replace,
             preselectedVariations: (isMulti ? currentVar.map { [current.id: $0] } : nil) ?? [:],
             preselect: !adding && isMulti ? current.id : nil,
+            createdReplacement: createdExercises.last,
+            onEditPositions: canUpdateWorkout && isMulti ? { editingPair = true } : nil,
+            onUpdateWorkout: canUpdateWorkout ? { apply($0, updateWorkout: true) } : nil,
+            replaceError: saveError,
             // Only offered when a writable repository was injected.
             onCreate: model.editorRepository == nil ? nil : { prefillName, prefillMuscle in
                 editorIntent = .create(
@@ -88,13 +99,16 @@ struct SwapSheet: View {
                         }
                     }
                 } else if let p = picked.first {
-                    if let selected = model.catalog.flatMap(\.exercises).first(where: { $0.id == p.id }) {
-                        apply(selected, variation: p.variationID)
-                    }
+                    apply(p)
                 }
             })
-        }
         .disabled(saving)
+        .presentationBackground(theme.bg)
+        .interactiveDismissDisabled(saving)
+        .onAppear { if presentedTarget == nil { presentedTarget = target } }
+        .onChange(of: target) { _, newTarget in
+            if !adding && presentedTarget != newTarget { model.activeSheet = nil }
+        }
         .sheet(isPresented: $editingPair) {
             if let repo = model.positionRepository {
                 PositionPairEditor(exercise: current, repository: repo) { model.positionRevision += 1 }
@@ -106,17 +120,12 @@ struct SwapSheet: View {
                 ExerciseEditorView(
                     model: ExerciseEditorModel(intent: intent, repo: repo,
                                                catalog: model.catalog.flatMap(\.exercises)),
-                    // Swapped in by value rather than by catalog id: the loaded
-                    // swap catalog comes from a read-only seam that may not be
-                    // the same source the editor just wrote to, so resolving
-                    // through `toCatalogID:` could find nothing. `swap` also
-                    // closes this sheet (`activeSheet = nil`).
                     onSaved: { saved in
                         editorIntent = nil
                         if adding {
                             model.addExercise(saved, variationID: saved.defaultVariationID)
                         } else {
-                            apply(saved, variation: saved.defaultVariationID)
+                            createdExercises.append(saved)
                         }
                     },
                     onArchived: { editorIntent = nil },

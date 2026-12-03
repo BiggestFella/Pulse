@@ -15,6 +15,10 @@ struct ExercisePickerSheet: View {
     /// Replace mode: an exercise id to start selected (so its variation menu shows
     /// immediately). Used to surface the current exercise's variation switcher.
     var preselect: Exercise.ID? = nil
+    var createdReplacement: Exercise? = nil
+    var onEditPositions: (() -> Void)? = nil
+    var onUpdateWorkout: ((PickedExercise) -> Void)? = nil
+    var replaceError: String? = nil
     /// Supplied by hosts that can present the exercise editor. When nil no create
     /// row renders, so read-only picker hosts stay exactly as they were.
     /// Arguments are the prefills: the current search text, and the single active
@@ -29,6 +33,7 @@ struct ExercisePickerSheet: View {
     @State private var active: Set<String> = []                     // active muscle filters; empty = All
     @State private var search: String = ""
     @State private var didSeed = false
+    @State private var hasSelectedReplacement = false
     @Environment(Theme.self) private var theme
 
     private var catalogMuscles: [String] { catalog.map { $0.muscle } }
@@ -40,7 +45,7 @@ struct ExercisePickerSheet: View {
         VStack(spacing: 0) {
             header
             content
-            if mode == .add || (mode == .replace && !selected.isEmpty) { footer }
+            footer
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(theme.bg)
@@ -56,20 +61,51 @@ struct ExercisePickerSheet: View {
             if let pre = preselect { selected = [pre] }
             didSeed = true
         }
+        .onChange(of: createdReplacement?.id) { _, _ in
+            guard mode == .replace, let createdReplacement else { return }
+            selectReplacement(createdReplacement)
+            active.removeAll()
+            search = createdReplacement.name
+        }
     }
 
     private var header: some View {
         VStack(alignment: .leading, spacing: theme.spacing[2]) {
             Capsule().fill(theme.inkFaint).frame(width: 42, height: 4)
                 .frame(maxWidth: .infinity).padding(.top, theme.spacing[3])
-            StatLabel(mode == .replace ? "REPLACE EXERCISE" : "ADD EXERCISE")
-                .accessibilityIdentifier(mode == .replace ? "eyebrow-REPLACE EXERCISE" : "eyebrow-ADD EXERCISE")
-            Text(mode == .replace ? "Pick a replacement." : "Pick exercises.")
-                .pulseStyle(.h1).foregroundStyle(theme.ink)
+            if mode == .replace {
+                HStack {
+                    Text("Swap exercise").pulseStyle(.h1).foregroundStyle(theme.ink)
+                        .accessibilityIdentifier("eyebrow-REPLACE EXERCISE")
+                    Spacer()
+                    if let onEditPositions {
+                        Menu {
+                            Button("Alternate positions", action: onEditPositions)
+                                .accessibilityIdentifier("swap.positions")
+                        } label: {
+                            Image(systemName: "ellipsis.circle").pulseStyle(.iconMedium)
+                                .foregroundStyle(theme.inkSoft)
+                                .padding(theme.spacing[2])
+                        }
+                        .accessibilityLabel("Swap settings")
+                        .accessibilityIdentifier("swap.settings")
+                    }
+                    Button(action: onCancel) {
+                        Image(systemName: "xmark").pulseStyle(.iconMedium)
+                            .foregroundStyle(theme.ink)
+                            .padding(theme.spacing[2])
+                    }
+                    .accessibilityLabel("Cancel swap")
+                    .accessibilityIdentifier("picker-cancel")
+                }
+            } else {
+                StatLabel("ADD EXERCISE").accessibilityIdentifier("eyebrow-ADD EXERCISE")
+                Text("Pick exercises.").pulseStyle(.h1).foregroundStyle(theme.ink)
+            }
 
             HStack {
                 Image(systemName: "magnifyingglass").foregroundStyle(theme.inkFaint)
-                TextField("Search", text: $search)
+                TextField("Search", text: $search, prompt: Text("Search").foregroundStyle(theme.inkSoft))
                     .foregroundStyle(theme.ink)
                     .accessibilityIdentifier("exercise-search")
                 if !search.isEmpty {
@@ -193,28 +229,69 @@ struct ExercisePickerSheet: View {
 
     private var searchTerm: String { search.trimmingCharacters(in: .whitespaces) }
 
-    private var footer: some View {
-        HStack(spacing: theme.spacing[2]) {
-            Button("Cancel", action: onCancel)
-                .buttonStyle(PressableButtonStyle(variant: .secondary, size: .md))
-                .accessibilityIdentifier("picker-cancel")
-            Button { onConfirm(picks()) } label: {
-                Text(confirmLabel)
+    private var replacement: (pick: PickedExercise, label: String)? {
+        guard hasSelectedReplacement, !loading, errorText == nil, let pick = picks().first,
+              let exercise = catalog.lazy.flatMap(\.exercises).first(where: { $0.id == pick.id })
+        else { return nil }
+        let variationID = pick.variationID ?? exercise.defaultVariationID
+        let variation = exercise.variations.first { $0.id == variationID }
+        let label = [exercise.name, variation?.name].compactMap { $0 }.joined(separator: " · ")
+        return (pick, label)
+    }
+
+    @ViewBuilder private var footer: some View {
+        if mode == .replace {
+            if let replacement {
+                VStack(spacing: theme.spacing[1]) {
+                    Text(replacement.label).pulseStyle(.caption).foregroundStyle(theme.inkSoft)
+                        .accessibilityIdentifier("picker-replacement")
+                    if let replaceError {
+                        Text(replaceError).pulseStyle(.caption).foregroundStyle(theme.ink)
+                    }
+                    if let onUpdateWorkout {
+                        Button("Update saved workout") { onUpdateWorkout(replacement.pick) }
+                            .buttonStyle(PressableButtonStyle(variant: .ghost, size: .md))
+                            .accessibilityIdentifier("picker-update-workout")
+                    }
+                    Button { onConfirm([replacement.pick]) } label: {
+                        Text("Swap for today").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(PressableButtonStyle(variant: .primary, size: .md))
+                    .accessibilityIdentifier("picker-confirm")
+                    .accessibilitySortPriority(1)
+                }
+                .accessibilityElement(children: .contain)
+                .padding(.horizontal, theme.spacing[5])
+                .padding(.vertical, theme.spacing[3])
             }
-            .buttonStyle(PressableButtonStyle(variant: .primary, size: .md))
-            .disabled(selected.isEmpty)
-            .accessibilityIdentifier("picker-confirm")
+        } else {
+            HStack(spacing: theme.spacing[2]) {
+                Button("Cancel", action: onCancel)
+                    .buttonStyle(PressableButtonStyle(variant: .secondary, size: .md))
+                    .accessibilityIdentifier("picker-cancel")
+                Button(selected.isEmpty ? "Select exercises" : "Add \(selected.count) selected") {
+                    onConfirm(picks())
+                }
+                .buttonStyle(PressableButtonStyle(variant: .primary, size: .md))
+                .disabled(selected.isEmpty)
+                .accessibilityIdentifier("picker-confirm")
+            }
+            .padding(theme.spacing[5])
         }
-        .padding(theme.spacing[5])
     }
 
     private func picks() -> [PickedExercise] {
         selected.map { PickedExercise(id: $0, variationID: chosenVariation[$0]) }
     }
 
-    private var confirmLabel: String {
-        if mode == .replace { return "Swap exercise" }
-        return selected.isEmpty ? "Select exercises" : "Add \(selected.count) selected"
+    private func selectReplacement(_ exercise: Exercise) {
+        hasSelectedReplacement = true
+        selected = [exercise.id]
+        if let variation = chosenVariation[exercise.id] ?? exercise.defaultVariationID {
+            chosenVariation = [exercise.id: variation]
+        } else {
+            chosenVariation = [:]
+        }
     }
 
     @ViewBuilder private func row(_ ex: Exercise) -> some View {
@@ -227,19 +304,7 @@ struct ExercisePickerSheet: View {
             Button {
                 guard !added else { return }
                 if mode == .replace {
-                    if selectable.count > 1 {
-                        // Select (single-select in replace) and reveal the variation
-                        // picker; the footer "Swap" button confirms. Reset to only this
-                        // row's variation so a prior selection's entry can't linger.
-                        selected = [ex.id]
-                        if let vid = chosenVariation[ex.id] ?? ex.defaultVariationID {
-                            chosenVariation = [ex.id: vid]
-                        } else {
-                            chosenVariation = [:]
-                        }
-                    } else {
-                        onConfirm([PickedExercise(id: ex.id, variationID: ex.defaultVariationID)])
-                    }
+                    selectReplacement(ex)
                     return
                 }
                 if let i = selected.firstIndex(of: ex.id) { selected.remove(at: i); chosenVariation[ex.id] = nil }
@@ -264,6 +329,7 @@ struct ExercisePickerSheet: View {
             }
             .buttonStyle(.plain).disabled(added).opacity(added ? 0.4 : 1)
             .accessibilityIdentifier("picker-row-\(ex.name)")
+            .accessibilityAddTraits(isSel ? .isSelected : [])
 
             if isSel, selectable.count > 1 {
                 variationPicker(ex, selectable: selectable)
@@ -280,6 +346,7 @@ struct ExercisePickerSheet: View {
             ForEach(selectable) { v in
                 Button {
                     chosenVariation[ex.id] = v.id
+                    if mode == .replace { hasSelectedReplacement = true }
                 } label: {
                     if v.id == chosenVariation[ex.id] { Label(v.name, systemImage: "checkmark") }
                     else { Text(v.name) }
@@ -301,10 +368,19 @@ struct ExercisePickerSheet: View {
     }
 }
 
-#Preview {
+#Preview("Add exercises") {
     let theme = Theme()
     let groups = WorkoutBuilderModel.group(SampleData.exercises)
     return ExercisePickerSheet(catalog: groups, loading: false, errorText: nil,
                                alreadyAdded: [], onRetry: {}, onCancel: {}, onConfirm: { _ in })
         .environment(theme)
+}
+
+#Preview("Swap exercise") {
+    let groups = WorkoutBuilderModel.group(SampleData.exercises)
+    return ExercisePickerSheet(catalog: groups, loading: false, errorText: nil, alreadyAdded: [],
+                               mode: .replace,
+                               onEditPositions: {}, onUpdateWorkout: { _ in },
+                               onRetry: {}, onCancel: {}, onConfirm: { _ in })
+        .environment(Theme())
 }

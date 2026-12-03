@@ -11,7 +11,6 @@ struct ActiveSetView: View {
     @State private var entryRevision: Int?
     @State private var rir: Int? = nil   // unset until the lifter taps a chip
 
-    @State private var partials = 0
     @State private var cuesExpanded = false
     private var canLogEntry: Bool { entryRevision == model.targetRevision && (model.targetLoaded || editedWeight) }
 
@@ -52,12 +51,6 @@ struct ActiveSetView: View {
                     steppers
                     if capturesRIR { rirSelector }
                     if exercise.supersetGroup != nil { partnerPeek }
-                    HStack {
-                        Toggle("Lengthened partials", isOn: Binding(get: { partials > 0 },
-                            set: { partials = $0 ? max(1, partials) : 0 }))
-                            .accessibilityIdentifier("active.partials")
-                        if partials > 0 { Stepper("\(partials)", value: $partials, in: 1...999) }
-                    }.pulseStyle(.caption)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -69,7 +62,6 @@ struct ActiveSetView: View {
         // step change (BAK-229); the view only awaits the load to seed steppers.
         .task(id: model.targetRevision) {
             let revision = model.targetRevision
-            partials = 0
             cuesExpanded = model.isStartingExercise
             entryRevision = revision
             editedWeight = false
@@ -341,26 +333,15 @@ struct ActiveSetView: View {
     }
 
     private var footer: some View {
-        VStack(spacing: theme.spacing[1]) {
-            HStack(spacing: theme.spacing[2]) {
-                ForEach([1, 2], id: \.self) { fewer in
-                    Button("Log \(max(0, reps - fewer)) reps (−\(fewer))") {
-                        model.logSet(reps: reps - fewer, weight: weight, rir: rir, partials: partials)
-                    }
-                    .pulseStyle(.caption).disabled(reps < fewer || !canLogEntry)
-                    .accessibilityIdentifier("active.quick.\(fewer)")
-                }
-            }
-            HStack(spacing: theme.spacing[1]) {
-                Button("Skip") { model.skipSet() }
-                    .buttonStyle(PressableButtonStyle(variant: .secondary, size: .md))
-                    .accessibilityIdentifier("active.skip")
-                Button(model.logButtonLabel) { model.logSet(reps: reps, weight: weight, rir: rir, partials: partials) }
-                    .buttonStyle(PressableButtonStyle(variant: .primary, size: .md))
-                    .frame(maxWidth: .infinity)
-                    .disabled(!canLogEntry)
-                    .accessibilityIdentifier("active.log")
-            }
+        HStack(spacing: theme.spacing[1]) {
+            Button("Skip") { model.skipSet() }
+                .buttonStyle(PressableButtonStyle(variant: .secondary, size: .md))
+                .accessibilityIdentifier("active.skip")
+            Button(model.logButtonLabel) { model.logSet(reps: reps, weight: weight, rir: rir) }
+                .buttonStyle(PressableButtonStyle(variant: .primary, size: .md))
+                .frame(maxWidth: .infinity)
+                .disabled(!canLogEntry)
+                .accessibilityIdentifier("active.log")
         }
     }
 }
