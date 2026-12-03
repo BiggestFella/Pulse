@@ -240,9 +240,7 @@ final class CustomExerciseFlowUITests: XCTestCase {
     // MARK: - Spec entry point 4 — create from the live workout's Swap sheet
 
     /// The only two-deep modal stack in the feature: the editor presents on top
-    /// of the Swap sheet, and saving brings both down. Asserting that the live
-    /// controls come back is the point — a stuck modal here blocks an
-    /// in-progress workout.
+    /// of the Swap sheet. Saving stages the new exercise for confirmation.
     func testCreateFromSwapSheetSwapsToTheNewExercise() {
         let app = XCUIApplication()
         app.launchArguments += ["-uiMock"]
@@ -266,8 +264,11 @@ final class CustomExerciseFlowUITests: XCTestCase {
                        "Trap Bar Deadlift", "the search text prefills the name")
         app.buttons["exercise-editor-save"].tap()
 
-        // Both levels come down and the swap applies by value — the swap catalog
-        // is a read-only seam that never sees the editor's write.
+        XCTAssertTrue(app.buttons["picker-row-Trap Bar Deadlift"].waitForExistence(timeout: 8))
+        let confirm = app.buttons["picker-confirm"]
+        XCTAssertEqual(confirm.label, "Swap for today")
+        confirm.tap()
+
         let name = app.staticTexts["active.exerciseName"]
         XCTAssertTrue(name.waitForExistence(timeout: 10))
         let swapped = expectation(for: NSPredicate(format: "label == %@", "Trap Bar Deadlift."),

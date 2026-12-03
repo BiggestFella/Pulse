@@ -2,6 +2,12 @@
 
 Append-only log of merges and holds. Most recent first.
 
+## 2026-12-03 — Live workout controls · BAK-352
+
+The set card uses one log action and the existing reps stepper. The replacement picker stages a movement before offering **Swap for today** and **Update saved workout**. Fresh-context review passed after the picker was bound to its original workout slot. [Verification](runs/20261203-live-workout-controls/verification.md) · [BAK-352](https://linear.app/bakinglions/issue/BAK-352)
+
+Revert the squash commit whose title starts with `BAK-352:` to restore the former controls.
+
 ## 2026-12-02 — GitHub-hosted iOS CI · BAK-351
 
 Pulse’s simulator checks now target GitHub’s standard macOS runner with Xcode 26.5. The database check runs on Ubuntu. Public device installs use Xcode on a paired Mac. A fresh reviewer and two independent reviewers passed the workflow after the registration helper was restricted to private repositories. [PR 88](https://github.com/ch-leon/Pulse/pull/88) · [Verification](runs/20261202-hosted-macos/verification.md) · [Hosted checks](https://github.com/ch-leon/Pulse/pull/88/checks)

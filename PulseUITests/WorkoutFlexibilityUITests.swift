@@ -28,6 +28,7 @@ final class WorkoutFlexibilityUITests: XCTestCase {
     }
 
     func testTemporaryAndLastingSwapChoicesAreAvailableWhileTraining() {
+        continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-uiMock"]
         app.launch()
@@ -38,11 +39,41 @@ final class WorkoutFlexibilityUITests: XCTestCase {
         let swap = app.buttons["active.chip.swap"]
         XCTAssertTrue(swap.waitForExistence(timeout: 5))
         swap.tap()
-        XCTAssertTrue(app.buttons["Today only"].waitForExistence(timeout: 5))
-        let usual = app.buttons["Make this my usual"]
+        let all = app.buttons["picker-filter-All"]
+        XCTAssertTrue(all.waitForExistence(timeout: 5))
+        all.tap()
+        let replacement = app.buttons["picker-row-Leg Press"]
+        XCTAssertTrue(replacement.waitForExistence(timeout: 5))
+        replacement.tap()
+        let variation = app.buttons["picker-variation-Leg Press"]
+        variation.tap()
+        app.buttons["Horizontal"].tap()
+        let temporary = app.buttons["picker-confirm"]
+        XCTAssertTrue(temporary.exists)
+        XCTAssertEqual(temporary.label, "Swap for today")
+        let usual = app.buttons["picker-update-workout"]
         XCTAssertTrue(usual.exists)
+        XCTAssertEqual(usual.label, "Update saved workout")
+        temporary.tap()
+        let name = app.staticTexts["active.exerciseName"]
+        XCTAssertTrue(name.waitForExistence(timeout: 8))
+        XCTAssertEqual(name.label, "Leg Press.")
+
+        swap.tap()
+        XCTAssertTrue(variation.waitForExistence(timeout: 5))
+        XCTAssertFalse(usual.exists)
+        variation.tap()
+        app.buttons["Horizontal"].tap()
+        XCTAssertTrue(usual.waitForExistence(timeout: 5))
         usual.tap()
-        XCTAssertTrue(usual.isSelected)
+        XCTAssertTrue(name.waitForExistence(timeout: 8))
+        app.buttons["active.back"].tap()
+        XCTAssertTrue(start.waitForExistence(timeout: 8))
+        start.tap()
+        app.buttons["pre.begin"].tap()
+        XCTAssertTrue(name.waitForExistence(timeout: 8))
+        XCTAssertEqual(name.label, "Leg Press.")
+        XCTAssertTrue(app.buttons["active.variationChip"].label.contains("Horizontal"))
     }
 
     func testCoverageTrialStartsWithPlannedWorkoutAndShowsCountingRules() {

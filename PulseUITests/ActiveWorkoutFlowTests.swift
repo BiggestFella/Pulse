@@ -170,6 +170,7 @@ final class ActiveWorkoutFlowTests: XCTestCase {
         app.buttons["picker-filter-All"].tap()                       // browse the whole catalog
         XCTAssertTrue(app.buttons["picker-row-Back Squat"].waitForExistence(timeout: 3))
         app.buttons["picker-row-Back Squat"].tap()
+        app.buttons["picker-confirm"].tap()
         let swapped = expectation(for: NSPredicate(format: "label CONTAINS 'SWAPPED'"),
                                   evaluatedWith: app.staticTexts["active.eyebrow"])
         wait(for: [swapped], timeout: 3)
@@ -211,6 +212,7 @@ final class ActiveWorkoutFlowTests: XCTestCase {
         app.buttons["picker-filter-All"].tap()
         XCTAssertTrue(app.buttons["picker-row-Back Squat"].waitForExistence(timeout: 5))
         app.buttons["picker-row-Back Squat"].tap()
+        app.buttons["picker-confirm"].tap()
         XCTAssertTrue(app.buttons["active.chip.history"].waitForExistence(timeout: 5))
 
         app.buttons["active.chip.history"].tap()
@@ -276,6 +278,7 @@ final class ActiveWorkoutFlowTests: XCTestCase {
         app.buttons["picker-filter-All"].tap()
         XCTAssertTrue(app.buttons["picker-row-Back Squat"].waitForExistence(timeout: 5))
         app.buttons["picker-row-Back Squat"].tap()
+        app.buttons["picker-confirm"].tap()
 
         // Seeding runs off the async suggestion load, so wait on the label —
         // the mock's newest session was logged on Machine A.
@@ -367,36 +370,54 @@ final class ActiveWorkoutFlowTests: XCTestCase {
         XCTAssertTrue(varMenu.waitForExistence(timeout: 3))
         varMenu.tap()
         app.buttons["Horizontal"].tap()                    // choose non-default variation from the menu
-        app.buttons["picker-confirm"].tap()                // footer "Swap exercise"
+        app.buttons["picker-confirm"].tap()
         XCTAssertTrue(app.staticTexts["active.exerciseName"].waitForExistence(timeout: 3))
         XCTAssertEqual(app.staticTexts["active.exerciseName"].label, "Leg Press.")
         XCTAssertTrue(app.buttons["active.variationChip"].waitForExistence(timeout: 3))
         XCTAssertTrue(app.buttons["active.variationChip"].label.contains("Horizontal"))
     }
 
-    // BAK-72 — a single-variation (or no-variation) catalog exercise confirms on a
-    // single tap with no variation step (unchanged behaviour).
-    func testSwapSingleVariationConfirmsImmediately() {
+    // A single-variation exercise can be selected without committing the swap.
+    func testSingleVariationSwapWaitsForConfirmation() {
         let app = launch()
         startAndBegin(app)
+        let name = app.staticTexts["active.exerciseName"]
+        let original = name.label
         app.buttons["active.chip.swap"].tap()
         XCTAssertTrue(app.buttons["picker-filter-All"].waitForExistence(timeout: 3))
         app.buttons["picker-filter-All"].tap()
         XCTAssertTrue(app.buttons["picker-row-Back Squat"].waitForExistence(timeout: 3))
-        app.buttons["picker-row-Back Squat"].tap()         // 0 variations → confirms immediately
-        XCTAssertTrue(app.staticTexts["active.exerciseName"].waitForExistence(timeout: 3))
-        XCTAssertEqual(app.staticTexts["active.exerciseName"].label, "Back Squat.")
+        app.buttons["picker-row-Back Squat"].tap()
+        let confirm = app.buttons["picker-confirm"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        XCTAssertEqual(confirm.label, "Swap for today")
+        confirm.tap()
+        XCTAssertTrue(name.waitForExistence(timeout: 3))
+        XCTAssertEqual(name.label, "Back Squat.")
+        app.buttons["active.back"].tap()
+        startAndBegin(app)
+        XCTAssertEqual(name.label, original)
     }
 }
 
 extension ActiveWorkoutFlowTests {
-    func testQuickLogCorrectionAndEarlyFinish() {
+    func testAdjustedLogCorrectionAndEarlyFinish() {
         let app = launch()
         startAndBegin(app)
-        app.buttons["active.quick.1"].tap()
+        XCTAssertFalse(app.buttons["active.quick.1"].exists)
+        XCTAssertFalse(app.switches["active.partials"].exists)
+        let fewer = app.buttons["active.stepper.reps.dec"]
+        if !fewer.isHittable { app.swipeUp() }
+        let reps = app.staticTexts["active.stepper.reps.value"]
+        let previous = Int(reps.label) ?? 0
+        XCTAssertGreaterThan(previous, 0)
+        fewer.tap()
+        app.buttons["active.log"].tap()
         XCTAssertTrue(app.buttons["rest.edit"].waitForExistence(timeout: 5))
         app.buttons["rest.edit"].tap()
-        app.buttons["loggedSet.0"].tap()
+        let logged = app.buttons["loggedSet.0"]
+        XCTAssertTrue(logged.label.contains("\(previous - 1) reps"))
+        logged.tap()
         let field = app.textFields["correction.reps"]
         field.tap(withNumberOfTaps: 3, numberOfTouches: 1)
         field.typeText("9")
@@ -417,6 +438,9 @@ extension ActiveWorkoutFlowTests {
         XCTAssertNotEqual(app.staticTexts["active.exerciseName"].label, original)
         app.buttons["active.chip.jump"].tap()
         app.buttons["jump.add"].tap()
+        let all = app.buttons["picker-filter-All"]
+        XCTAssertTrue(all.waitForExistence(timeout: 5))
+        all.tap()
         let movement = app.buttons["picker-row-Back Squat"]
         XCTAssertTrue(movement.waitForExistence(timeout: 5))
         movement.tap()
