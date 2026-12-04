@@ -26,6 +26,7 @@ both, plus the extra blockers noted below. See `AGENTS.md` for the working proce
 | BAK-20 | Live Activity (lock screen / Dynamic Island) | 7, 6, 14 | [spec](specs/2026-05-31-live-activity-spec.md) | [plan](plans/2026-05-31-live-activity-plan.md) |
 | BAK-345 through BAK-350 | Workout machines, performed variations, session editing, quick logging, rolling schedules and set-coverage trial | All six can begin on current main | [spec](specs/2026-12-02-flexible-workouts-spec.md) | [plan](plans/2026-12-02-flexible-workouts-plan.md) |
 | BAK-352 | Live workout controls | BAK-346, BAK-348 (merged) | [spec](specs/2026-12-03-live-workout-controls-spec.md) | [plan](plans/2026-12-03-live-workout-controls-plan.md) |
+| BAK-353 | Dumbbell machine scope | BAK-345 (merged) | [spec](specs/2026-12-04-dumbbell-machine-scope-spec.md) | [plan](plans/2026-12-04-dumbbell-machine-scope-plan.md) |
 | BAK-8 | Auth & onboarding | — | [spec](specs/2026-05-31-auth-onboarding-spec.md) | **PARKED — needs brainstorm** |
 | BAK-19 | Widgets (WidgetKit) | 7, 6 | [spec](specs/2026-05-31-widgets-spec.md) | **PARKED — needs brainstorm** |
 

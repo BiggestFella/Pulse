@@ -265,6 +265,12 @@ final class ActiveWorkoutModel {
         doneSteps = snapshot.doneSteps
         swaps = snapshot.swaps
         machineSelections = snapshot.machineSelections
+        for slot in workout.exercises.indices where !allowsMachineTagging(forExercise: slot) {
+            if (machineSelections[slot] ?? nil) != nil {
+                machineSelections.removeValue(forKey: slot)
+                conventionOverrides.removeValue(forKey: slot)
+            }
+        }
         loggedSets = snapshot.loggedSets
         startedAt = snapshot.startedAt
         restEndsAt = snapshot.restEndsAt
@@ -601,12 +607,14 @@ final class ActiveWorkoutModel {
     }
 
     func swap(exerciseIndex exIdx: Int, to alt: Exercise, variationID: Variation.ID? = nil) {
-        if displayedExercise(forExercise: exIdx).id != alt.id {
+        let exerciseChanged = displayedExercise(forExercise: exIdx).id != alt.id
+        let allowedMachines = allowsMachineTagging(forExercise: exIdx)
+        swaps[exIdx] = ExerciseSelection(exercise: alt,
+                                         variationID: variationID ?? alt.defaultVariationID)
+        if exerciseChanged || allowedMachines != allowsMachineTagging(forExercise: exIdx) {
             machineSelections.removeValue(forKey: exIdx)
             conventionOverrides.removeValue(forKey: exIdx)
         }
-        swaps[exIdx] = ExerciseSelection(exercise: alt,
-                                         variationID: variationID ?? alt.defaultVariationID)
         activeSheet = nil
         reloadSuggestion()   // the displayed exercise (and its history) changed
         persist()
@@ -683,11 +691,13 @@ final class ActiveWorkoutModel {
     }
 
     func refreshMachines(forExercise exIdx: Int) async {
+        guard allowsMachineTagging(forExercise: exIdx) else { return }
         let id = displayedExercise(forExercise: exIdx).id
         let generation = sessionGeneration
         let missing = machinesByExercise[id] == nil
         await ensureMachines(forExercise: id)
-        guard generation == sessionGeneration, displayedExercise(forExercise: exIdx).id == id,
+        guard generation == sessionGeneration, allowsMachineTagging(forExercise: exIdx),
+              displayedExercise(forExercise: exIdx).id == id,
               machinesByExercise[id] != nil else { return }
         machineError = nil
         if missing {
@@ -736,13 +746,20 @@ final class ActiveWorkoutModel {
     /// Active (non-archived) machines for a slot's displayed exercise — the
     /// picker's rows. Empty until `ensureMachines` has run for the exercise.
     func machineOptions(forExercise exIdx: Int) -> [Machine] {
-        (machinesByExercise[displayedExercise(forExercise: exIdx).id] ?? [])
+        machineOptions(forExercise: exIdx, variationID: displayedVariationID(forExercise: exIdx))
+    }
+
+    func machineOptions(forExercise exIdx: Int, variationID: Variation.ID?) -> [Machine] {
+        let exercise = displayedExercise(forExercise: exIdx)
+        guard exercise.allowsMachineTagging(for: variationID) else { return [] }
+        return (machinesByExercise[exercise.id] ?? [])
             .filter { $0.archivedAt == nil }
     }
 
     /// The machine the slot will stamp on logged sets (nil = untagged).
     func selectedMachineID(forExercise exIdx: Int) -> Machine.ID? {
-        machineSelections[exIdx] ?? nil
+        guard allowsMachineTagging(forExercise: exIdx) else { return nil }
+        return machineSelections[exIdx] ?? nil
     }
 
     func selectedMachineName(forExercise exIdx: Int) -> String? {
@@ -762,10 +779,16 @@ final class ActiveWorkoutModel {
     /// shows even while an exercise has zero machines defined.
     var supportsMachines: Bool { machineRepo != nil }
 
+    func allowsMachineTagging(forExercise exIdx: Int) -> Bool {
+        guard workout.exercises.indices.contains(exIdx) else { return false }
+        return displayedExercise(forExercise: exIdx).allowsMachineTagging(for: displayedVariationID(forExercise: exIdx))
+    }
+
     /// User picked a machine (or explicitly "no machine") in the picker sheet.
     /// Stored per-slot, like `swaps`; re-scopes the suggestion since weights
     /// only compare within one machine.
     func selectMachine(_ id: Machine.ID?, forExercise exIdx: Int) {
+        guard id == nil || allowsMachineTagging(forExercise: exIdx) else { return }
         machineSelections[exIdx] = .some(id)
         if let machine = selectedMachine(for: exIdx) {
             conventionOverrides[exIdx] = machine.convention
@@ -787,14 +810,14 @@ final class ActiveWorkoutModel {
 
     @discardableResult
     func saveSetup(_ draft: Machine, forExercise exIdx: Int, select: Bool) async -> Machine? {
-        guard let machineRepo else { return nil }
+        guard let machineRepo, allowsMachineTagging(forExercise: exIdx) else { return nil }
         var machine = draft
         machine.name = machine.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !machine.name.isEmpty else { return nil }
         let generation = sessionGeneration
         let revision = targetRevision
         await ensureMachines(forExercise: machine.exerciseID)
-        guard generation == sessionGeneration else { return nil }
+        guard generation == sessionGeneration, allowsMachineTagging(forExercise: exIdx) else { return nil }
         do {
             let saved = try await machineRepo.saveMachine(machine)
             guard generation == sessionGeneration else { return nil }
@@ -822,7 +845,7 @@ final class ActiveWorkoutModel {
     }
 
     func preferMachine(_ id: Machine.ID, forExercise exIdx: Int) async {
-        guard let machineRepo else { return }
+        guard let machineRepo, allowsMachineTagging(forExercise: exIdx) else { return }
         let exerciseID = displayedExercise(forExercise: exIdx).id
         let generation = sessionGeneration
         do {
@@ -837,6 +860,9 @@ final class ActiveWorkoutModel {
     }
 
     func tagHistorySet(_ set: SessionSet, in sessionID: UUID, with machine: Machine) async -> Bool {
+        if receiptExercises.first(where: { $0.id == set.exerciseID })?.allowsMachineTagging(for: set.variationID) == false {
+            return false
+        }
         let generation = sessionGeneration
         do {
             try await historyRepo.tagUntaggedSet(set.id, sessionID: sessionID,
@@ -980,9 +1006,10 @@ final class ActiveWorkoutModel {
         let exID = displayedExercise(forExercise: step.exIdx).id
         let generation = sessionGeneration
         let revision = targetRevision
-        await ensureMachines(forExercise: exID)
+        let allowsMachines = allowsMachineTagging(forExercise: step.exIdx)
+        if allowsMachines { await ensureMachines(forExercise: exID) }
         guard generation == sessionGeneration, targetRevision == revision, i == stepIdx, !Task.isCancelled else { return }
-        if machineRepo != nil, machinesByExercise[exID] == nil, machineSelections[step.exIdx] == nil {
+        if allowsMachines, machineRepo != nil, machinesByExercise[exID] == nil, machineSelections[step.exIdx] == nil {
             // On a cold offline start the preferred apparatus is unknown. Keep
             // the baseline editable without consulting an unrelated untagged log.
             historyUnavailable = true
@@ -1137,18 +1164,20 @@ final class ActiveWorkoutModel {
     /// weight target (`SetSpec.weight`, BAK-235) → a working set already logged this
     /// session → the cached history weight → 0 for a never-logged exercise. Never the
     /// `ActiveWorkoutSample` table, which wrote fictitious weights into real history
-    /// (BAK-185). The planned target is skipped when the slot's *exercise* was
-    /// swapped — a target prescribed for bench means nothing on the swapped-in
-    /// dumbbell press; the swapped exercise's own session/history weights apply.
+    /// (BAK-185). The planned target only applies to the prescribed movement and
+    /// variation. A temporary swap back to the original selection can use it again.
     func plannedWeight(forStepIndex i: Int) -> Double {
         guard steps.indices.contains(i) else { return 0 }
         if i == stepIdx, let suggested = currentSuggestion?.weight { return suggested }
         let step = steps[i]
         let key = setup(for: step.exIdx)
-        if !isSwapped(step.exIdx), key.machineID == nil, key.convention == .total,
-           (machineRepo == nil || machinesByExercise[key.exerciseID]?.allSatisfy { $0.archivedAt != nil } == true) {
-            let ex = workout.exercises[step.exIdx]
-            if step.setIdx < ex.sets.count, let target = ex.sets[step.setIdx].weight, target > 0 {
+        let planned = workout.exercises[step.exIdx]
+        let plannedVariation = planned.variationID ?? planned.exercise.defaultVariationID
+        if key.exerciseID == planned.exercise.id, key.variationID == plannedVariation,
+           key.machineID == nil, key.convention == .total,
+           (!allowsMachineTagging(forExercise: step.exIdx) || machineRepo == nil ||
+            machinesByExercise[key.exerciseID]?.allSatisfy { $0.archivedAt != nil } == true) {
+            if step.setIdx < planned.sets.count, let target = planned.sets[step.setIdx].weight, target > 0 {
                 return target
             }
         }

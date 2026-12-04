@@ -2,6 +2,12 @@
 
 Append-only log of merges and holds. Most recent first.
 
+## 2026-12-04 — Dumbbell machine scope · BAK-353
+
+Pulse uses **Load setup** for dumbbell variations and keeps their progression history separate from tagged machines. The fix also covers resumed sessions, tagged history and explicit set corrections. [Verification](runs/20261204-dumbbell-machine-scope/verification.md) · [BAK-353](https://linear.app/bakinglions/issue/BAK-353)
+
+Revert the squash commit titled `BAK-353: Keep dumbbell sets separate from machine setups` to restore the prior client behavior.
+
 ## 2026-12-03 — Live workout controls · BAK-352
 
 The set card uses one log action and the existing reps stepper. The replacement picker stages a movement before offering **Swap for today** and **Update saved workout**. Fresh-context review passed after the picker was bound to its original workout slot. [Verification](runs/20261203-live-workout-controls/verification.md) · [BAK-352](https://linear.app/bakinglions/issue/BAK-352)

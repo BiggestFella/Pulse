@@ -12,23 +12,27 @@ struct MachinePickerSheet: View {
 
     private var slot: Int { model.currentStep.exIdx }
     private var options: [Machine] { model.machineOptions(forExercise: slot) }
+    private var allowsMachines: Bool { model.allowsMachineTagging(forExercise: slot) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: theme.spacing[2]) {
-            Text("MACHINE").pulseStyle(.monoBody).foregroundStyle(theme.inkSoft)
+            Text(allowsMachines ? "MACHINE" : "LOAD SETUP")
+                .pulseStyle(.monoBody).foregroundStyle(theme.inkSoft)
                 .accessibilityIdentifier("machine.header")
             Text(model.displayName(forExercise: slot)).pulseStyle(.rowTitle)
             ScrollView {
                 VStack(alignment: .leading, spacing: theme.spacing[2]) {
-                    ForEach(options.sorted { lhs, rhs in
-                        let preferred = model.preferredMachine(forExercise: slot)?.id
-                        return lhs.id == preferred && rhs.id != preferred
-                    }) { machine in row(machine) }
-                    Button("No machine") {
-                        model.selectMachine(nil, forExercise: slot)
-                        model.activeSheet = nil
+                    if allowsMachines {
+                        ForEach(options.sorted { lhs, rhs in
+                            let preferred = model.preferredMachine(forExercise: slot)?.id
+                            return lhs.id == preferred && rhs.id != preferred
+                        }) { machine in row(machine) }
+                        Button("No machine") {
+                            model.selectMachine(nil, forExercise: slot)
+                            model.activeSheet = nil
+                        }
+                        .buttonStyle(.bordered).accessibilityIdentifier("machine.row.none")
                     }
-                    .buttonStyle(.bordered).accessibilityIdentifier("machine.row.none")
                     if model.selectedMachineID(forExercise: slot) == nil {
                         Picker("Logging convention", selection: Binding(
                             get: { model.setup(for: slot).convention },
@@ -36,19 +40,22 @@ struct MachinePickerSheet: View {
                             ForEach(LoadConvention.allCases, id: \.self) { Text($0.label).tag($0) }
                         }
                         .pickerStyle(.menu)
+                        .accessibilityIdentifier("load.conventionPicker")
                     }
-                    if let message = model.machineError {
+                    if allowsMachines, let message = model.machineError {
                         Text(message).pulseStyle(.caption).foregroundStyle(theme.inkSoft)
                         Button("Retry loading machines") { Task { await model.refreshMachines(forExercise: slot) } }
                     }
                 }
             }
-            Button {
-                adding = true
-                editor = Machine(exerciseID: model.displayedExercise(forExercise: slot).id, name: "")
-            } label: { Label("Add machine", systemImage: "plus") }
-            .buttonStyle(PressableButtonStyle(variant: .secondary, size: .md))
-            .accessibilityIdentifier("machine.add")
+            if allowsMachines {
+                Button {
+                    adding = true
+                    editor = Machine(exerciseID: model.displayedExercise(forExercise: slot).id, name: "")
+                } label: { Label("Add machine", systemImage: "plus") }
+                .buttonStyle(PressableButtonStyle(variant: .secondary, size: .md))
+                .accessibilityIdentifier("machine.add")
+            }
         }
         .padding(theme.spacing[5]).foregroundStyle(theme.ink)
         .frame(maxWidth: .infinity, alignment: .leading).background(theme.bg)

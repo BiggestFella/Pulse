@@ -27,6 +27,11 @@ struct Variation: Codable, Equatable, Identifiable {
     /// wherever a workout or logged set already references it.
     var archivedAt: Date? = nil
 
+    var usesDumbbells: Bool {
+        let label = (equipment ?? name).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return ["dumbbell", "dumbbells", "db", "dbs"].contains(label)
+    }
+
     private enum CodingKeys: String, CodingKey { case id, name, equipment, isCustom, archivedAt }
 
     init(id: UUID = UUID(), name: String, equipment: String? = nil,
@@ -60,6 +65,10 @@ struct Exercise: Codable, Equatable, Identifiable {
     /// The signed-in user's private note for this exercise — available on curated
     /// exercises too (it is stored per-user in `exercise_notes`, not on the row).
     var notes: String? = nil
+
+    func allowsMachineTagging(for variationID: Variation.ID?) -> Bool {
+        variations.first { $0.id == variationID }?.usesDumbbells != true
+    }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, muscleGroup, variations, defaultVariationID, isCustom, archivedAt, notes

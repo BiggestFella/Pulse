@@ -55,7 +55,10 @@ struct MockSwapAlternativesRepository: SwapCatalogProviding {
          Exercise(name: "Romanian Deadlift", muscleGroup: "Legs", variations: []),
          Exercise(name: "Leg Press", muscleGroup: "Legs",
                   variations: [Variation(name: "45°", equipment: nil),
-                               Variation(name: "Horizontal", equipment: nil)])]
+                               Variation(name: "Horizontal", equipment: nil)]),
+         Exercise(name: "Incline Chest Press", muscleGroup: "Chest",
+                  variations: [Variation(name: "Smith", equipment: "Smith Machine"),
+                               Variation(name: "DBs", equipment: "Dumbbells")])]
     }
 }
 
