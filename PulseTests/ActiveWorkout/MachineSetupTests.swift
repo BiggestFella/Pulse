@@ -3,6 +3,155 @@ import XCTest
 
 @MainActor
 final class MachineSetupTests: XCTestCase {
+    private func inclineSetup() -> (model: ActiveWorkoutModel, exercise: Exercise, dumbbells: Variation,
+                                    smith: Variation, machine: Machine, store: MockStore) {
+        let dumbbells = Variation(name: "DBs", equipment: "Dumbbells")
+        let smith = Variation(name: "Smith", equipment: "Smith Machine")
+        let exercise = Exercise(name: "Incline Chest Press", muscleGroup: "Chest", variations: [dumbbells, smith])
+        let machine = Machine(exerciseID: exercise.id, name: "High incline smith", preferredAt: .distantPast)
+        let store = MockStore(seeded: false)
+        store.machines = [machine]
+        let model = ActiveWorkoutModel(exerciseRepo: MockSwapAlternativesRepository(),
+                                       historyRepo: SessionHistory(sessions: InMemorySessionRepository(store: store)),
+                                       sessionWriter: MockSessionWriter(),
+                                       machineRepo: InMemoryMachineRepository(store: store))
+        return (model, exercise, dumbbells, smith, machine, store)
+    }
+
+    func testDumbbellSlotUsesUntaggedDumbbellHistoryAndLogsWithoutMachine() async {
+        let fixture = inclineSetup()
+        let day = Date(timeIntervalSince1970: 1000)
+        fixture.store.sessions = [WorkoutSession(workoutID: nil, startedAt: day, endedAt: day, sets: [
+            SessionSet(exerciseID: fixture.exercise.id, variationID: fixture.dumbbells.id, order: 0,
+                       reps: 8, weight: 55, type: .working, machineID: fixture.machine.id),
+            SessionSet(exerciseID: fixture.exercise.id, variationID: fixture.dumbbells.id, order: 1,
+                       reps: 8, weight: 22, type: .working)
+        ])]
+        let slot = WorkoutExercise(exercise: fixture.exercise, variationID: fixture.dumbbells.id,
+                                   sets: [SetSpec(reps: 8, rir: 2, type: .working)])
+        let model = fixture.model
+        model.startWorkout(Workout(name: "Press", order: 0, exercises: [slot]))
+        model.beginSets()
+        await model.awaitSuggestion()
+        XCTAssertNil(model.selectedMachineID(forExercise: 0))
+        XCTAssertTrue(model.machineOptions(forExercise: 0).isEmpty)
+        XCTAssertEqual(model.targetHistory?.sets.map(\.weight), [22])
+        XCTAssertEqual(model.seedWeight, 24.5)
+        model.selectMachine(fixture.machine.id, forExercise: 0)
+        model.logSet(reps: 8, weight: 22)
+        XCTAssertNil(model.loggedSets[0]?.machineID)
+    }
+
+    func testSwitchingBetweenSmithAndDumbbellsReevaluatesMachineAndConvention() async {
+        let fixture = inclineSetup()
+        var machine = fixture.machine
+        machine.convention = .perLeg
+        fixture.store.machines = [machine]
+        let model = fixture.model
+        let slot = WorkoutExercise(exercise: fixture.exercise, variationID: fixture.smith.id,
+                                   sets: [SetSpec(reps: 8, rir: 2, type: .working, weight: 55)])
+        model.startWorkout(Workout(name: "Press", order: 0, exercises: [slot]))
+        await model.awaitSuggestion()
+        XCTAssertEqual(model.selectedMachineID(forExercise: 0), machine.id)
+        model.swap(exerciseIndex: 0, to: fixture.exercise, variationID: fixture.dumbbells.id)
+        await model.awaitSuggestion()
+        XCTAssertNil(model.selectedMachineID(forExercise: 0))
+        XCTAssertEqual(model.setup(for: 0).convention, .total)
+        XCTAssertEqual(model.seedWeight, 0)
+        model.setConvention(.perHand, forExercise: 0)
+        XCTAssertEqual(model.setup(for: 0).convention, .perHand)
+        model.swap(exerciseIndex: 0, to: fixture.exercise, variationID: fixture.smith.id)
+        await model.awaitSuggestion()
+        XCTAssertEqual(model.selectedMachineID(forExercise: 0), machine.id)
+        XCTAssertEqual(model.setup(for: 0).convention, .perLeg)
+    }
+
+    func testRestoreClearsAnOldMachineSelectionFromDumbbells() async {
+        let fixture = inclineSetup()
+        let model = fixture.model
+        let slot = WorkoutExercise(exercise: fixture.exercise, variationID: fixture.dumbbells.id,
+                                   sets: [SetSpec(reps: 8, rir: 2, type: .working, weight: 22)])
+        model.startWorkout(Workout(name: "Press", order: 0, exercises: [slot]))
+        var snapshot = model.snapshot
+        snapshot.machineSelections[0] = fixture.machine.id
+        snapshot.conventionOverrides = [0: .perLeg]
+        model.restore(from: snapshot)
+        await model.awaitSuggestion()
+        XCTAssertNil(model.selectedMachineID(forExercise: 0))
+        XCTAssertEqual(model.setup(for: 0).convention, .total)
+        XCTAssertEqual(model.seedWeight, 22)
+    }
+
+    func testReturningToPlannedDumbbellsRestoresTheirScheduledLoad() async {
+        let fixture = inclineSetup()
+        let model = fixture.model
+        let slot = WorkoutExercise(exercise: fixture.exercise, variationID: fixture.dumbbells.id,
+                                   sets: [SetSpec(reps: 8, rir: 2, type: .working, weight: 22)])
+        model.startWorkout(Workout(name: "Press", order: 0, exercises: [slot]))
+        await model.awaitSuggestion()
+        XCTAssertEqual(model.seedWeight, 22)
+        model.swap(exerciseIndex: 0, to: fixture.exercise, variationID: fixture.smith.id)
+        await model.awaitSuggestion()
+        XCTAssertEqual(model.selectedMachineID(forExercise: 0), fixture.machine.id)
+        XCTAssertEqual(model.seedWeight, 0)
+        model.swap(exerciseIndex: 0, to: fixture.exercise, variationID: fixture.dumbbells.id)
+        await model.awaitSuggestion()
+        XCTAssertNil(model.selectedMachineID(forExercise: 0))
+        XCTAssertEqual(model.seedWeight, 22)
+    }
+
+    func testHistoryTagsFollowTheRecordedVariation() async throws {
+        let fixture = inclineSetup()
+        let smithSet = SessionSet(exerciseID: fixture.exercise.id, variationID: fixture.smith.id,
+                                  order: 0, reps: 8, weight: 55, type: .working)
+        let dumbbellSet = SessionSet(exerciseID: fixture.exercise.id, variationID: fixture.dumbbells.id,
+                                     order: 1, reps: 8, weight: 22, type: .working)
+        let session = WorkoutSession(workoutID: nil, startedAt: .now, endedAt: .now, sets: [smithSet, dumbbellSet])
+        fixture.store.sessions = [session]
+        let workout = Workout(name: "Press", order: 0, exercises: [
+            WorkoutExercise(exercise: fixture.exercise, variationID: fixture.dumbbells.id,
+                            sets: [SetSpec(reps: 8, rir: 2, type: .working)])
+        ])
+        let model = fixture.model
+        model.startWorkout(workout)
+        _ = await model.historyGroups(for: 0)
+        XCTAssertEqual(model.machineOptions(forExercise: 0, variationID: fixture.smith.id), [fixture.machine])
+        XCTAssertTrue(model.machineOptions(forExercise: 0, variationID: fixture.dumbbells.id).isEmpty)
+        let rejected = await model.tagHistorySet(dumbbellSet, in: session.id, with: fixture.machine)
+        let tagged = await model.tagHistorySet(smithSet, in: session.id, with: fixture.machine)
+        XCTAssertFalse(rejected)
+        XCTAssertTrue(tagged)
+        let recorded = try XCTUnwrap(fixture.store.sessions.first)
+        XCTAssertEqual(recorded.sets.first { $0.id == smithSet.id }?.machineID, fixture.machine.id)
+        XCTAssertNil(recorded.sets.first { $0.id == dumbbellSet.id }?.machineID)
+    }
+
+    func testCorrectionToDumbbellsDiscardsMachineWithoutChangingWeight() {
+        let fixture = inclineSetup()
+        var set = SessionSet(exerciseID: fixture.exercise.id, variationID: fixture.smith.id,
+                             order: 0, reps: 8, weight: 22, type: .working,
+                             machineID: fixture.machine.id, loadConvention: .perLeg)
+        set.selectCorrectionVariation(fixture.dumbbells.id, exercise: fixture.exercise)
+        XCTAssertNil(set.machineID)
+        XCTAssertEqual(set.loadConvention, .total)
+        set.loadConvention = .perHand
+        set.selectCorrectionVariation(fixture.smith.id, exercise: fixture.exercise)
+        XCTAssertEqual(set.loadConvention, .total)
+        set.loadConvention = .perLeg
+        set.selectCorrectionVariation(fixture.dumbbells.id, exercise: fixture.exercise)
+        XCTAssertEqual(set.loadConvention, .total)
+        var exercise = fixture.exercise
+        let seated = Variation(name: "Seated", equipment: "Dumbbells")
+        exercise.variations.append(seated)
+        set.machineID = fixture.machine.id
+        set.loadConvention = .perLeg
+        set.selectCorrectionVariation(seated.id, exercise: exercise)
+        XCTAssertNil(set.machineID)
+        XCTAssertEqual(set.loadConvention, .total)
+        XCTAssertEqual(set.weight, 22)
+        XCTAssertEqual(set.reps, 8)
+    }
+
     func testOfflineCachesNeverCrossAccountsOrHideServerRejections() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let owner = UUID()

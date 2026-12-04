@@ -185,8 +185,9 @@ struct ActiveSetView: View {
     /// any exist for this exercise. Untagged renders quieter (inkSoft).
     private var machineChip: some View {
         let name = model.selectedMachineName(forExercise: exIdx)
+        let label = model.allowsMachineTagging(forExercise: exIdx) ? "▣ \(name ?? "Machine")" : "Load setup"
         return Button { model.activeSheet = .machine } label: {
-            Text("▣ \(name ?? "Machine")")
+            Text(label)
                 .pulseStyle(.monoLabel)
                 .foregroundStyle(theme.onAccent)
                 .lineLimit(1)

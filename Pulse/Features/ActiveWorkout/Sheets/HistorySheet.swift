@@ -107,6 +107,7 @@ struct HistorySheet: View {
     /// session — so same-day sets read as one block at a glance (BAK-310).
     private func sessionRows(_ section: HistorySheetSection) -> some View {
         ForEach(Array(section.sets.enumerated()), id: \.offset) { i, s in
+            let machines = model.machineOptions(forExercise: exIdx, variationID: s.variationID)
             HStack(spacing: theme.spacing[2]) {
                 Text(s.loadConvention == .perHand ? "\(s.reps) / hand" : s.loadConvention == .perLeg ? "\(s.reps) / leg" : "\(s.reps) reps").foregroundStyle(theme.ink)
                 Text(SessionDateLabel.row(section.date))
@@ -123,7 +124,7 @@ struct HistorySheet: View {
                 }
                 if s.machineID == nil {
                     Menu {
-                        ForEach(model.machineOptions(forExercise: exIdx)) { machine in
+                        ForEach(machines) { machine in
                             Button("\(machine.name) · \(machine.convention.label)") {
                                 guard tagging == nil else { return }
                                 tagging = s.id
@@ -138,7 +139,7 @@ struct HistorySheet: View {
                     } label: {
                         Text("Untagged").pulseStyle(.rowSub)
                     }
-                    .disabled(tagging != nil || model.machineOptions(forExercise: exIdx).isEmpty)
+                    .disabled(tagging != nil || machines.isEmpty)
                     .accessibilityLabel("Tag untagged set")
                 }
                 Spacer()

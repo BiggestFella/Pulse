@@ -398,6 +398,33 @@ final class ActiveWorkoutFlowTests: XCTestCase {
         startAndBegin(app)
         XCTAssertEqual(name.label, original)
     }
+
+    func testDumbbellVariationShowsLoadSetupWithoutMachineOptions() {
+        continueAfterFailure = false
+        let app = launch()
+        startAndBegin(app)
+        app.buttons["active.chip.swap"].tap()
+        let all = app.buttons["picker-filter-All"]
+        XCTAssertTrue(all.waitForExistence(timeout: 5))
+        all.tap()
+        let search = app.textFields["exercise-search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("Incline Chest Press")
+        app.buttons["picker-row-Incline Chest Press"].tap()
+        app.buttons["picker-variation-Incline Chest Press"].tap()
+        app.buttons["DBs"].tap()
+        app.buttons["picker-confirm"].tap()
+
+        let load = app.buttons["active.machineChip"]
+        XCTAssertTrue(load.waitForExistence(timeout: 5))
+        XCTAssertEqual(load.label, "Load setup")
+        load.tap()
+        XCTAssertTrue(app.staticTexts["LOAD SETUP"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["load.conventionPicker"].exists)
+        XCTAssertFalse(app.buttons["machine.add"].exists)
+        XCTAssertFalse(app.buttons["machine.row.Machine A"].exists)
+    }
 }
 
 extension ActiveWorkoutFlowTests {

@@ -81,6 +81,10 @@ private struct SetCorrectionForm: View {
     }
 
     private var exercise: Exercise? { exercises.first { $0.id == draft.exerciseID } }
+    private var machineOptions: [Machine] {
+        let allowsMachines = exercise?.allowsMachineTagging(for: draft.variationID) != false
+        return options.filter { $0.id == draft.machineID || (allowsMachines && $0.archivedAt == nil) }
+    }
 
     private var validated: SessionSet? {
         guard let count = Int(reps), count >= 0, count <= Int32.max,
@@ -107,7 +111,9 @@ private struct SetCorrectionForm: View {
                 })) {
                     ForEach(exercises) { Text($0.name).tag($0.id) }
                 }
-                Picker("Variation", selection: $draft.variationID) {
+                Picker("Variation", selection: Binding(get: { draft.variationID }, set: { variation in
+                    draft.selectCorrectionVariation(variation, exercise: exercise)
+                })) {
                     Text("None").tag(nil as UUID?)
                     ForEach(exercise?.variations.filter { $0.archivedAt == nil || $0.id == draft.variationID } ?? []) {
                         Text($0.name).tag(Optional($0.id))
@@ -115,16 +121,16 @@ private struct SetCorrectionForm: View {
                 }
                 Picker("Machine", selection: Binding(get: { draft.machineID }, set: { id in
                     if let id {
-                        if let machine = options.first(where: { $0.id == id }) { draft.selectCorrectionMachine(machine) }
+                        if let machine = machineOptions.first(where: { $0.id == id }) { draft.selectCorrectionMachine(machine) }
                     } else {
                         draft.selectCorrectionMachine(nil)
                     }
                 })) {
                     Text("None").tag(nil as UUID?)
-                    if let id = draft.machineID, !options.contains(where: { $0.id == id }) {
+                    if let id = draft.machineID, !machineOptions.contains(where: { $0.id == id }) {
                         Text("Recorded machine").tag(Optional(id))
                     }
-                    ForEach(options.filter { $0.archivedAt == nil || $0.id == draft.machineID }) {
+                    ForEach(machineOptions) {
                         Text($0.name).tag(Optional($0.id))
                     }
                 }
@@ -199,6 +205,17 @@ extension SessionSet {
         if let machine, machine.exerciseID != exerciseID { return }
         machineID = machine?.id
         loadConvention = machine?.convention ?? .total
+    }
+
+    mutating func selectCorrectionVariation(_ variation: Variation.ID?, exercise: Exercise?) {
+        guard variationID != variation else { return }
+        let allowedBefore = exercise?.allowsMachineTagging(for: variationID) ?? true
+        let allowedAfter = exercise?.allowsMachineTagging(for: variation) ?? true
+        variationID = variation
+        if allowedBefore != allowedAfter || (!allowedAfter && machineID != nil) {
+            machineID = nil
+            loadConvention = .total
+        }
     }
 
     func performanceLabel(units: Units, exercise: Exercise? = nil, machineName: String? = nil) -> String {
